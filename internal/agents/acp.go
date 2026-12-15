@@ -1,0 +1,241 @@
+package agents
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"time"
+)
+
+type initializedAgent struct {
+	ProtocolVersion int `json:"protocolVersion"`
+	Capabilities    struct {
+		LoadSession bool `json:"loadSession"`
+		Session     struct {
+			Resume *struct{} `json:"resume"`
+		} `json:"sessionCapabilities"`
+	} `json:"agentCapabilities"`
+	AgentInfo struct {
+		Version string `json:"version"`
+	} `json:"agentInfo"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	native  bool
+}
+
+func (failure *rpcError) Error() string {
+	if failure.native {
+		return fmt.Sprintf("%s (Codex App Server %d)", failure.Message, failure.Code)
+	}
+	if failure.Code == -32000 {
+		return "o agente exige autenticação. Faça login pela CLI e tente novamente"
+	}
+	return fmt.Sprintf("%s (ACP %d)", failure.Message, failure.Code)
+}
+
+type rpcMessage struct {
+	JSONRPC string          `json:"jsonrpc,omitempty"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type acpConnection struct {
+	command           *exec.Cmd
+	stdin             io.WriteCloser
+	cancel            context.CancelFunc
+	inbox             chan rpcMessage
+	nextID            int
+	native            bool
+	readErr           error // read after inbox has closed
+	artifactDir       string
+	artifactWorkspace string
+}
+
+func startACP(parent context.Context, env []string, dir, executable string, arguments []string) (*acpConnection, error) {
+	return startAgentRPC(parent, env, dir, executable, arguments, false)
+}
+
+const maxAgentFrame = 16 * 1024 * 1024
+
+func startAgentRPC(parent context.Context, env []string, dir, executable string, arguments []string, native bool) (*acpConnection, error) {
+	ctx, cancel := context.WithCancel(parent)
+	command := exec.CommandContext(ctx, executable, arguments...)
+	command.Dir = dir
+	command.Env = env
+
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		stdin.Close()
+		cancel()
+		return nil, err
+	}
+	if err := command.Start(); err != nil {
+		stdin.Close()
+		stdout.Close()
+		cancel()
+		return nil, err
+	}
+
+	connection := &acpConnection{command: command, stdin: stdin, cancel: cancel, inbox: make(chan rpcMessage, 4), native: native}
+	go func() {
+		defer close(connection.inbox)
+		lines := bufio.NewScanner(stdout)
+		lines.Buffer(make([]byte, 32*1024), maxAgentFrame)
+		for lines.Scan() {
+			var message rpcMessage
+			if json.Unmarshal(lines.Bytes(), &message) != nil || (!native && message.JSONRPC != "2.0") {
+				continue
+			}
+			select {
+			case connection.inbox <- message:
+			case <-ctx.Done():
+				return
+			}
+		}
+		connection.readErr = lines.Err()
+	}()
+	return connection, nil
+}
+
+func (connection *acpConnection) disconnected() error {
+	if errors.Is(connection.readErr, bufio.ErrTooLong) {
+		return fmt.Errorf("o evento do agente excedeu o limite de %d MiB do transporte", maxAgentFrame/(1024*1024))
+	}
+	if connection.readErr != nil {
+		return fmt.Errorf("ler eventos do agente: %w", connection.readErr)
+	}
+	return errors.New("o agente encerrou a conexão")
+}
+
+func (connection *acpConnection) close() {
+	_ = connection.stdin.Close()
+	exited := make(chan struct{})
+	go func() {
+		_ = connection.command.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-time.After(350 * time.Millisecond):
+		connection.cancel()
+		<-exited
+	}
+	connection.cancel()
+}
+
+func (connection *acpConnection) request(method string, params any) (json.RawMessage, error) {
+	parameters, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	connection.nextID++
+	id := json.RawMessage(fmt.Appendf(nil, "%d", connection.nextID))
+	return id, connection.send(rpcMessage{ID: id, Method: method, Params: parameters})
+}
+
+func (connection *acpConnection) send(message rpcMessage) error {
+	if !connection.native {
+		message.JSONRPC = "2.0"
+	}
+	return json.NewEncoder(connection.stdin).Encode(message)
+}
+
+func (connection *acpConnection) replyUnhandled(message rpcMessage) error {
+	if len(message.ID) == 0 {
+		return nil
+	}
+	reply := rpcMessage{ID: message.ID}
+	if message.Method == "session/request_permission" {
+		reply.Result = json.RawMessage(`{"outcome":{"outcome":"cancelled"}}`)
+	} else {
+		reply.Error = &rpcError{Code: -32601, Message: "Method not found"}
+	}
+	return connection.send(reply)
+}
+
+func (connection *acpConnection) call(ctx context.Context, method string, params any, result any, notify func(rpcMessage) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stopTimeout := context.AfterFunc(ctx, func() { _ = connection.stdin.Close() })
+	defer stopTimeout()
+	id, err := connection.request(method, params)
+	if err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case message, ok := <-connection.inbox:
+			if !ok {
+				return connection.disconnected()
+			}
+			if message.Method != "" {
+				if err := connection.replyUnhandled(message); err != nil {
+					return err
+				}
+				if notify != nil {
+					if err := notify(message); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if string(message.ID) != string(id) {
+				continue
+			}
+			if message.Error != nil {
+				message.Error.native = connection.native
+				return message.Error
+			}
+			if result == nil {
+				return nil
+			}
+			return json.Unmarshal(message.Result, result)
+		}
+	}
+}
+
+func (connection *acpConnection) initialize(ctx context.Context) (initializedAgent, error) {
+	var result initializedAgent
+	params := map[string]any{
+		"protocolVersion": 1, "clientCapabilities": struct{}{},
+		"clientInfo": map[string]string{"name": "aidlc-interface", "version": "0.1.0"},
+	}
+	if err := connection.call(ctx, "initialize", params, &result, nil); err != nil {
+		return result, err
+	}
+	if result.ProtocolVersion != 1 {
+		return result, fmt.Errorf("versão ACP incompatível: %d", result.ProtocolVersion)
+	}
+	return result, nil
+}
+
+func initialize(parent context.Context, env []string, executable string, arguments []string) (initializedAgent, bool) {
+	ctx, cancel := context.WithTimeout(parent, 9*time.Second)
+	defer cancel()
+	connection, err := startACP(ctx, env, os.TempDir(), executable, arguments)
+	if err != nil {
+		return initializedAgent{}, false
+	}
+	defer connection.close()
+	result, err := connection.initialize(ctx)
+	return result, err == nil
+}

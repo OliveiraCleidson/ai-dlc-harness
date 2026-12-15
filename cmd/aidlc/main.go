@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"aidlc/internal/agents"
+	"aidlc/internal/core"
+	"aidlc/internal/voice"
+	"aidlc/internal/workflow"
+)
+
+func main() {
+	arguments := os.Args[1:]
+	switch {
+	case len(arguments) == 0:
+		fmt.Println(core.Greeting())
+	case len(arguments) == 2 && arguments[0] == "agents" && arguments[1] == "discover":
+		if err := json.NewEncoder(os.Stdout).Encode(agents.Discover(context.Background())); err != nil {
+			fail(err)
+		}
+	case len(arguments) == 3 && arguments[0] == "agents" && arguments[1] == "discover" && arguments[2] == "--stream":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := agents.StreamDiscovery(ctx, os.Stdout)
+		stopped := ctx.Err() != nil
+		stop()
+		if err != nil && !stopped {
+			fail(err)
+		}
+	case len(arguments) == 3 && arguments[0] == "agents" && arguments[1] == "install":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := agents.InstallAdapter(ctx, arguments[2])
+		cancel()
+		if err != nil {
+			fail(err)
+		}
+	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "agents" && arguments[1] == "chat":
+		runChat(func(ctx context.Context) error {
+			return agents.Chat(ctx, arguments[2], optional(arguments[3:]), os.Stdin, os.Stdout)
+		})
+	case len(arguments) >= 4 && len(arguments) <= 5 && arguments[0] == "project" && arguments[1] == "assistant":
+		runChat(func(ctx context.Context) error {
+			return agents.ProjectAssistant(ctx, arguments[2], arguments[3], optional(arguments[4:]), os.Stdin, os.Stdout)
+		})
+	case len(arguments) >= 5 && len(arguments) <= 7 && arguments[0] == "project" && arguments[1] == "workflow":
+		var revision string
+		if len(arguments) == 7 {
+			revision = arguments[6]
+		}
+		runChat(func(ctx context.Context) error {
+			return agents.ProjectWorkflow(ctx, arguments[2], arguments[3], arguments[4], optional(arguments[5:]), revision, os.Stdin, os.Stdout)
+		})
+	case len(arguments) >= 4 && len(arguments) <= 6 && arguments[0] == "project" && arguments[1] == "chat":
+		var savedRevision string
+		if len(arguments) == 6 {
+			savedRevision = arguments[5]
+		}
+		runChat(func(ctx context.Context) error {
+			return agents.ProjectChat(ctx, arguments[2], arguments[3], optional(arguments[4:]), savedRevision, os.Stdin, os.Stdout)
+		})
+	case len(arguments) == 3 && arguments[0] == "project" && (arguments[1] == "init" || arguments[1] == "prepare" || arguments[1] == "status"):
+		switch arguments[1] {
+		case "init":
+			if err := workflow.Initialize(arguments[2]); err != nil {
+				fail(err)
+			}
+		case "prepare":
+			if err := workflow.Prepare(arguments[2]); err != nil {
+				fail(err)
+			}
+		}
+		state, err := workflow.ProjectState(arguments[2])
+		encode(state, err)
+	case len(arguments) == 5 && arguments[0] == "project" && arguments[1] == "files":
+		offset, err := strconv.Atoi(arguments[4])
+		if err != nil {
+			fail(err)
+		}
+		page, err := workflow.ProjectFiles(arguments[2], arguments[3], offset)
+		encode(page, err)
+	case len(arguments) == 4 && arguments[0] == "project" && arguments[1] == "read":
+		file, err := workflow.ReadProjectFile(arguments[2], arguments[3])
+		encode(file, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "questions":
+		batch, err := workflow.ProjectQuestions(arguments[2])
+		encode(batch, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "answers":
+		var submission workflow.QuestionSubmission
+		decoder := json.NewDecoder(io.LimitReader(os.Stdin, 256*1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&submission); err != nil {
+			fail(err)
+		}
+		batch, err := workflow.SaveProjectAnswers(arguments[2], submission)
+		encode(batch, err)
+	case len(arguments) == 2 && arguments[0] == "voice":
+		if err := voice.Run(context.Background(), arguments[1], os.Stdin, os.Stdout); err != nil {
+			fail(err)
+		}
+	default:
+		fail(fmt.Errorf("comando inválido: aidlc agents discover [--stream] | aidlc agents install <agente> | aidlc agents chat <agente> [sessão] | aidlc project init/prepare/status <pasta> | aidlc project chat <pasta> <perfil> [sessão] | aidlc project workflow <pasta> <perfil> <agente> [sessão] [revisão] | aidlc project assistant <pasta> <agente> [sessão] | aidlc voice transcribe | aidlc voice speak"))
+	}
+}
+
+func encode(value any, err error) {
+	if err != nil {
+		fail(err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(value); err != nil {
+		fail(err)
+	}
+}
+
+func optional(arguments []string) string {
+	if len(arguments) == 0 {
+		return ""
+	}
+	return arguments[0]
+}
+
+func runChat(chat func(context.Context) error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := chat(ctx)
+	stopped := ctx.Err() != nil
+	stop()
+	if err != nil && !stopped {
+		_ = json.NewEncoder(os.Stdout).Encode(agents.ChatEvent{Kind: "error", Text: err.Error()})
+		fail(err)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
