@@ -88,6 +88,11 @@ func main() {
 	case len(arguments) == 4 && arguments[0] == "project" && arguments[1] == "read":
 		file, err := workflow.ReadProjectFile(arguments[2], arguments[3])
 		encode(file, err)
+	case len(arguments) >= 4 && len(arguments) <= 5 && arguments[0] == "project" && arguments[1] == "render-diagram":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		image, err := agents.RenderProjectDiagram(ctx, arguments[2], arguments[3], optional(arguments[4:]))
+		encode(image, err)
 	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "questions":
 		batch, err := workflow.ProjectQuestions(arguments[2])
 		encode(batch, err)
