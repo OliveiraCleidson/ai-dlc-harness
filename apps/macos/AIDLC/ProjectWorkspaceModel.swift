@@ -337,10 +337,13 @@ final class ProjectWorkspaceModel: ObservableObject {
             reconcileConnection()
             if action == .authorize, item.boundary?.canBuild == true {
                 if session.status == .ready { startConstruction(in: session) }
-                else {
+                else if let authorizedTarget = session.target {
                     startSubscription = session.statusChanges.filter { $0 == .ready }.first().sink { [weak self] _ in
-                        guard let self, self.selected?.id == project.id else { return }
-                        self.startConstruction(in: self.session)
+                        // Published emits before the new connection is available to send a message.
+                        Task { @MainActor in
+                            guard let self, self.selected?.id == project.id, self.session.target == authorizedTarget else { return }
+                            self.startConstruction(in: self.session)
+                        }
                     }
                 }
             }
