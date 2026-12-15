@@ -90,6 +90,25 @@ func LoadProfile(workspace, id string) (Profile, error) {
 				"Use aidlc-docs/ para o estado, a auditoria e os artefatos do AI-DLC. Use docs/ para manuais e documentação de entrega. " +
 				"Reserve tmp/ para rascunhos e saídas temporárias reproduzíveis. Desconsidere tmp/ ao detectar código do projeto."
 		}
+		visual, err := visualResources(root)
+		if err != nil {
+			return Profile{}, err
+		}
+		if len(visual) > 0 {
+			profile.Resources = append(profile.Resources, "skill://"+diagramSkill, "skill://"+wireframeSkill)
+			profile.Permissions.Rules[0].Exclude = []string{"excalidraw-diagrams", "html-wireframes"}
+			for name, hash := range visual {
+				hashes[name] = hash
+			}
+			profile.Prompt += " Em Workflow Planning, mantenha a visualização Mermaid exigida e avalie os requisitos confirmados. " +
+				"Prefira Application Design com protótipo HTML de baixa fidelidade para uma tela nova, navegação, formulário ou estado de UI relevante. " +
+				"Use Excalidraw como formato preferencial para decisões relevantes sobre responsabilidades, integração, estado e dados. " +
+				"Registre as evidências no planejamento e peça confirmação para dispensar uma revisão pertinente. " +
+				"Em Application Design, leia " + diagramSkill + " e " + wireframeSkill +
+				". Vincule as decisões aos requisitos no application-design.md e escreva visual-review.json no mesmo diretório antes de solicitar revisão. " +
+				"Registre Application Design como aguardando aprovação em aidlc-docs/aidlc-state.md. " +
+				"Em caso de ajustes, mantenha a revisão pendente. Quando a pessoa confirmar uma revisão pelo harness, preserve seu marcador em aidlc-docs/audit.md e avance até a próxima revisão humana."
+		}
 	}
 	spec, err := json.Marshal(struct {
 		Profile   Profile

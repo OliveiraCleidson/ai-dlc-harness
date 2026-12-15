@@ -53,7 +53,12 @@ func TestPortableWorkflowSuppliesProfileWithoutKiroMetadata(t *testing.T) {
 	if err := workflow.Prepare(dir); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := workflow.LoadProfile(dir, workflow.PreparationProfile)
+	for _, name := range []string{workflow.VisionPath, workflow.EnvironmentPath} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("Entrada confirmada"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile, err := workflow.LoadProfile(dir, workflow.ExecutionProfile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +70,7 @@ case "$request" in *'"customAgents"'*) exit 2 ;; esac
 case "$request" in *'"method":"session/new"'*) ;; *) exit 3 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"portable"}}'
 IFS= read -r request
-case "$request" in *'.aidlc-interface/skills/working-backwards/SKILL.md'*'Mensagem da pessoa:'*'Qual é o próximo passo?'*) ;; *) exit 4 ;; esac
+case "$request" in *'.aidlc-interface/skills/excalidraw-diagrams/SKILL.md'*'.aidlc-interface/skills/html-wireframes/SKILL.md'*'Mensagem da pessoa:'*'Qual é o próximo passo?'*) ;; *) exit 4 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 `)
 	connection, err := startACP(t.Context(), os.Environ(), dir, filepath.Join(dir, "portable-profile"), nil)

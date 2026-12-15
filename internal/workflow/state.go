@@ -17,19 +17,22 @@ const stateProjection = ".aidlc-interface/state.yaml"
 const projectionHeader = "schema_version: 1\nworkflow: aws-ai-dlc-v1\n"
 
 type State struct {
-	Installed     bool              `json:"installed"`
-	Vision        bool              `json:"vision"`
-	Environment   bool              `json:"environment"`
-	Phase         string            `json:"phase"`
-	Stage         string            `json:"stage,omitempty"`
-	Status        string            `json:"status,omitempty"`
-	ResourceIssue string            `json:"resourceIssue,omitempty"`
-	Stale         bool              `json:"stale,omitempty"`
-	Gate          string            `json:"gate,omitempty"`
-	GateRevision  string            `json:"gateRevision,omitempty"`
-	OffersStories bool              `json:"offersStories,omitempty"`
-	Artifacts     []Artifact        `json:"artifacts,omitempty"`
-	PhaseOutcomes map[string]string `json:"phaseOutcomes,omitempty"`
+	Installed             bool              `json:"installed"`
+	Vision                bool              `json:"vision"`
+	Environment           bool              `json:"environment"`
+	Phase                 string            `json:"phase"`
+	Stage                 string            `json:"stage,omitempty"`
+	Status                string            `json:"status,omitempty"`
+	ResourceIssue         string            `json:"resourceIssue,omitempty"`
+	Stale                 bool              `json:"stale,omitempty"`
+	Gate                  string            `json:"gate,omitempty"`
+	GateRevision          string            `json:"gateRevision,omitempty"`
+	GateIssue             string            `json:"gateIssue,omitempty"`
+	VisualReview          *VisualReview     `json:"visualReview,omitempty"`
+	VisualSkillsAvailable bool              `json:"visualSkillsAvailable,omitempty"`
+	OffersStories         bool              `json:"offersStories,omitempty"`
+	Artifacts             []Artifact        `json:"artifacts,omitempty"`
+	PhaseOutcomes         map[string]string `json:"phaseOutcomes,omitempty"`
 }
 
 func ProjectState(workspace string) (State, error) {
@@ -47,6 +50,8 @@ func ProjectState(workspace string) (State, error) {
 	} else if hasDocument(root, coreFile) || hasDocument(root, installRecord) {
 		state.ResourceIssue = err.Error()
 	}
+	visual, _ := visualResources(root)
+	state.VisualSkillsAvailable = len(visual) > 0
 	var sourceDigest string
 	data, err := readStateFile(root)
 	switch {
@@ -63,6 +68,21 @@ func ProjectState(workspace string) (State, error) {
 	}
 	state.Artifacts = projectArtifacts(root)
 	state.Gate = projectGate(state)
+	if hasDocument(root, visualManifest) || (inApplicationDesign(state) && state.VisualSkillsAvailable) {
+		review, reviewErr := loadVisualReview(root)
+		if reviewErr == nil {
+			state.VisualReview = &review
+			state.Artifacts = append(state.Artifacts, review.artifacts()...)
+		}
+		if inApplicationDesign(state) && awaitingReview(state.Stage+" "+state.Status) {
+			state.Gate = "design"
+			if reviewErr == nil {
+				state.GateRevision = review.Revision
+			} else {
+				state.GateIssue = "A revisão visual precisa de um pacote válido. " + reviewErr.Error()
+			}
+		}
+	}
 	switch state.Gate {
 	case "questions":
 		if questions, _, err := readProjectRegular(root, QuestionsPath, maxQuestionDocument); err == nil {
@@ -119,6 +139,25 @@ func ProjectState(workspace string) (State, error) {
 
 var pendingRequirementsReview = regexp.MustCompile(`\b(?:awaiting|waiting for|pending)\s+(?:(?:formal|explicit|human|user)\s+)*(?:approval|review)\b`)
 
+func awaitingReview(situation string) bool {
+	situation = strings.ToLower(situation)
+	if pendingRequirementsReview.MatchString(situation) {
+		return true
+	}
+	for _, marker := range []string{"aguardando aprovação", "aguardando revisão", "approval gate", "formal review", "review required"} {
+		if strings.Contains(situation, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func inApplicationDesign(state State) bool {
+	stage := strings.ToLower(state.Stage)
+	return !state.Stale && state.Phase == "inception" &&
+		(strings.Contains(stage, "application design") || strings.Contains(stage, "design da aplicação"))
+}
+
 func projectGate(state State) string {
 	if state.Stale || state.Phase != "inception" {
 		return ""
@@ -133,11 +172,7 @@ func projectGate(state State) string {
 			return "questions"
 		}
 	}
-	pendingReview := pendingRequirementsReview.MatchString(situation)
-	for _, marker := range []string{"aguardando aprovação", "aguardando revisão", "approval gate", "formal review", "review required"} {
-		pendingReview = pendingReview || strings.Contains(situation, marker)
-	}
-	if pendingReview {
+	if awaitingReview(situation) {
 		for _, artifact := range state.Artifacts {
 			if artifact.Path == RequirementsPath {
 				return "review"

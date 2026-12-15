@@ -73,7 +73,7 @@ func TestPreparePreservesExistingFiles(t *testing.T) {
 			t.Fatal("execution profile opened without tech-env.md")
 		}
 		writeProjectFile(t, project, "tech-env.md", "meu ambiente")
-		if profile, err := LoadProfile(project, ExecutionProfile); err != nil || len(profile.Resources) != 1 {
+		if profile, err := LoadProfile(project, ExecutionProfile); err != nil || len(profile.Resources) != 3 {
 			t.Fatalf("cannot use the installed profile: %+v, %v", profile, err)
 		}
 	})

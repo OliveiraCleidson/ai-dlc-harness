@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 import uuid
@@ -19,6 +20,7 @@ project = None
 mode = None
 probe = Path(value) if (value := os.environ.get("AIDLC_TEST_DISCOVERY_DIR")) else None
 workflow = os.environ.get("AIDLC_TEST_WORKFLOW") == "1"
+visual_review = os.environ.get("AIDLC_TEST_VISUAL_REVIEW") == "1"
 session_id = "fixture-voice-session"
 for line in sys.stdin:
     request = json.loads(line)
@@ -44,7 +46,7 @@ for line in sys.stdin:
             assert kiro["customAgents"][0]["includeMcpJson"] is False
             assert kiro["customAgents"][0]["permissions"]["rules"][0] == (
                 {"capability": "skill", "effect": "deny", "match": ["*"], "exclude": ["working-backwards", "tech-env"]}
-                if mode == "aidlc-preparacao-v1" else {"capability": "skill", "effect": "deny", "match": ["*"]}
+                if mode == "aidlc-preparacao-v1" else {"capability": "skill", "effect": "deny", "match": ["*"], "exclude": ["excalidraw-diagrams", "html-wireframes"]}
             )
             assert params["mcpServers"] == []
             assert Path(os.environ["KIRO_HOME"]).parts[-2:] == ("AI DLC", "kiro")
@@ -81,7 +83,51 @@ for line in sys.stdin:
                 assert (project / ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md").is_file()
                 (project / "aidlc-docs").mkdir(exist_ok=True)
                 state = project / "aidlc-docs/aidlc-state.md"
-                if workflow:
+                if visual_review:
+                    prompt = request["params"]["prompt"][0]["text"]
+                    design = state.parent / "inception/application-design"
+                    skills = project / ".aidlc-interface/skills"
+                    stage, status, phase = "Application Design", "Awaiting approval", "INCEPTION"
+                    if prompt.startswith("Confira o andamento"):
+                        assert "Excalidraw" in kiro["customAgents"][0]["prompt"]
+                        if "Build and Test" in state.read_text():
+                            stream("Construção retomada após a revisão visual.")
+                            send(id=request["id"], result={"stopReason": "end_turn"})
+                            continue
+                        assert "Workflow Planning" in state.read_text()
+                        (design / "prototype").mkdir(parents=True)
+                        (design / "diagrams").mkdir()
+                        (design / "prototype/index.html").write_bytes((skills / "html-wireframes/example.html").read_bytes())
+                        (design / "prototype/styles.css").write_text("/* CSS inicial */")
+                        (design / "diagrams/fluxo.excalidraw").write_bytes(
+                            (skills / "excalidraw-diagrams/example.excalidraw").read_bytes()
+                        )
+                        (design / "application-design.md").write_text("# Design da jornada\n\nRF-01 cobre lista, detalhe e confirmação.\n")
+                        (design / "visual-review.json").write_text(json.dumps({
+                            "version": 1, "requirements": ["RF-01"], "requiresUI": True,
+                            "reason": "Jornada de revisão", "diagrams": ["diagrams/fluxo.excalidraw"],
+                            "prototype": "prototype/index.html"
+                        }))
+                        stream("Artefatos da jornada prontos para revisão.")
+                    elif prompt.startswith("Solicito ajustes no design"):
+                        assert "Ajuste o espaçamento." in prompt
+                        stream("Ajuste registrado, design ainda em revisão.")
+                    else:
+                        assert prompt.startswith("Aprovo explicitamente o design da aplicação"), prompt
+                        marker = re.search(r"<!-- aidlc-design-approved:[a-f0-9]{64} -->", prompt)[0]
+                        with (probe / "design-sends").open("a") as sends:
+                            sends.write(marker + "\n")
+                        disconnected = probe / "design-disconnected"
+                        if not disconnected.exists():
+                            disconnected.touch()
+                            sys.exit(0)
+                        (state.parent / "audit.md").write_text("# Audit Log\n\n" + marker + "\n")
+                        stage, status, phase = "Build and Test", "Ready to proceed", "CONSTRUCTION"
+                        stream("Aprovação de design registrada.")
+                    state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                                     f"- **Lifecycle Phase**: {phase}\n- **Current Stage**: {stage}\n"
+                                     f"- **Status**: {status}\n")
+                elif workflow:
                     prompt = request["params"]["prompt"][0]["text"]
                     requirements = state.parent / "inception" / "requirements"
                     requirements.mkdir(parents=True, exist_ok=True)

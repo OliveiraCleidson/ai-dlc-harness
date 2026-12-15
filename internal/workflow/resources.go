@@ -240,7 +240,7 @@ func runtimeResources(root *os.Root) (map[string]string, error) {
 	}
 	hashes := make(map[string]string, len(files))
 	for _, item := range files {
-		if !item.runtime() {
+		if !item.runtime() || item.path == diagramSkill || item.path == wireframeSkill {
 			continue
 		}
 		match, err := resourceMatches(root, item)
@@ -251,6 +251,25 @@ func runtimeResources(root *os.Root) (map[string]string, error) {
 			return nil, fmt.Errorf("prepare os recursos AI-DLC antes de abrir uma conversa: falta %s", item.path)
 		}
 		hashes[item.path] = digest(item.data)
+	}
+	return hashes, nil
+}
+
+func visualResources(root *os.Root) (map[string]string, error) {
+	hashes := make(map[string]string, 2)
+	for _, name := range []string{diagramSkill, wireframeSkill} {
+		data, err := resources.ReadFile("assets/skills/" + strings.TrimPrefix(name, skillsDir+"/"))
+		if err != nil {
+			return nil, err
+		}
+		match, err := resourceMatches(root, resourceFile{name, data})
+		if errors.Is(err, errResourceConflict) {
+			return nil, nil
+		}
+		if err != nil || !match {
+			return nil, err
+		}
+		hashes[name] = digest(data)
 	}
 	return hashes, nil
 }

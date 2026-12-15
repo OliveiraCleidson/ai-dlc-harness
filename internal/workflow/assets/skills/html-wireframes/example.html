@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exemplo de revisão de uma solicitação</title>
+  <style>
+    body { font: 1rem system-ui, sans-serif; color: #262626; background: #fafafa; margin: 2rem auto; max-width: 32rem; padding: 0 1rem; }
+    section { border: 1px solid #767676; background: white; border-radius: .4rem; padding: 1.2rem; }
+    section:not(:first-child) { display: none; }
+    main:has(section:target) section:not(:target) { display: none; }
+    main section:target { display: block; }
+    a:focus-visible { outline: 3px solid #242424; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section id="lista">
+      <h1>Solicitações</h1>
+      <p>Uma solicitação aguarda revisão.</p>
+      <a href="#detalhe">Ver solicitação</a>
+    </section>
+    <section id="detalhe">
+      <h1>Detalhe da solicitação</h1>
+      <p>Alteração de endereço de entrega.</p>
+      <a href="#lista">Voltar à lista</a>
+      <a href="#confirmacao">Confirmar revisão</a>
+    </section>
+    <section id="confirmacao">
+      <h1>Revisão concluída</h1>
+      <p>A solicitação pode seguir para processamento.</p>
+      <a href="#lista">Voltar às solicitações</a>
+    </section>
+  </main>
+</body>
+</html>

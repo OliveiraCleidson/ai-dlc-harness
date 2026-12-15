@@ -62,6 +62,9 @@ def workflow_turn(prompt):
     rule = ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md"
     assert rule in context and (workspace / rule).is_file()
     assert all(folder in context for folder in ("code/", "docs/", "tmp/", "aidlc-docs/"))
+    for skill in ("excalidraw-diagrams", "html-wireframes"):
+        path = f".aidlc-interface/skills/{skill}/SKILL.md"
+        assert path in context and (workspace / path).is_file()
     state = workspace / "aidlc-docs/aidlc-state.md"
     requirements = state.parent / "inception/requirements"
     requirements.mkdir(parents=True, exist_ok=True)
