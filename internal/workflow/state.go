@@ -1,0 +1,249 @@
+package workflow
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"strings"
+)
+
+const stateSource = "aidlc-docs/aidlc-state.md"
+const stateProjection = ".aidlc-interface/state.yaml"
+const projectionHeader = "schema_version: 1\nworkflow: aws-ai-dlc-v1\n"
+
+type State struct {
+	Installed     bool              `json:"installed"`
+	Vision        bool              `json:"vision"`
+	Environment   bool              `json:"environment"`
+	Phase         string            `json:"phase"`
+	Stage         string            `json:"stage,omitempty"`
+	Status        string            `json:"status,omitempty"`
+	ResourceIssue string            `json:"resourceIssue,omitempty"`
+	Stale         bool              `json:"stale,omitempty"`
+	Gate          string            `json:"gate,omitempty"`
+	GateRevision  string            `json:"gateRevision,omitempty"`
+	OffersStories bool              `json:"offersStories,omitempty"`
+	Artifacts     []Artifact        `json:"artifacts,omitempty"`
+	PhaseOutcomes map[string]string `json:"phaseOutcomes,omitempty"`
+}
+
+func ProjectState(workspace string) (State, error) {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return State{}, fmt.Errorf("abrir pasta do projeto: %w", err)
+	}
+	defer root.Close()
+	state := State{
+		Vision: hasDocument(root, "vision.md"), Environment: hasDocument(root, "tech-env.md"),
+		Phase: "preparation",
+	}
+	if _, err := runtimeResources(root); err == nil {
+		state.Installed = true
+	} else if hasDocument(root, coreFile) || hasDocument(root, installRecord) {
+		state.ResourceIssue = err.Error()
+	}
+	var sourceDigest string
+	data, err := readStateFile(root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		state.Phase, state.Stale = "unknown", true
+	default:
+		state.Phase, state.Stage, state.Status = readProgress(string(data))
+		state.Stale = state.Phase == "unknown"
+		if !state.Stale {
+			state.PhaseOutcomes = readPhaseOutcomes(string(data))
+		}
+		sourceDigest = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	state.Artifacts = projectArtifacts(root)
+	state.Gate = projectGate(state)
+	switch state.Gate {
+	case "questions":
+		if questions, _, err := readProjectRegular(root, QuestionsPath, maxQuestionDocument); err == nil {
+			state.GateRevision = digest(questions)
+		}
+	case "review":
+		if requirements, _, err := readProjectRegular(root, RequirementsPath, 1024*1024); err == nil {
+			state.GateRevision = digest(requirements)
+		}
+		if audit, _, err := readProjectRegular(root, AuditPath, 1024*1024); err == nil {
+			for _, section := range strings.Split(strings.ToLower(string(audit)), "\n## ") {
+				heading, _, _ := strings.Cut(section, "\n")
+				if strings.Contains(heading, "requirements analysis") && strings.Contains(heading, "review") {
+					state.OffersStories = strings.Contains(section, "add user stories") || strings.Contains(section, "incluir histórias")
+				}
+			}
+		}
+	}
+	previous, err := root.Lstat(stateProjection)
+	if errors.Is(err, fs.ErrNotExist) && !state.Installed {
+		return state, nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return state, err
+	}
+	var old []byte
+	if previous != nil {
+		if previous.Mode().IsRegular() && previous.Size() < 4096 {
+			old, err = root.ReadFile(stateProjection)
+		}
+		if err != nil || !bytes.HasPrefix(old, []byte(projectionHeader)) {
+			return state, errors.New("o arquivo .aidlc-interface/state.yaml já existe e foi preservado")
+		}
+	} else {
+		if err := root.MkdirAll(".aidlc-interface", 0o755); err != nil {
+			return state, err
+		}
+	}
+	if state.Phase == "preparation" && old != nil {
+		if bytes.Contains(old, []byte("stale: true")) || bytes.Contains(old, []byte("\nsource_sha256: \"")) {
+			state.Phase, state.Stale = "unknown", true
+		}
+	}
+	projection := fmt.Appendf([]byte(projectionHeader), "phase: %q\nstage: %q\nstatus: %q\nstale: %t\nvision: %t\ntech_env: %t\n",
+		state.Phase, state.Stage, state.Status, state.Stale, state.Vision, state.Environment)
+	if sourceDigest != "" {
+		projection = fmt.Appendf(projection, "source: %q\nsource_sha256: %q\n", stateSource, sourceDigest)
+	}
+	if bytes.Equal(old, projection) {
+		return state, nil
+	}
+	return state, publish(root, stateProjection, projection, true)
+}
+
+var pendingRequirementsReview = regexp.MustCompile(`\b(?:awaiting|waiting for|pending)\s+(?:(?:formal|explicit|human|user)\s+)*(?:approval|review)\b`)
+
+func projectGate(state State) string {
+	if state.Stale || state.Phase != "inception" {
+		return ""
+	}
+	stage := strings.ToLower(state.Stage)
+	if !strings.Contains(stage, "requirements analysis") && !strings.Contains(stage, "análise de requisitos") {
+		return ""
+	}
+	situation := stage + " " + strings.ToLower(state.Status)
+	for _, marker := range []string{"awaiting answers", "awaiting user answers", "waiting for user answers", "question-answer gate", "aguardando respostas", "pending answers"} {
+		if strings.Contains(situation, marker) {
+			return "questions"
+		}
+	}
+	pendingReview := pendingRequirementsReview.MatchString(situation)
+	for _, marker := range []string{"aguardando aprovação", "aguardando revisão", "approval gate", "formal review", "review required"} {
+		pendingReview = pendingReview || strings.Contains(situation, marker)
+	}
+	if pendingReview {
+		for _, artifact := range state.Artifacts {
+			if artifact.Path == RequirementsPath {
+				return "review"
+			}
+		}
+	}
+	return ""
+}
+
+func hasDocument(root *os.Root, name string) bool {
+	info, err := root.Stat(name)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+func readStateFile(root *os.Root) ([]byte, error) {
+	const maxStateSize = 256 * 1024
+	info, err := root.Stat(stateSource)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxStateSize {
+		return nil, errors.New("arquivo de estado AI-DLC inválido")
+	}
+	file, err := root.Open(stateSource)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxStateSize+1))
+	if len(data) > maxStateSize {
+		return nil, errors.New("arquivo de estado AI-DLC excede o tamanho esperado")
+	}
+	return data, err
+}
+
+var workflowField = regexp.MustCompile(`^-\s+\*\*(Lifecycle Phase|Current Phase|Current Stage|Status)\*\*:\s*(.{1,120})$`)
+
+func readProgress(markdown string) (phase, stage, status string) {
+	lines := strings.Split(markdown, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "# AI-DLC State Tracking" {
+		return "unknown", "", ""
+	}
+	section := ""
+	for _, line := range lines[1:] {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "## ") {
+			section = line
+		}
+		if section != "## Project Information" && section != "## Current Status" {
+			continue
+		}
+		field := workflowField.FindStringSubmatch(line)
+		if field == nil {
+			continue
+		}
+		value := strings.Trim(strings.TrimSpace(field[2]), "*\x60")
+		switch field[1] {
+		case "Lifecycle Phase", "Current Phase":
+			phase = strings.ToLower(value)
+		case "Current Stage":
+			stage = value
+			if prefix, name, ok := strings.Cut(stage, " - "); ok && knownPhase(strings.ToLower(prefix)) {
+				phase, stage = strings.ToLower(prefix), name
+			}
+		case "Status":
+			status = value
+		}
+	}
+	if !knownPhase(phase) || stage == "" {
+		return "unknown", "", ""
+	}
+	return phase, stage, status
+}
+
+func knownPhase(phase string) bool {
+	return phase == "inception" || phase == "construction" || phase == "operations"
+}
+
+func readPhaseOutcomes(markdown string) map[string]string {
+	type count struct{ total, complete, skipped int }
+	phases := map[string]count{}
+	current := ""
+	for line := range strings.SplitSeq(markdown, "\n") {
+		line = strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(line, "##") {
+			current = strings.TrimSuffix(strings.TrimPrefix(line, "### "), " phase")
+		}
+		if !knownPhase(current) || (!strings.HasPrefix(line, "- [x] ") && !strings.HasPrefix(line, "- [ ] ")) {
+			continue
+		}
+		c := phases[current]
+		c.total++
+		if strings.Contains(line, "(skipped") || strings.Contains(line, "(skip approved") {
+			c.skipped++
+		} else if strings.HasPrefix(line, "- [x] ") {
+			c.complete++
+		}
+		phases[current] = c
+	}
+	outcomes := map[string]string{}
+	for phase, c := range phases {
+		if c.skipped == c.total {
+			outcomes[phase] = "skipped"
+		} else if c.complete+c.skipped == c.total {
+			outcomes[phase] = "complete"
+		}
+	}
+	return outcomes
+}
