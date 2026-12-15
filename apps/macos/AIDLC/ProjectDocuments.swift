@@ -1,0 +1,513 @@
+import AppKit
+import Combine
+import PDFKit
+import SwiftUI
+import WebKit
+
+enum ProjectDocuments {
+    struct Artifact: Decodable, Identifiable {
+        let path: String
+        let title: String
+        let group: String
+        var id: String { path }
+    }
+
+    struct Entry: Decodable, Identifiable {
+        let path: String
+        let name: String
+        let directory: Bool
+        var id: String { path }
+    }
+
+    struct Page: Decodable {
+        let entries: [Entry]
+        let next: Int?
+    }
+
+    struct File: Decodable {
+        let path: String
+        let mimeType: String
+        let data: Data
+    }
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
+                                          _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
+        let data = try await Task.detached(priority: .utility) {
+            let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = output
+            let input = payload.map { _ in Pipe() }
+            if let input { process.standardInput = input }
+            try process.run()
+            if let input, let payload {
+                defer { try? input.fileHandleForWriting.close() }
+                try input.fileHandleForWriting.write(contentsOf: payload)
+            }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                throw Failure(message: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            return data
+        }.value
+        try Task.checkCancellation()
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    static func relativeLink(_ url: URL) -> String? {
+        guard url.scheme == "aidlc-file", url.host == "project",
+              url.query == nil, url.fragment == nil else { return nil }
+        let path = String(url.path.dropFirst())
+        return !path.isEmpty ? path : nil
+    }
+}
+
+@MainActor
+final class ProjectFileTree: ObservableObject {
+    private struct Workspace {
+        var expanded: Set<String> = ["."]
+        var files = false
+    }
+
+    @Published private var workspaces: [UUID: Workspace] = [:]
+
+    func expanded(_ id: UUID) -> Set<String> { workspaces[id]?.expanded ?? ["."] }
+    func browsingFiles(_ id: UUID) -> Bool { workspaces[id]?.files ?? false }
+    func browse(_ files: Bool, project: UUID) { workspaces[project, default: Workspace()].files = files }
+
+    func toggleFolder(_ path: String, project: UUID) {
+        if !workspaces[project, default: Workspace()].expanded.insert(path).inserted {
+            workspaces[project]?.expanded.remove(path)
+        }
+    }
+}
+
+@MainActor
+private final class ProjectFilesModel: ObservableObject {
+    struct State {
+        var pages: [String: ProjectDocuments.Page] = [:]
+        var loading: Set<String> = []
+        var errors: [String: String] = [:]
+    }
+
+    @Published private(set) var state = State()
+    private var generation = UUID()
+
+    func reload(project: ChatHistoryStore.Project, folders: Set<String>) async {
+        generation = UUID()
+        state = State()
+        for path in folders.sorted() {
+            guard !Task.isCancelled else { return }
+            await load(path, project: project)
+        }
+    }
+
+    func load(_ path: String, project: ChatHistoryStore.Project, next: Int? = nil) async {
+        guard state.loading.insert(path).inserted else { return }
+        let request = generation
+        defer { if generation == request { state.loading.remove(path) } }
+        do {
+            let page = try await ProjectDocuments.request(ProjectDocuments.Page.self, "files", project: project,
+                                                          [path, String(next ?? 0)])
+            guard !Task.isCancelled, generation == request else { return }
+            let old = next == nil ? [] : state.pages[path]?.entries ?? []
+            state.pages[path] = ProjectDocuments.Page(entries: old + page.entries, next: page.next)
+            state.errors[path] = nil
+        } catch {
+            if !Task.isCancelled, generation == request { state.errors[path] = error.localizedDescription }
+        }
+    }
+}
+
+@MainActor
+private final class ProjectPreviewModel: ObservableObject {
+    enum State {
+        case loading
+        case loaded(ProjectDocuments.File)
+        case failed(String)
+    }
+
+    @Published private(set) var state = State.loading
+
+    var file: ProjectDocuments.File? {
+        if case .loaded(let file) = state { return file }
+        return nil
+    }
+
+    var failure: String? {
+        if case .failed(let message) = state { return message }
+        return nil
+    }
+
+    func load(_ path: String, project: ChatHistoryStore.Project) async {
+        do {
+            let loaded = try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
+            guard !Task.isCancelled else { return }
+            state = .loaded(loaded)
+        } catch {
+            guard !Task.isCancelled else { return }
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    func fail(_ message: String) { state = .failed(message) }
+}
+
+struct ProjectDocumentsPane: View {
+    let project: ChatHistoryStore.Project
+    let artifacts: [ProjectDocuments.Artifact]
+    let revision: Int
+    @ObservedObject var treeState: ProjectFileTree
+    let openFile: (String, Bool) -> Void
+    let openReport: (String) -> Void
+    let close: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var localRevision = 0
+    @StateObject private var model = ProjectFilesModel()
+    private var pages: [String: ProjectDocuments.Page] { model.state.pages }
+    private var loading: Set<String> { model.state.loading }
+    private var folderErrors: [String: String] { model.state.errors }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("Documentos", selection: Binding(get: { treeState.browsingFiles(project.id) },
+                                                       set: { treeState.browse($0, project: project.id) })) {
+                    Text("Artefatos").tag(false)
+                    Text("Arquivos").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented)
+                Button { localRevision += 1 } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Atualizar arquivos").accessibilityLabel("Atualizar arquivos")
+                Button("Fechar painel", systemImage: "sidebar.right", action: close).labelStyle(.iconOnly)
+            }
+            .padding(12)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    if treeState.browsingFiles(project.id) {
+                        ForEach(tree(".", depth: 0)) { row in
+                            treeRow(row)
+                        }
+                    } else if artifacts.isEmpty {
+                        Text("Os documentos aparecem aqui conforme o AI-DLC avança.")
+                            .foregroundStyle(AppTypography.secondaryText)
+                    } else {
+                        ForEach(["Entradas", "Análise de requisitos", "Planejamento", "Andamento"], id: \.self) { group in
+                            let items = artifacts.filter { $0.group == group }
+                            if !items.isEmpty {
+                                Text(group).font(AppTypography.label).accessibilityAddTraits(.isHeader)
+                                ForEach(items) { file in fileButton(file.path, title: file.title) }
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(AppTypography.detail)
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+        .task(id: revision + localRevision) {
+            await model.reload(project: project, folders: treeState.expanded(project.id))
+        }
+    }
+
+    private struct TreeRow: Identifiable {
+        let entry: ProjectDocuments.Entry?
+        let folder: String
+        let depth: Int
+        var id: String { entry?.path ?? "more:" + folder }
+    }
+
+    private func tree(_ path: String, depth: Int) -> [TreeRow] {
+        guard let page = pages[path] else { return [TreeRow(entry: nil, folder: path, depth: depth)] }
+        var rows: [TreeRow] = []
+        for entry in page.entries {
+            rows.append(TreeRow(entry: entry, folder: path, depth: depth))
+            if entry.directory && treeState.expanded(project.id).contains(entry.path) && depth < 64 {
+                rows.append(contentsOf: tree(entry.path, depth: depth + 1))
+            }
+        }
+        if page.next != nil || folderErrors[path] != nil { rows.append(TreeRow(entry: nil, folder: path, depth: depth)) }
+        return rows
+    }
+
+    @ViewBuilder private func treeRow(_ row: TreeRow) -> some View {
+        Group {
+            if let entry = row.entry {
+                if entry.directory {
+                    let expanded = treeState.expanded(project.id).contains(entry.path)
+                    Button {
+                        treeState.toggleFolder(entry.path, project: project.id)
+                        if pages[entry.path] == nil && treeState.expanded(project.id).contains(entry.path) {
+                            Task { await model.load(entry.path, project: project) }
+                        }
+                    } label: {
+                        Label(entry.name, systemImage: expanded ? "folder.fill" : "folder")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Recolher \(entry.name)" : "Expandir \(entry.name)")
+                    .accessibilityIdentifier("project-folder-\(entry.path)")
+                } else {
+                    fileButton(entry.path, title: entry.name)
+                }
+            } else if loading.contains(row.folder) {
+                ProgressView().controlSize(.small)
+            } else if let error = folderErrors[row.folder] {
+                VStack(alignment: .leading) {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("Tentar novamente") { Task { await model.load(row.folder, project: project, next: pages[row.folder]?.next) } }
+                }
+            } else if let next = pages[row.folder]?.next {
+                Button("Carregar mais") { Task { await model.load(row.folder, project: project, next: next) } }
+            } else {
+                Text("Pasta vazia").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, CGFloat(min(row.depth, 16)) * 12)
+    }
+
+    private func fileButton(_ path: String, title: String) -> some View {
+        Button { openFile(path, false) } label: {
+            Label(title, systemImage: "doc.text")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("project-document-\(path)")
+        .help(path)
+        .contextMenu {
+            Button("Fixar aba") { openFile(path, true) }
+            if WorkspaceDocument.isReport(path) {
+                Button("Abrir no navegador") { openReport(path) }
+            } else {
+                Button("Abrir no navegador · Em Breve") {}.disabled(true)
+            }
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openFile(path, true) })
+    }
+
+}
+
+struct ProjectDocumentReader: View {
+    let project: ChatHistoryStore.Project
+    let document: WorkspaceDocument
+    var inBrowser = false
+    let revision: Int
+    let onMode: (WorkspaceDocument.Mode) -> Void
+    let onOpenReport: () -> Void
+    let onOpenSource: () -> Void
+    let onLink: (String) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var preview = ProjectPreviewModel()
+    private var file: ProjectDocuments.File? { preview.file }
+    private var failure: String? { preview.failure }
+    @State private var retry = 0
+
+    private var ext: String { URL(fileURLWithPath: document.path).pathExtension.lowercased() }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(document.path).font(AppTypography.label).lineLimit(1).help(document.path)
+                Spacer(minLength: 4)
+                if file != nil && ["md", "markdown"].contains(ext) {
+                    Button(document.mode == .source ? "Ler documento" : "Ver fonte") {
+                        onMode(document.mode == .source ? .preview : .source)
+                    }
+                }
+                if file != nil && WorkspaceDocument.isReport(document.path) {
+                    if inBrowser {
+                        Button("Ver fonte", action: onOpenSource)
+                    } else {
+                        Button("Visualizar relatório", action: onOpenReport)
+                            .help("Abrir relatório no navegador")
+                    }
+                }
+                Button("Revelar no Finder", systemImage: "folder") { reveal() }
+                    .labelStyle(.iconOnly)
+                    .help("Revelar no Finder")
+            }
+            .font(AppTypography.detail)
+            .padding(10)
+            Divider()
+            if let failure {
+                VStack(spacing: 8) {
+                    Text(failure)
+                    Button("Tentar novamente") { retry += 1 }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let file {
+                reader(file)
+            } else {
+                ProgressView("Abrindo documento…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: revision + retry) { await preview.load(document.path, project: project) }
+    }
+
+    @ViewBuilder private func reader(_ file: ProjectDocuments.File) -> some View {
+        if inBrowser, WorkspaceDocument.isReport(document.path) {
+            LocalReportView(project: project, file: file)
+                .accessibilityIdentifier("project-html-preview")
+        } else if ext == "pdf", let pdf = PDFDocument(data: file.data) {
+            ProjectPDFView(document: pdf)
+        } else if file.mimeType.hasPrefix("image/"), let image = NSImage(data: file.data) {
+            Image(nsImage: image).resizable().scaledToFit().padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(document.path)
+        } else if let content = String(data: file.data, encoding: .utf8) {
+            ScrollView {
+                Group {
+                    if ["md", "markdown"].contains(ext), document.mode == .preview {
+                        ChatMarkdownView(source: content, dark: colorScheme == .dark, projectLinks: true,
+                                         projectDirectory: (document.path as NSString).deletingLastPathComponent)
+                            .environment(\.openURL, OpenURLAction { url in
+                                if let path = ProjectDocuments.relativeLink(url) { onLink(path); return .handled }
+                                return .systemAction
+                            })
+                    } else {
+                        Text(content).font(AppTypography.code).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+            .accessibilityIdentifier("project-document-preview")
+        } else {
+            Text("Use o Finder para abrir este formato.")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func reveal() {
+        let components = document.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard document.path.rangeOfCharacter(from: CharacterSet(charactersIn: "\\:\0")) == nil,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && $0.lowercased() != ".git" }) else {
+            preview.fail("O caminho está fora dos arquivos do projeto.")
+            return
+        }
+        let root = URL(fileURLWithPath: project.path).resolvingSymlinksInPath()
+        let item = root.appendingPathComponent(document.path).resolvingSymlinksInPath()
+        guard item.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: item.path) else {
+            preview.fail("O arquivo está fora do projeto ou foi removido.")
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([item])
+    }
+}
+
+private struct ProjectPDFView: NSViewRepresentable {
+    let document: PDFDocument
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        return view
+    }
+    func updateNSView(_ view: PDFView, context: Context) {
+        if view.document !== document { view.document = document }
+    }
+}
+
+private struct LocalReportView: NSViewRepresentable {
+    let project: ChatHistoryStore.Project
+    let file: ProjectDocuments.File
+
+    func makeCoordinator() -> Loader { Loader(project: project, file: file) }
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: "aidlc-report")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        return view
+    }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        let loader = context.coordinator
+        guard loader.loaded != file.data else { return }
+        loader.file = file
+        loader.loaded = file.data
+        var request = URLComponents()
+        request.scheme = "aidlc-report"
+        request.host = "project"
+        request.path = "/" + file.path
+        if let url = request.url { view.load(URLRequest(url: url)) }
+    }
+
+    private static let policy = "default-src 'none'; img-src aidlc-report:; style-src aidlc-report: 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+
+    @MainActor final class Loader: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
+        let project: ChatHistoryStore.Project
+        var file: ProjectDocuments.File
+        var loaded: Data?
+        private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+        init(project: ChatHistoryStore.Project, file: ProjectDocuments.File) {
+            self.project = project
+            self.file = file
+        }
+
+        func webView(_ view: WKWebView, decidePolicyFor navigation: WKNavigationAction) async -> WKNavigationActionPolicy {
+            let url = navigation.request.url
+            return url?.scheme == "aidlc-report" && url?.host == "project" &&
+                url?.path == "/" + file.path ? .allow : .cancel
+        }
+
+        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            let key = ObjectIdentifier(task as AnyObject)
+            let currentFile = file
+            tasks[key] = Task { @MainActor in
+                defer { tasks[key] = nil }
+                do {
+                    guard let url = task.request.url, url.host == "project",
+                          url.scheme == "aidlc-report", url.query == nil else { throw URLError(.noPermissionsToReadFile) }
+                    let path = String(url.path.dropFirst())
+                    let parent = (currentFile.path as NSString).deletingLastPathComponent
+                    if path != currentFile.path {
+                        let ext = (path as NSString).pathExtension.lowercased()
+                        guard ["css", "png", "jpg", "jpeg", "gif", "webp"].contains(ext),
+                              (parent.isEmpty ? !path.contains("/") : path.hasPrefix(parent + "/")) else {
+                            throw URLError(.noPermissionsToReadFile)
+                        }
+                    }
+                    let result = path == currentFile.path ? currentFile :
+                        try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
+                    guard !Task.isCancelled else { return }
+                    var headers = ["Content-Type": result.mimeType, "Content-Security-Policy": LocalReportView.policy]
+                    var bytes = result.data
+                    if path == currentFile.path {
+                        guard let source = String(data: result.data, encoding: .utf8) else { throw URLError(.cannotDecodeRawData) }
+                        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(LocalReportView.policy)\">"
+                        // Place the policy before any source content, keeping the document in standards mode.
+                        bytes = Data(("<!doctype html>" + meta + source).utf8)
+                        headers["Content-Type"] = "text/html; charset=utf-8"
+                    }
+                    guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+                        throw URLError(.badServerResponse)
+                    }
+                    task.didReceive(response)
+                    task.didReceive(bytes)
+                    task.didFinish()
+                } catch {
+                    if !Task.isCancelled { task.didFailWithError(error) }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+            tasks.removeValue(forKey: ObjectIdentifier(task as AnyObject))?.cancel()
+        }
+    }
+}

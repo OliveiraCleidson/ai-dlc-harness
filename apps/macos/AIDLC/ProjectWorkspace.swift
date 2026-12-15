@@ -1,0 +1,534 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ProjectWorkspace: View {
+    @ObservedObject var model: ProjectWorkspaceModel
+    @ObservedObject var session: ConversationViewModel
+    @ObservedObject var tabs: WorkspaceTabs
+    let availability: [SetupAgent: AgentAvailability]
+    @ObservedObject var voice: ElevenVoiceSettings
+    let readReplies: Bool
+    let waitingForAgents: Bool
+    let onVerifyAgent: () -> Void
+    let onConfigure: () -> Void
+    let onFreeChat: () -> Void
+
+    @State private var choosingFolder = false
+    @State private var creatingProjectSheet = false
+    @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
+    @AppStorage("workspace.artifactsSidebarWidth") private var artifactsWidth = 320.0
+    @State private var documentsVisible = false
+    @State private var phasesVisible = false
+
+    private var legacyEntry: Bool { model.legacyEntry }
+    private var canChangeProject: Bool { model.canChangeProject }
+    private var selected: ChatHistoryStore.Project? { model.selected }
+    private var selectedProfile: String { model.state.selection.profile?.rawValue ?? "" }
+    private var showingFreeChat: Bool { model.state.selection.isFreeChat }
+    private var projects: [ChatHistoryStore.Project] { model.state.projects }
+    private var progress: [UUID: ProjectProgress] { model.state.progress }
+    private var errors: [UUID: String] { model.state.errors }
+    private var loading: Set<UUID> { model.state.loading }
+    private var creatingProject: Bool { model.state.creatingProject }
+    private var pendingProjectFolder: URL? { model.state.pendingProjectFolder }
+    private var scope: WorkspaceTabs.Scope { .init(project: selected) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.width >= 740 {
+                HStack(spacing: 0) {
+                    let width = leadingWidth(in: geometry.size.width)
+                    sidebar.frame(width: width)
+                    WorkspaceDivider(label: "Largura da barra de projetos", width: width, direction: 1) { value in
+                        sidebarWidth = leadingWidth(in: geometry.size.width, requested: value)
+                    }
+                    .accessibilityIdentifier("workspace-project-divider")
+                    detail(width: geometry.size.width - width - WorkspacePanelLimits.divider)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    HStack {
+                        Menu {
+                            if legacyEntry { Button("Chat livre", action: onFreeChat) }
+                            ForEach(projects) { project in
+                                Button(project.name) { model.select(project) }
+                            }
+                        } label: {
+                            Label(selected?.name ?? "Projetos", systemImage: "sidebar.left")
+                        }
+                        .disabled(!canChangeProject)
+                        Spacer()
+                        if !projects.isEmpty || showingFreeChat { newProject.labelStyle(.iconOnly) }
+                        openFolder.labelStyle(.iconOnly)
+                        if !legacyEntry { settingsMenu }
+                    }
+                    .padding(8)
+                    Divider()
+                    detail(width: geometry.size.width)
+                }
+            }
+        }
+        .sheet(isPresented: $creatingProjectSheet, onDismiss: model.clearProjectCreationError) {
+            ProjectCreationSheet(model: model)
+        }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { model.register($0) }
+        .alert("Não foi possível abrir o projeto", isPresented: Binding(
+            get: { model.state.registrationError != nil },
+            set: { if !$0 { model.clearRegistrationError() } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.state.registrationError ?? "")
+        }
+    }
+
+    private var openFolder: some View {
+        Button { choosingFolder = true } label: {
+            Label("Abrir pasta existente", systemImage: "folder")
+        }
+        .disabled(!canChangeProject)
+        .help("Adicionar uma pasta de projeto")
+    }
+
+    private var newProject: some View {
+        Button(action: requestProject) {
+            Label(createProjectTitle, systemImage: "folder.badge.plus")
+        }
+        .disabled(!canChangeProject)
+        .help("Preparar um projeto na pasta sugerida")
+    }
+
+    private var createProjectTitle: String {
+        if legacyEntry && pendingProjectFolder != nil { return "Tentar novamente" }
+        return projects.isEmpty ? (legacyEntry ? "Criar meu primeiro projeto" : "Iniciar projeto") : "Novo projeto"
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Projetos").font(AppTypography.itemTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if !projects.isEmpty || showingFreeChat { newProject.labelStyle(.iconOnly) }
+                openFolder.labelStyle(.iconOnly)
+            }
+            .padding(.horizontal, 4)
+            List {
+                ForEach(projects) { project in
+                    Button { model.select(project) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(project.name, systemImage: "folder")
+                                .font(AppTypography.label).lineLimit(1)
+                            if let item = progress[project.id] {
+                                Text(item.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                            } else if errors[project.id] != nil {
+                                Text("Pasta indisponível").font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("project-\(project.id.uuidString)")
+                    .listRowBackground(RoundedRectangle(cornerRadius: 6)
+                        .fill(selected == project ? Color.accentColor.opacity(0.18) : .clear))
+                    .disabled(!canChangeProject)
+                    .help(project.path)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            Divider()
+            if legacyEntry {
+                Button(action: onFreeChat) {
+                    Label("Chat livre", systemImage: "bubble.left").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .font(AppTypography.label)
+                .disabled(!canChangeProject)
+            } else {
+                settingsMenu
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial)
+    }
+
+    private var settingsMenu: some View {
+        Menu {
+            Button("Ajustes de conexão e voz", action: onConfigure)
+            Button("Chat livre", action: onFreeChat).disabled(!canChangeProject)
+        } label: { Label("Ajustes", systemImage: "gearshape") }
+        .font(AppTypography.label)
+    }
+
+    private func requestProject() {
+        if legacyEntry {
+            Task { await model.createProject() }
+        } else {
+            creatingProjectSheet = true
+        }
+    }
+
+    private func leadingWidth(in width: Double, requested: Double? = nil) -> Double {
+        let trailingMinimum = WorkspacePanelLimits.right.lowerBound + WorkspacePanelLimits.divider
+        let minimumForBoth = WorkspacePanelLimits.left.lowerBound + WorkspacePanelLimits.divider
+            + WorkspacePanelLimits.contentMinimum + trailingMinimum
+        let reserve = documentsVisible && selected != nil && width >= minimumForBoth ? trailingMinimum : 0
+        return WorkspacePanelLimits.width(requested ?? sidebarWidth, in: WorkspacePanelLimits.left,
+                                          available: width - WorkspacePanelLimits.contentMinimum - WorkspacePanelLimits.divider - reserve)
+    }
+
+    private func rightWidth(in width: Double, requested: Double? = nil) -> Double {
+        WorkspacePanelLimits.width(requested ?? artifactsWidth, in: WorkspacePanelLimits.right,
+                                   available: width - WorkspacePanelLimits.contentMinimum - WorkspacePanelLimits.divider)
+    }
+
+    @ViewBuilder
+    private func detail(width: Double) -> some View {
+        let compact = width < WorkspacePanelLimits.contentMinimum + WorkspacePanelLimits.right.lowerBound + WorkspacePanelLimits.divider
+        VStack(spacing: 0) {
+            if let selected {
+                projectHeader(selected, compact: compact)
+                Divider()
+            }
+            if !compact || !documentsVisible || selected == nil {
+                WorkspaceTabBar(tabs: tabs, scope: scope, availability: availability,
+                                mainTitle: selected != nil ? "AI-DLC" : (showingFreeChat ? "Chat livre" : "Início"),
+                                mainSymbol: selected != nil || showingFreeChat ? "bubble.left" : "house") { agent in
+                    guard availability[agent]?.state == .ready else { return }
+                    model.openChat(agent: agent)
+                }
+                Divider()
+            }
+            HStack(spacing: 0) {
+                if !compact || !documentsVisible || selected == nil {
+                    tabContent(compact: compact)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if documentsVisible, let selected {
+                    let panelWidth = rightWidth(in: width)
+                    if !compact {
+                        WorkspaceDivider(label: "Largura do painel de artefatos", width: panelWidth, direction: -1) {
+                            artifactsWidth = rightWidth(in: width, requested: $0)
+                        }
+                        .accessibilityIdentifier("workspace-artifacts-divider")
+                    }
+                    ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
+                                         revision: model.state.documentRevisions[selected.id, default: 0],
+                                         treeState: model.fileTree, openFile: { path, fixed in
+                        tabs.openFile(path, in: .project(selected.id), fixed: fixed)
+                        if compact { documentsVisible = false }
+                    }, openReport: { path in
+                        tabs.openReport(path, in: .project(selected.id))
+                        if compact { documentsVisible = false }
+                    }, close: { documentsVisible = false })
+                    .id(selected.id)
+                    .frame(width: compact ? nil : panelWidth)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(compact: Bool) -> some View {
+        let tab = tabs.active(in: scope)
+        Group {
+            switch tab.content {
+            case .main:
+                if let selected {
+                    if let agent = model.projectAgent {
+                        projectFlow(selected, agent: agent, conversation: session)
+                    } else if progress[selected.id]?.installed == true {
+                        ContentUnavailableAgent(title: "Escolha um agente para o AI-DLC", onConfigure: onConfigure)
+                    } else {
+                        projectIntro(selected)
+                    }
+                } else if model.state.projectsLoaded && !showingFreeChat {
+                    firstProject
+                } else if model.state.projectsLoaded {
+                    if model.activeFreeAgent != nil {
+                        ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
+                                              waitingForAgents: waitingForAgents, showsNewConversation: legacyEntry,
+                                              onConfigure: onConfigure)
+                    } else {
+                        ContentUnavailableAgent(onConfigure: onConfigure)
+                    }
+                } else {
+                    ProgressView("Abrindo projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .assistant(let agent, let conversation):
+                if let selected {
+                    projectFlow(selected, agent: agent, conversation: conversation)
+                } else {
+                    ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
+                                          waitingForAgents: waitingForAgents, showsNewConversation: false, onConfigure: onConfigure)
+                }
+            case .file(let document):
+                if let selected {
+                    ProjectDocumentReader(project: selected, document: document,
+                                          revision: model.state.documentRevisions[selected.id, default: 0],
+                                          onMode: { mode in
+                        var updated = document
+                        updated.mode = mode
+                        tabs.update(updated, in: .project(selected.id))
+                    }, onOpenReport: {
+                        tabs.openReport(document.path, in: .project(selected.id))
+                    }, onOpenSource: {}, onLink: {
+                        tabs.openFile($0, in: .project(selected.id))
+                    })
+                }
+            case .website(let browser):
+                WorkspaceBrowser(model: browser)
+            case .report(let path):
+                if let selected {
+                    ProjectDocumentReader(project: selected, document: WorkspaceDocument(path: path), inBrowser: true,
+                                          revision: model.state.documentRevisions[selected.id, default: 0],
+                                          onMode: { _ in }, onOpenReport: {}, onOpenSource: {
+                        tabs.openFile(path, in: .project(selected.id))
+                    }, onLink: { tabs.openFile($0, in: .project(selected.id)) })
+                }
+            }
+        }
+        .id(SurfaceIdentity(scope: scope, tab: tab.id))
+    }
+
+    private struct SurfaceIdentity: Hashable {
+        let scope: WorkspaceTabs.Scope
+        let tab: WorkspaceTabs.ID
+    }
+
+    @ViewBuilder private func projectFlow(_ project: ChatHistoryStore.Project, agent: SetupAgent,
+                                          conversation: ConversationViewModel) -> some View {
+        if let item = progress[project.id], item.installed,
+           let profile = ProjectProfile(rawValue: selectedProfile),
+           profile != .execution || (item.vision && item.environment) {
+            if !legacyEntry, let status = availability[agent]?.state, status != .ready {
+                VStack(spacing: 12) {
+                    Text("\(agent.name) indisponível").font(AppTypography.sectionTitle)
+                    Text("Verifique o agente para continuar o projeto. Os artefatos já estão disponíveis.")
+                    Button("Verificar agente do projeto novamente", action: onVerifyAgent).buttonStyle(.borderedProminent)
+                    Button("Configurar agente", action: onConfigure)
+                }
+                .multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if conversation.target?.agent != agent || conversation.target?.project?.project.id != project.id {
+                ProgressView("Verificando projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProjectWorkflowChat(conversation: conversation, item: item, profile: profile, legacy: legacyEntry,
+                                    decision: model.decision, voice: voice, readReplies: readReplies,
+                                    waitingForAgents: waitingForAgents,
+                                    refreshing: loading.contains(project.id), hasError: errors[project.id] != nil,
+                                    onConfigure: onConfigure, openArtifact: { tabs.openFile($0, in: .project(project.id)) },
+                                    start: {
+                    if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
+                })
+            }
+        } else {
+            projectIntro(project)
+        }
+    }
+
+    private var firstProject: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "folder.badge.plus")
+                .font(.largeTitle)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text("Seu primeiro projeto").font(AppTypography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("O app prepara a pasta e abre a conversa para você começar.")
+                .font(AppTypography.body)
+                .lineSpacing(AppTypography.readingLineSpacing)
+                .foregroundStyle(AppTypography.secondaryText)
+            if creatingProject {
+                ProgressView("Preparando projeto…")
+            } else {
+                Button(createProjectTitle, action: requestProject)
+                .buttonStyle(.borderedProminent)
+                openFolder.buttonStyle(.borderless)
+                if let pendingProjectFolder {
+                    Text(pendingProjectFolder.path)
+                        .font(AppTypography.metadata)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func projectHeader(_ project: ChatHistoryStore.Project, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(project.name).font(AppTypography.itemTitle).lineLimit(1).help(project.path)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.path, isDirectory: true)])
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .help("Mostrar no Finder")
+                .accessibilityLabel("Mostrar no Finder")
+                Button { Task { await model.refresh(project) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(loading.contains(project.id))
+                .help("Atualizar andamento")
+                .accessibilityLabel("Atualizar andamento")
+                if !legacyEntry {
+                    Button(documentsVisible && compact ? "Voltar ao fluxo" : "Artefatos", systemImage: "sidebar.right") {
+                        documentsVisible.toggle()
+                    }
+                    .accessibilityIdentifier("project-documents-toggle")
+                }
+                if let item = progress[project.id], item.installed, legacyEntry {
+                    Menu(ProjectProfile(rawValue: selectedProfile)?.title ?? "Perfil") {
+                        Button("Preparação") { model.activate(.preparation) }
+                        Button("Execução v1") { model.activate(.execution) }
+                            .disabled(!item.vision || !item.environment)
+                        Button("Verificar e restaurar recursos") { Task { await model.refresh(project, prepare: true) } }
+                    }
+                    .fixedSize()
+                    .disabled(session.status == .waiting || loading.contains(project.id))
+                }
+            }
+            if let item = progress[project.id] {
+                if !legacyEntry {
+                    Group {
+                        if compact {
+                            Button("Ver etapas") { phasesVisible.toggle() }
+                                .buttonStyle(.link)
+                                .popover(isPresented: $phasesVisible, arrowEdge: .top) {
+                                    VStack(alignment: .leading, spacing: 9) { phaseSteps(item) }.padding(14)
+                                }
+                        } else {
+                            HStack(spacing: 13) { phaseSteps(item) }
+                        }
+                    }
+                    .font(AppTypography.label)
+                }
+                let next = item.gate == "questions" ? "Aguardando respostas" : item.gate == "review" ? "Revisar requisitos" : item.status
+                Text([item.title, item.stage, legacyEntry ? item.status : next].compactMap { $0 }.joined(separator: " · "))
+                    .font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error = errors[project.id] ?? progress[project.id]?.resourceIssue {
+                if progress[project.id] == nil { Text("Andamento indisponível").font(AppTypography.label) }
+                Text(error).font(AppTypography.detail).textSelection(.enabled)
+            }
+        }
+        .padding(12)
+    }
+
+    private func phaseSteps(_ item: ProjectProgress) -> some View {
+        ForEach(["preparation", "inception", "construction", "operations"], id: \.self) { phase in
+            let title = phase == "preparation" ? "Preparação" : phase.capitalized
+            let active = phase == item.phase
+            let complete = (phase == "preparation" && item.vision && item.environment) || item.phaseOutcomes?[phase] == "complete"
+            let skipped = item.phaseOutcomes?[phase] == "skipped"
+            let symbol = active ? "largecircle.fill.circle" : skipped ? "minus.circle" : complete ? "checkmark.circle.fill" : "circle"
+            let status = active ? "etapa atual" : skipped ? "pulada" : complete ? "concluída" : ""
+            Label(title, systemImage: symbol)
+                .foregroundStyle(active ? Color.accentColor : AppTypography.secondaryText)
+                .accessibilityLabel(status.isEmpty ? title : "\(title), \(status)")
+        }
+    }
+
+    private func projectIntro(_ project: ChatHistoryStore.Project) -> some View {
+        VStack(spacing: 10) {
+            if let item = progress[project.id], item.installed {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").font(.title)
+                    .foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                Text("Trabalhar neste projeto").font(AppTypography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(item.vision && item.environment
+                     ? "A visão e o ambiente técnico estão disponíveis. Revise os documentos ou abra a execução."
+                     : "Prepare a visão e o ambiente técnico do projeto.")
+                    .foregroundStyle(AppTypography.secondaryText)
+                    .font(AppTypography.body)
+                    .lineSpacing(AppTypography.readingLineSpacing)
+                if legacyEntry {
+                    HStack {
+                        Button("Abrir preparação") { model.activate(.preparation) }.buttonStyle(.borderedProminent)
+                        if item.vision && item.environment { Button("Abrir execução v1") { model.activate(.execution) } }
+                    }
+                } else {
+                    ProgressView("Verificando projeto…")
+                }
+            } else if loading.contains(project.id) {
+                ProgressView("Verificando projeto…")
+            } else {
+                Text("Configurar AI-DLC").font(AppTypography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text("O app adiciona as skills e as regras v1 em .aidlc-interface e .aidlc, preservando os arquivos existentes.")
+                    .foregroundStyle(AppTypography.secondaryText)
+                    .font(AppTypography.body)
+                    .lineSpacing(AppTypography.readingLineSpacing)
+                Button(progress[project.id]?.resourceIssue == nil ? "Preparar projeto" : "Atualizar recursos") {
+                    Task { await model.refresh(project, prepare: true) }
+                }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+}
+
+private struct ProjectWorkflowChat: View {
+    @ObservedObject var conversation: ConversationViewModel
+    let item: ProjectProgress
+    let profile: ProjectProfile
+    let legacy: Bool
+    let decision: WorkflowDecision?
+    @ObservedObject var voice: ElevenVoiceSettings
+    let readReplies: Bool
+    let waitingForAgents: Bool
+    let refreshing: Bool
+    let hasError: Bool
+    let onConfigure: () -> Void
+    let openArtifact: (String) -> Void
+    let start: () -> Void
+
+    private var actionTitle: String? {
+        if legacy {
+            return conversation.transcript.messages.isEmpty && item.gate == nil
+                ? (profile == .preparation ? "Começar preparação" : "Iniciar AI-DLC v1") : nil
+        }
+        return item.nextAction?.title
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let actionTitle {
+                Button(actionTitle, action: start)
+                    .buttonStyle(.borderedProminent).padding(8)
+                    .disabled(conversation.status != .ready || refreshing || hasError)
+            }
+            ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
+                                  waitingForAgents: waitingForAgents, decision: decision,
+                                  gate: legacy || profile != .execution ? nil : item.decision,
+                                  openArtifact: openArtifact, showsNewConversation: legacy, onConfigure: onConfigure)
+                .id(conversation.target)
+        }
+    }
+}
+
+private struct ContentUnavailableAgent: View {
+    var title = "Escolha um agente para o chat livre"
+    let onConfigure: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(title).font(AppTypography.sectionTitle)
+            Button("Escolher agente", action: onConfigure).buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

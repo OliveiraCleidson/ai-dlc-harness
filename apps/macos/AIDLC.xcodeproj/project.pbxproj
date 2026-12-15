@@ -1,0 +1,322 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000002 /* AIDLCApp.swift */; };
+		A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000014 /* PetalaMotion.swift */; };
+		A1D1C0000000000000000012 /* PetalaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000015 /* PetalaView.swift */; };
+		A1D1C0000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000016 /* Assets.xcassets */; };
+		A1D1C0000000000000000018 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000019 /* WelcomeView.swift */; };
+		A1D1C0000000000000000020 /* AgentSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000021 /* AgentSetupView.swift */; };
+		A1D1C0000000000000000022 /* AgentSetupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000023 /* AgentSetupService.swift */; };
+		A1D1C0000000000000000024 /* ACPDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000025 /* ACPDebugView.swift */; };
+		A1D1C0000000000000000026 /* ConversationSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000027 /* ConversationSetupView.swift */; };
+		A1D1C0000000000000000028 /* ElevenVoiceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000029 /* ElevenVoiceService.swift */; };
+		A1D1C0000000000000000030 /* VoiceTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000031 /* VoiceTurn.swift */; };
+		A1D1C0000000000000000032 /* ConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000033 /* ConversationViewModel.swift */; };
+		A1D1C0000000000000000034 /* ChatTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000035 /* ChatTranscript.swift */; };
+		A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000037 /* ChatConversationView.swift */; };
+		A1D1C0000000000000000038 /* ChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000039 /* ChatComposer.swift */; };
+		A1D1C0000000000000000040 /* ChatScrollObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000041 /* ChatScrollObserver.swift */; };
+		A1D1C0000000000000000042 /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000043 /* ChatMarkdown.swift */; };
+		A1D1C0000000000000000044 /* ChatHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000045 /* ChatHistoryStore.swift */; };
+		A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000047 /* ProjectWorkspace.swift */; };
+		A1D1C0000000000000000048 /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
+		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
+		A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000053 /* WorkflowDecision.swift */; };
+		B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000010 /* ConversationIdentity.swift */; };
+		B61D1C000000000000000021 /* ConversationTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000011 /* ConversationTransport.swift */; };
+		B61D1C000000000000000022 /* JourneyModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000012 /* JourneyModel.swift */; };
+		B61D1C000000000000000023 /* ProjectWorkspaceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */; };
+		B61D1C000000000000000024 /* AIDLCHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000014 /* AIDLCHelper.swift */; };
+		B61D1C000000000000000025 /* JourneyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000015 /* JourneyState.swift */; };
+		C71D1C000000000000000020 /* ProjectCreation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000010 /* ProjectCreation.swift */; };
+		C71D1C000000000000000021 /* WorkspaceTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000011 /* WorkspaceTabs.swift */; };
+		C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000012 /* WorkspaceBrowser.swift */; };
+		C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000013 /* WorkspaceDivider.swift */; };
+		C71D1C000000000000000024 /* WorkspaceTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000014 /* WorkspaceTabBar.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1D1C0000000000000000002 /* AIDLCApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLCApp.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000003 /* AIDLC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = AIDLC.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1D1C0000000000000000014 /* PetalaMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalaMotion.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000015 /* PetalaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalaView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1D1C0000000000000000019 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000021 /* AgentSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSetupView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000023 /* AgentSetupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSetupService.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000025 /* ACPDebugView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPDebugView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000027 /* ConversationSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSetupView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000029 /* ElevenVoiceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElevenVoiceService.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000031 /* VoiceTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTurn.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000033 /* ConversationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationViewModel.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000035 /* ChatTranscript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTranscript.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000037 /* ChatConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConversationView.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000039 /* ChatComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposer.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000041 /* ChatScrollObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScrollObserver.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000043 /* ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMarkdown.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000045 /* ChatHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryStore.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000047 /* ProjectWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspace.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000049 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000053 /* WorkflowDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDecision.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000010 /* ConversationIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationIdentity.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000011 /* ConversationTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTransport.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000012 /* JourneyModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyModel.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspaceModel.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000014 /* AIDLCHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLCHelper.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000015 /* JourneyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyState.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000010 /* ProjectCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreation.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000011 /* WorkspaceTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000012 /* WorkspaceBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowser.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000013 /* WorkspaceDivider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDivider.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000014 /* WorkspaceTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBar.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A1D1C0000000000000000004 = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000005 /* AIDLC */,
+				A1D1C0000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A1D1C0000000000000000005 /* AIDLC */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000002 /* AIDLCApp.swift */,
+				A1D1C0000000000000000014 /* PetalaMotion.swift */,
+				A1D1C0000000000000000015 /* PetalaView.swift */,
+				A1D1C0000000000000000016 /* Assets.xcassets */,
+				A1D1C0000000000000000019 /* WelcomeView.swift */,
+				A1D1C0000000000000000021 /* AgentSetupView.swift */,
+				A1D1C0000000000000000023 /* AgentSetupService.swift */,
+				A1D1C0000000000000000025 /* ACPDebugView.swift */,
+				A1D1C0000000000000000027 /* ConversationSetupView.swift */,
+				A1D1C0000000000000000029 /* ElevenVoiceService.swift */,
+				A1D1C0000000000000000031 /* VoiceTurn.swift */,
+				A1D1C0000000000000000033 /* ConversationViewModel.swift */,
+				A1D1C0000000000000000035 /* ChatTranscript.swift */,
+				A1D1C0000000000000000037 /* ChatConversationView.swift */,
+				A1D1C0000000000000000039 /* ChatComposer.swift */,
+				A1D1C0000000000000000041 /* ChatScrollObserver.swift */,
+				A1D1C0000000000000000043 /* ChatMarkdown.swift */,
+				A1D1C0000000000000000045 /* ChatHistoryStore.swift */,
+				A1D1C0000000000000000047 /* ProjectWorkspace.swift */,
+				A1D1C0000000000000000049 /* AppTypography.swift */,
+				B61D1C000000000000000010 /* ConversationIdentity.swift */,
+				B61D1C000000000000000011 /* ConversationTransport.swift */,
+				B61D1C000000000000000012 /* JourneyModel.swift */,
+				B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */,
+				B61D1C000000000000000014 /* AIDLCHelper.swift */,
+				B61D1C000000000000000015 /* JourneyState.swift */,
+				C71D1C000000000000000010 /* ProjectCreation.swift */,
+				C71D1C000000000000000011 /* WorkspaceTabs.swift */,
+				C71D1C000000000000000012 /* WorkspaceBrowser.swift */,
+				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
+				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
+				A1D1C0000000000000000053 /* WorkflowDecision.swift */,
+				A1D1C0000000000000000051 /* ProjectDocuments.swift */,
+			);
+			path = AIDLC;
+			sourceTree = "<group>";
+		};
+		A1D1C0000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000003 /* AIDLC.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1D1C0000000000000000007 /* AIDLC */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1D1C000000000000000000B /* Build configuration list for PBXNativeTarget "AIDLC" */;
+			buildPhases = (
+				A1D1C0000000000000000009 /* Sources */,
+				A1D1C0000000000000000017 /* Resources */,
+				A1D1C0000000000000000010 /* Build Go CLI */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AIDLC;
+			productName = AIDLC;
+			productReference = A1D1C0000000000000000003 /* AIDLC.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1D1C0000000000000000008 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = A1D1C000000000000000000A /* Build configuration list for PBXProject "AIDLC" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = A1D1C0000000000000000004;
+			productRefGroup = A1D1C0000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1D1C0000000000000000007 /* AIDLC */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1D1C0000000000000000017 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1D1C0000000000000000013 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1D1C0000000000000000010 /* Build Go CLI */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Build Go CLI";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aidlc-cli",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/build-go-helper.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A1D1C0000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C71D1C000000000000000024 /* WorkspaceTabBar.swift in Sources */,
+				C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */,
+				C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */,
+				C71D1C000000000000000021 /* WorkspaceTabs.swift in Sources */,
+				C71D1C000000000000000020 /* ProjectCreation.swift in Sources */,
+				B61D1C000000000000000025 /* JourneyState.swift in Sources */,
+				B61D1C000000000000000024 /* AIDLCHelper.swift in Sources */,
+				B61D1C000000000000000023 /* ProjectWorkspaceModel.swift in Sources */,
+				B61D1C000000000000000022 /* JourneyModel.swift in Sources */,
+				B61D1C000000000000000021 /* ConversationTransport.swift in Sources */,
+				B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */,
+				A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */,
+				A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */,
+				A1D1C0000000000000000012 /* PetalaView.swift in Sources */,
+				A1D1C0000000000000000018 /* WelcomeView.swift in Sources */,
+				A1D1C0000000000000000020 /* AgentSetupView.swift in Sources */,
+				A1D1C0000000000000000022 /* AgentSetupService.swift in Sources */,
+				A1D1C0000000000000000024 /* ACPDebugView.swift in Sources */,
+				A1D1C0000000000000000026 /* ConversationSetupView.swift in Sources */,
+				A1D1C0000000000000000028 /* ElevenVoiceService.swift in Sources */,
+				A1D1C0000000000000000030 /* VoiceTurn.swift in Sources */,
+				A1D1C0000000000000000032 /* ConversationViewModel.swift in Sources */,
+				A1D1C0000000000000000034 /* ChatTranscript.swift in Sources */,
+				A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */,
+				A1D1C0000000000000000038 /* ChatComposer.swift in Sources */,
+				A1D1C0000000000000000040 /* ChatScrollObserver.swift in Sources */,
+				A1D1C0000000000000000042 /* ChatMarkdown.swift in Sources */,
+				A1D1C0000000000000000044 /* ChatHistoryStore.swift in Sources */,
+				A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */,
+				A1D1C0000000000000000048 /* AppTypography.swift in Sources */,
+				A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */,
+				A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1D1C000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A1D1C000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A1D1C000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "O AI DLC usa o microfone para enviar sua fala ao agente escolhido.";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cleidsonoliveira.aidlc;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		A1D1C000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "O AI DLC usa o microfone para enviar sua fala ao agente escolhido.";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cleidsonoliveira.aidlc;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1D1C000000000000000000A /* Build configuration list for PBXProject "AIDLC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D1C000000000000000000C /* Debug */,
+				A1D1C000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1D1C000000000000000000B /* Build configuration list for PBXNativeTarget "AIDLC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D1C000000000000000000E /* Debug */,
+				A1D1C000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = A1D1C0000000000000000008 /* Project object */;
+}

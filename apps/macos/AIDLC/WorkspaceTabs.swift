@@ -1,0 +1,156 @@
+import Combine
+import Foundation
+
+struct WorkspaceDocument: Equatable {
+    enum Mode: Equatable { case preview, source }
+    let path: String
+    var mode: Mode = .preview
+    var fixed = false
+
+    static func isReport(_ path: String) -> Bool {
+        ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
+    }
+}
+
+@MainActor
+final class WorkspaceTabs: ObservableObject {
+    enum Scope: Hashable {
+        case global
+        case project(UUID)
+
+        init(project: ChatHistoryStore.Project?) {
+            self = project.map { .project($0.id) } ?? .global
+        }
+    }
+
+    enum ID: Hashable {
+        case main
+        case assistant(UUID)
+        case file(String)
+        case website(UUID)
+        case report(String)
+    }
+
+    enum Content {
+        case main
+        case assistant(SetupAgent, ConversationViewModel)
+        case file(WorkspaceDocument)
+        case website(WorkspaceBrowserModel)
+        case report(String)
+    }
+
+    struct Tab: Identifiable {
+        let id: ID
+        var content: Content
+    }
+
+    private struct Stack {
+        var tabs: [Tab] = []
+        var active = ID.main
+    }
+
+    @Published private var stacks: [Scope: Stack] = [:]
+    private var assistantTurns: [ID: AnyCancellable] = [:]
+    private let history: ChatHistoryStore
+
+    init(history: ChatHistoryStore) { self.history = history }
+
+    func tabs(in scope: Scope) -> [Tab] {
+        [Tab(id: .main, content: .main)] + (stacks[scope]?.tabs ?? [])
+    }
+
+    func active(in scope: Scope) -> Tab {
+        let stack = stacks[scope]
+        return stack?.tabs.first(where: { $0.id == stack?.active }) ?? Tab(id: .main, content: .main)
+    }
+
+    func select(_ id: ID, in scope: Scope) {
+        guard id == .main || stacks[scope]?.tabs.contains(where: { $0.id == id }) == true else { return }
+        stacks[scope, default: Stack()].active = id
+    }
+
+    func assistants(in scope: Scope) -> [(SetupAgent, ConversationViewModel)] {
+        (stacks[scope]?.tabs ?? []).compactMap {
+            if case .assistant(let agent, let session) = $0.content { return (agent, session) }
+            return nil
+        }
+    }
+
+    func openChat(agent: SetupAgent, project: ChatHistoryStore.Project?, afterTurn: (() -> Void)? = nil) {
+        let historyKey = project.map { "assistant:\($0.id.uuidString):\(agent.rawValue)" }
+        let session = ConversationViewModel(history: history, historyKeyOverride: historyKey)
+        let scope = Scope(project: project)
+        let id = ID.assistant(UUID())
+        if let afterTurn {
+            assistantTurns[id] = session.$completedTurn.compactMap { $0 }.sink { _ in afterTurn() }
+        }
+        append(Tab(id: id, content: .assistant(agent, session)), in: scope)
+        if project == nil { session.activate(.free(agent)) }
+    }
+
+    func openBrowser(in scope: Scope) {
+        append(Tab(id: .website(UUID()), content: .website(WorkspaceBrowserModel())), in: scope)
+    }
+
+    func openReport(_ path: String, in scope: Scope) {
+        guard WorkspaceDocument.isReport(path) else { return }
+        let id = ID.report(path)
+        if stacks[scope]?.tabs.contains(where: { $0.id == id }) == true {
+            select(id, in: scope)
+        } else {
+            append(Tab(id: id, content: .report(path)), in: scope)
+        }
+    }
+
+    func openFile(_ path: String, in scope: Scope, fixed: Bool = false) {
+        let id = ID.file(path)
+        if let existing = stacks[scope]?.tabs.first(where: { $0.id == id }) {
+            if fixed, case .file(var document) = existing.content {
+                document.fixed = true
+                update(document, in: scope)
+            }
+            select(id, in: scope)
+            return
+        }
+        if !fixed {
+            stacks[scope, default: Stack()].tabs.removeAll {
+                if case .file(let document) = $0.content { return !document.fixed }
+                return false
+            }
+        }
+        append(Tab(id: id, content: .file(WorkspaceDocument(path: path, fixed: fixed))), in: scope)
+    }
+
+    func update(_ document: WorkspaceDocument, in scope: Scope) {
+        guard let index = stacks[scope]?.tabs.firstIndex(where: { $0.id == .file(document.path) }) else { return }
+        stacks[scope]?.tabs[index].content = .file(document)
+    }
+
+    func close(_ id: ID, in scope: Scope) {
+        guard var stack = stacks[scope], let index = stack.tabs.firstIndex(where: { $0.id == id }) else { return }
+        let tab = stack.tabs.remove(at: index)
+        assistantTurns[id] = nil
+        if case .assistant(_, let session) = tab.content { session.close() }
+        if case .website(let browser) = tab.content { browser.stop() }
+        if stack.active == id { stack.active = index > 0 ? stack.tabs[index - 1].id : .main }
+        stacks[scope] = stack
+    }
+
+    func closeAll() {
+        assistantTurns.removeAll()
+        for stack in stacks.values {
+            for tab in stack.tabs {
+                if case .assistant(_, let session) = tab.content { session.close() }
+                if case .website(let browser) = tab.content { browser.stop() }
+            }
+        }
+        stacks.removeAll()
+    }
+
+    private func append(_ tab: Tab, in scope: Scope) {
+        var stack = stacks[scope] ?? Stack()
+        stack.tabs.append(tab)
+        stack.active = tab.id
+        stacks[scope] = stack
+    }
+}

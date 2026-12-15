@@ -1,0 +1,412 @@
+import Combine
+import Foundation
+
+struct ProjectProgress: Decodable, Sendable {
+    let installed: Bool
+    let vision: Bool
+    let environment: Bool
+    let phase: String
+    let stage: String?
+    let status: String?
+    let resourceIssue: String?
+    let stale: Bool?
+    let gate: String?
+    let gateRevision: String?
+    let offersStories: Bool?
+    let artifacts: [ProjectDocuments.Artifact]?
+    let phaseOutcomes: [String: String]?
+
+    var decision: WorkflowDecision.Gate? {
+        gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true) }
+    }
+
+    var nextAction: NextAction? {
+        guard installed, gate == nil, phaseOutcomes?["operations"] != "complete" else { return nil }
+        if stale == true { return .inspect }
+        if !vision || !environment { return .prepare }
+        return phase == "preparation" ? .begin : .resume
+    }
+
+    enum NextAction: Equatable {
+        case prepare, begin, resume, inspect
+
+        var title: String {
+            switch self {
+            case .prepare: "Preparar projeto"
+            case .begin: "Continuar AI-DLC"
+            case .resume: "Retomar etapa"
+            case .inspect: "Verificar andamento"
+            }
+        }
+    }
+
+    var title: String {
+        switch phase {
+        case "inception": "Inception"
+        case "construction": "Construction"
+        case "operations": "Operations"
+        case "preparation":
+            if resourceIssue != nil { "Recursos pendentes" }
+            else { installed ? (vision && environment ? "Entradas prontas" : "Preparação") : "A configurar" }
+        default: "Andamento indisponível"
+        }
+    }
+
+}
+
+private enum ProjectWorkspaceService {
+    enum Operation: String {
+        case initialize = "init"
+        case prepare, status
+    }
+
+    static func load(path: String, operation: Operation) throws -> ProjectProgress {
+        let process = try AIDLCHelper.process(["project", operation.rawValue, path])
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw ProjectError(message: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return try JSONDecoder().decode(ProjectProgress.self, from: data)
+    }
+}
+
+struct ProjectError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+enum WorkspaceSelection: Equatable {
+    case projects
+    case project(UUID, ProjectProfile?)
+    case freeChat(SetupAgent?)
+
+    var isFreeChat: Bool {
+        if case .freeChat = self { return true }
+        return false
+    }
+
+    var projectID: UUID? {
+        if case .project(let id, _) = self { return id }
+        return nil
+    }
+
+    var profile: ProjectProfile? {
+        if case .project(_, let profile) = self { return profile }
+        return nil
+    }
+}
+
+@MainActor
+final class ProjectWorkspaceModel: ObservableObject {
+    struct State {
+        var selection: WorkspaceSelection
+        var projects: [ChatHistoryStore.Project] = []
+        var projectsLoaded = false
+        var progress: [UUID: ProjectProgress] = [:]
+        var loading: Set<UUID> = []
+        var errors: [UUID: String] = [:]
+        var documentRevisions: [UUID: Int] = [:]
+        var creatingProject = false
+        var pendingProjectFolder: URL?
+        var registrationError: String?
+        var projectCreationError: String?
+    }
+
+    @Published private(set) var state: State
+    @Published private(set) var projectAgent: SetupAgent?
+    private var availability: [SetupAgent: Bool] = [:]
+
+    let fileTree = ProjectFileTree()
+    let tabs: WorkspaceTabs
+    let legacyEntry: Bool
+    private let session: ConversationViewModel
+    private let repository: ChatHistoryStore
+    private let preferences: UserDefaults
+    let projectRoot: URL
+    private var subscriptions: Set<AnyCancellable> = []
+    private var loadingProjects = false
+    private var refreshAgain: Set<UUID> = []
+    private var profiles: [UUID: ProjectProfile] = [:]
+    private var decisions: [UUID: WorkflowDecision] = [:]
+    private var startSubscription: AnyCancellable?
+
+    init(session: ConversationViewModel, repository: ChatHistoryStore, preferences: UserDefaults,
+         preferredAgent: SetupAgent?, legacyEntry: Bool) {
+        self.session = session
+        self.repository = repository
+        self.tabs = WorkspaceTabs(history: repository)
+        self.preferences = preferences
+        self.legacyEntry = legacyEntry
+        projectAgent = legacyEntry ? .kiro : preferredAgent
+        var root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("AI-DLC/Projetos", isDirectory: true)
+        #if DEBUG
+        if let testRoot = ProcessInfo.processInfo.environment["AIDLC_TEST_PROJECT_ROOT"] {
+            root = URL(fileURLWithPath: testRoot, isDirectory: true)
+        }
+        #endif
+        projectRoot = root
+        if let id = preferences.string(forKey: "projects.selectedID").flatMap(UUID.init(uuidString:)) {
+            let profile = preferences.string(forKey: "projects.profile").flatMap(ProjectProfile.init(rawValue:))
+            profiles[id] = profile
+            state = State(selection: .project(id, profile))
+        } else {
+            state = State(selection: .projects)
+        }
+        session.$completedTurn
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                guard let self, let project = self.session.target?.project?.project else { return }
+                Task { await self.refresh(project, repeatIfLoading: true) }
+            }
+            .store(in: &subscriptions)
+    }
+
+    var activeFreeAgent: SetupAgent? {
+        if case .freeChat(let agent) = state.selection { return agent }
+        return nil
+    }
+
+    var selected: ChatHistoryStore.Project? { state.projects.first { $0.id == state.selection.projectID } }
+    var canChangeProject: Bool { session.status != .waiting && !state.creatingProject }
+    var decision: WorkflowDecision? { state.selection.projectID.flatMap { decisions[$0] } }
+
+    func load() async {
+        guard !loadingProjects, !state.projectsLoaded else { return }
+        loadingProjects = true
+        defer { loadingProjects = false }
+        do {
+            state.projects = try repository.projects()
+            if !legacyEntry && !state.selection.isFreeChat && !state.projects.isEmpty {
+                let original = state.selection
+                let candidates = [selected].compactMap { $0 } + state.projects.filter { $0.id != original.projectID }
+                let available = await Task.detached(priority: .utility) {
+                    candidates.first { candidate in
+                        var directory = ObjCBool(false)
+                        return FileManager.default.fileExists(atPath: candidate.path, isDirectory: &directory) && directory.boolValue
+                    }
+                }.value
+                guard !Task.isCancelled else { return }
+                if state.selection == original, let project = available ?? candidates.first {
+                    changeSelection(.project(project.id, profiles[project.id]))
+                }
+            } else if state.selection.projectID != nil && selected == nil {
+                changeSelection(.projects)
+            }
+            state.projectsLoaded = true
+            if let current = selected { await refresh(current) }
+            for project in state.projects where project.id != selected?.id {
+                if Task.isCancelled { break }
+                await refresh(project)
+            }
+        } catch {
+            state.projectsLoaded = true
+            state.registrationError = error.localizedDescription
+        }
+    }
+
+    func select(_ project: ChatHistoryStore.Project) {
+        guard canChangeProject, state.selection.projectID != project.id else { return }
+        changeSelection(.project(project.id, legacyEntry ? nil : profiles[project.id]))
+        Task { await refresh(project) }
+    }
+
+    func openFreeChat(agent: SetupAgent?) {
+        guard canChangeProject else { return }
+        changeSelection(.freeChat(agent))
+    }
+
+    func updateAvailability(_ available: [SetupAgent: Bool]) {
+        guard availability != available else { return }
+        availability = available
+        reconcileConnection()
+    }
+
+    func updatePreferredAgent(_ agent: SetupAgent) {
+        guard !legacyEntry, projectAgent != agent else { return }
+        projectAgent = agent
+        startSubscription = nil
+        if let selected { Task { await refresh(selected) } }
+    }
+
+    func openChat(agent: SetupAgent) {
+        guard let project = selected else { tabs.openChat(agent: agent, project: nil); return }
+        tabs.openChat(agent: agent, project: project) { [weak self] in
+            Task { await self?.refresh(project, repeatIfLoading: true) }
+        }
+        Task { await refresh(project, repeatIfLoading: true) }
+    }
+
+    func activate(_ profile: ProjectProfile) {
+        guard canChangeProject, let project = selected, state.selection.profile != profile else { return }
+        changeSelection(.project(project.id, profile))
+    }
+
+    func startProfile() {
+        guard let project = selected, let profile = session.target?.project?.profile,
+              session.target?.project?.project.id == project.id,
+              state.progress[project.id]?.gate == nil else { return }
+        _ = session.send(profile.startPrompt)
+    }
+
+    func performNextAction(in conversation: ConversationViewModel) {
+        guard let project = selected, let item = state.progress[project.id], let action = item.nextAction,
+              state.errors[project.id] == nil, !state.loading.contains(project.id),
+              conversation.target?.project?.project.id == project.id, conversation.status == .ready else { return }
+        switch action {
+        case .begin:
+            guard canChangeProject, !tabs.assistants(in: .project(project.id)).contains(where: { $0.1.status == .waiting }) else { return }
+            activate(.execution)
+            guard let target = conversation.target?.project, target.profile == .execution else { return }
+            startSubscription = conversation.statusChanges.filter { $0 == .ready }.first().sink { [weak self, weak conversation] _ in
+                Task { @MainActor in
+                    guard self?.selected?.id == project.id, let conversation, conversation.target?.project == target,
+                          self?.state.progress[project.id]?.nextAction == .begin else { return }
+                    _ = conversation.send(ProjectProfile.execution.startPrompt)
+                }
+            }
+        case .prepare:
+            _ = conversation.send(ProjectProfile.preparation.startPrompt)
+        case .resume:
+            _ = conversation.send("Confira o andamento atual do AI-DLC e me oriente sobre o próximo passo. Aguarde minha confirmação antes de atravessar uma revisão humana.")
+        case .inspect:
+            _ = conversation.send("Faça apenas uma leitura dos documentos do AI-DLC, explique por que o estado não pôde ser identificado e sugira como recuperá-lo. Aguarde confirmação antes de alterar arquivos.")
+        }
+    }
+
+    func register(_ result: Result<URL, Error>) {
+        guard canChangeProject else { return }
+        do {
+            let folder = try result.get().standardizedFileURL.resolvingSymlinksInPath()
+            guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw ProjectError(message: "Escolha uma pasta acessível.")
+            }
+            let project = try repository.registerProject(path: folder.path)
+            state.projects = try repository.projects()
+            select(project)
+        } catch {
+            state.registrationError = error.localizedDescription
+        }
+    }
+
+    func clearRegistrationError() { state.registrationError = nil }
+
+    func clearProjectCreationError() { state.projectCreationError = nil }
+
+    @discardableResult
+    func createProject(named name: String? = nil, at requested: URL? = nil) async -> Bool {
+        guard canChangeProject else { return false }
+        state.creatingProject = true
+        state.projectCreationError = nil
+        defer { state.creatingProject = false }
+        do {
+            let folder: URL
+            if let pending = state.pendingProjectFolder, requested == nil || requested?.standardizedFileURL == pending.standardizedFileURL {
+                folder = pending
+            } else if let requested {
+                state.pendingProjectFolder = nil
+                let files = FileManager.default
+                try files.createDirectory(at: requested.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try files.createDirectory(at: requested, withIntermediateDirectories: false)
+                folder = requested
+            } else {
+                folder = try ChatHistoryStore.Project.reserveFolder(
+                    in: projectRoot, named: state.projects.isEmpty ? "Meu primeiro projeto" : "Novo projeto"
+                )
+            }
+            state.pendingProjectFolder = folder
+            let item = try await Task.detached(priority: .utility) {
+                try ProjectWorkspaceService.load(path: folder.path, operation: .initialize)
+            }.value
+            let project = try repository.registerProject(path: folder.resolvingSymlinksInPath().path, name: name)
+            state.projects = try repository.projects()
+            state.projectsLoaded = true
+            state.progress[project.id] = item
+            state.pendingProjectFolder = nil
+            changeSelection(.project(project.id, .preparation))
+            return true
+        } catch {
+            let path = requested?.path ?? state.pendingProjectFolder?.path ?? projectRoot.path
+            let message = "\(error.localizedDescription)\n\(path)"
+            if requested != nil {
+                state.projectCreationError = message
+            } else {
+                state.registrationError = message
+            }
+            return false
+        }
+    }
+
+    func refresh(_ project: ChatHistoryStore.Project, prepare: Bool = false, repeatIfLoading: Bool = false) async {
+        guard state.loading.insert(project.id).inserted else {
+            if repeatIfLoading { refreshAgain.insert(project.id) }
+            return
+        }
+        defer { state.loading.remove(project.id) }
+        let path = project.path
+        var shouldPrepare = prepare
+        repeat {
+            let preparing = shouldPrepare
+            do {
+                let item = try await Task.detached(priority: .utility) {
+                    try ProjectWorkspaceService.load(path: path, operation: preparing ? .prepare : .status)
+                }.value
+                guard !Task.isCancelled else { break }
+                state.progress[project.id] = item
+                state.documentRevisions[project.id, default: 0] += 1
+                state.errors[project.id] = nil
+                if !legacyEntry, state.selection.projectID == project.id, item.installed {
+                    let profile: ProjectProfile = if !item.vision || !item.environment { .preparation }
+                        else if item.phase != "preparation" || state.selection.profile == .execution { .execution }
+                        else { .preparation }
+                    if state.selection.profile != profile { changeSelection(.project(project.id, profile)) }
+                }
+            } catch {
+                // Preserve a confirmed conversation and gate when refreshing encounters a transient failure.
+                state.errors[project.id] = error.localizedDescription
+            }
+            if state.selection.projectID == project.id { reconcileConnection() }
+            shouldPrepare = false
+        } while refreshAgain.remove(project.id) != nil && !Task.isCancelled
+    }
+
+    private func changeSelection(_ selection: WorkspaceSelection) {
+        if state.selection != selection { startSubscription = nil }
+        state.selection = selection
+        if case .project(let id, let profile) = selection {
+            profiles[id] = profile
+            decisions[id] = decisions[id] ?? selected.map { WorkflowDecision(project: $0, store: repository) }
+            preferences.set(id.uuidString, forKey: "projects.selectedID")
+            preferences.set(profile?.rawValue ?? "", forKey: "projects.profile")
+        }
+        reconcileConnection()
+    }
+
+    private func reconcileConnection() {
+        if case .freeChat(let agent) = state.selection {
+            session.activate(agent.map(ConversationTarget.free))
+        } else if let project = selected, let item = state.progress[project.id], item.installed,
+                  let profile = state.selection.profile,
+                  profile != .execution || (item.vision && item.environment) {
+            if decisions[project.id] == nil { decisions[project.id] = WorkflowDecision(project: project, store: repository) }
+            if let agent = projectAgent, legacyEntry || availability[agent] != false {
+                session.activate(.project(ProjectConversation(project: project, profile: profile, agent: agent)))
+            } else if session.status != .waiting {
+                session.activate(nil)
+            }
+            for (agent, conversation) in tabs.assistants(in: .project(project.id)) where conversation.status != .waiting {
+                let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent))
+                if availability[agent] != false { conversation.activate(target, restoreLatest: false) }
+                else { conversation.activate(nil) }
+            }
+        } else if !(legacyEntry && state.selection == .projects && session.target?.project == nil) {
+            session.activate(nil)
+        }
+    }
+
+}
