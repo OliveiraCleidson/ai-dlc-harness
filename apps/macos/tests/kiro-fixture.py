@@ -1,0 +1,191 @@
+#!/usr/bin/python3
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+
+if sys.argv[1:] == ["--version"]:
+    print("1.0.0")
+    sys.exit(0)
+
+def send(**fields):
+    print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+turns = 0
+project = None
+mode = None
+probe = Path(value) if (value := os.environ.get("AIDLC_TEST_DISCOVERY_DIR")) else None
+workflow = os.environ.get("AIDLC_TEST_WORKFLOW") == "1"
+session_id = "fixture-voice-session"
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if method == "initialize":
+        if probe:
+            with (probe / "kiro-checks").open("a") as checks:
+                checks.write("initialize\n")
+        send(id=request["id"], result={
+            "protocolVersion": 1,
+            "agentInfo": {"name": "Fixture Kiro", "version": "1.0.0"},
+            "agentCapabilities": {"loadSession": "--agent-engine" in sys.argv[1:]},
+        })
+    elif method in ("session/new", "session/load"):
+        turns = 0
+        params = request["params"]
+        session = {"sessionId": "fixture-voice-session"}
+        if kiro := params.get("_meta", {}).get("kiro"):
+            project = Path(params["cwd"])
+            assert project == Path.cwd()
+            mode = kiro["modeId"]
+            assert kiro["customAgents"][0]["id"] == mode
+            assert kiro["customAgents"][0]["includeMcpJson"] is False
+            assert kiro["customAgents"][0]["permissions"]["rules"][0] == (
+                {"capability": "skill", "effect": "deny", "match": ["*"], "exclude": ["working-backwards", "tech-env"]}
+                if mode == "aidlc-preparacao-v1" else {"capability": "skill", "effect": "deny", "match": ["*"]}
+            )
+            assert params["mcpServers"] == []
+            assert Path(os.environ["KIRO_HOME"]).parts[-2:] == ("AI DLC", "kiro")
+            assert sys.argv[1:] == ["acp", "--agent-engine", "v3", "--workspace-trust", "untrusted"]
+            session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{project}:{mode}"))
+            session["sessionId"] = session_id
+            session["modes"] = {"currentModeId": mode, "availableModes": [{"id": mode, "name": mode}]}
+            if method == "session/load":
+                assert params["sessionId"] == session_id
+                if probe:
+                    with (probe / "project-loads").open("a") as checks:
+                        checks.write(f"{project.name} {mode}\n")
+        send(id=request["id"], result=session)
+        send(method="session/update", params={"sessionId": session_id, "update": {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "plan", "description": "Planejar o turno"}]
+        }})
+    elif method == "session/prompt":
+        assert request["params"]["sessionId"] == session_id
+        turns += 1
+        def stream(chunk):
+            send(method="session/update", params={"sessionId": session_id, "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}
+            }})
+
+        if project:
+            if mode == "aidlc-preparacao-v1":
+                assert (project / ".aidlc-interface/skills/working-backwards/SKILL.md").is_file()
+                (project / "vision.md").write_text("# Visão da fixture\n")
+                (project / "tech-env.md").write_text("# Ambiente da fixture\n")
+                stream(f"Entradas criadas em {project.name}.")
+            else:
+                assert mode == "aidlc-execucao-v1"
+                assert (project / ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md").is_file()
+                (project / "aidlc-docs").mkdir(exist_ok=True)
+                state = project / "aidlc-docs/aidlc-state.md"
+                if workflow:
+                    prompt = request["params"]["prompt"][0]["text"]
+                    requirements = state.parent / "inception" / "requirements"
+                    requirements.mkdir(parents=True, exist_ok=True)
+                    questions = requirements / "requirement-verification-questions.md"
+                    phase = "INCEPTION"
+                    if prompt.startswith("Vamos usar vision.md"):
+                        questions.write_text("# Perguntas da fixture\n\n## Question 1\nQual é o público?\n\n"
+                                             "A) Equipe interna\nB) Clientes\n\n[Answer]:\n\n"
+                                             "## Question 2\nQual é o formato?\n\nA) Texto\n"
+                                             "X) Other (please describe)\n\n[Answer]:\n")
+                        report = project / "0-relatorios"
+                        report.mkdir(exist_ok=True)
+                        (report / "0-relatorio.html").write_text(
+                            '<link rel="stylesheet" href="relatorio.css"><h1 hidden>Relatório local da fixture</h1>'
+                            '<link rel="stylesheet" href="../fora-do-relatorio.css">'
+                            '<h2 id="fora" hidden>CSS FORA DO RELATÓRIO</h2>'
+                            '<script>document.body.textContent = "SCRIPT EXECUTADO"</script>'
+                            '<img src="figura.png" alt="Figura do projeto">'
+                        )
+                        (report / "relatorio.css").write_text("h1[hidden] { display: block; color: navy; }")
+                        (project / "fora-do-relatorio.css").write_text("#fora[hidden] { display: block; }")
+                        (report / "figura.png").write_bytes(base64.b64decode(
+                            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFZkAAAAASUVORK5CYII="
+                        ))
+                        stage, status = "Requirements Analysis - Questions", "Waiting for user answers"
+                        stream("As perguntas da fixture estão prontas.")
+                    elif prompt.startswith("Preenchi os campos"):
+                        contents = questions.read_text()
+                        assert "[Answer]: A\n" in contents and "[Answer]: X - CSV diário\n" in contents
+                        if probe and not (probe / "notice-disconnected").exists():
+                            (probe / "notice-disconnected").touch()
+                            sys.exit(0)
+                        (requirements / "requirements.md").write_text("# Requisitos da fixture\n\nExportar CSV diário.\n")
+                        stage, status = "Requirements Analysis - Formal Review", "Review required"
+                        stream("Requisitos prontos para revisão.")
+                    elif prompt.startswith("Solicito ajustes"):
+                        assert prompt.endswith("Confirme que a exportação funciona sem rede.")
+                        (state.parent / "audit.md").write_text(f"# Audit Log\n\n**User Response**: {prompt}\n")
+                        stage, status = "Requirements Analysis - Formal Review", "Review required"
+                        stream("Confirmei a exportação sem rede. Os requisitos permanecem em revisão.")
+                    else:
+                        assert prompt.startswith("Aprovo explicitamente os requisitos de "), prompt
+                        with (state.parent / "audit.md").open("a") as audit:
+                            audit.write(f"\n**User Response**: {prompt}\n")
+                        stage, status = "Workflow Planning", "Ready to proceed"
+                        stream("A aprovação da fixture foi registrada.")
+                    state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                                     f"- **Lifecycle Phase**: {phase}\n- **Current Stage**: {stage}\n"
+                                     f"- **Status**: {status}\n")
+                elif turns == 1:
+                    state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                                     "- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Requirements Analysis\n"
+                                     "- **Status**: Awaiting approval\n")
+                    stream("Preparando a revisão dos requisitos.")
+                    if probe:
+                        deadline = time.monotonic() + 15
+                        while not (probe / "review-release").exists() and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                    stream("\n\nRevisão de Inception pronta.")
+                else:
+                    assert request["params"]["prompt"][0]["text"] == "Aprovo os requisitos da fixture"
+                    state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                                     "- **Lifecycle Phase**: CONSTRUCTION\n- **Current Stage**: Build and Test\n"
+                                     "- **Status**: Ready to proceed\n")
+                    stream("A resposta explícita foi recebida.")
+            send(id=request["id"], result={"stopReason": "end_turn"})
+            continue
+
+        if turns == 1:
+            assert request["params"]["prompt"][0]["text"] == "Primeira pergunta ao fixture\nSegunda linha"
+        prompt = request["params"]["prompt"][0]["text"]
+        if prompt == "Simule uma queda após o primeiro fragmento":
+            stream("Resposta parcial antes da desconexão.")
+            sys.exit(0)
+        if prompt == "Cancele este turno":
+            stream("Resposta parcial antes de parar.")
+            control = json.loads(next(sys.stdin))
+            assert control["method"] == "session/cancel"
+            assert control["params"]["sessionId"] == "fixture-voice-session"
+            send(id=request["id"], result={"stopReason": "cancelled"})
+            continue
+        if turns == 2:
+            def tool_update(kind, **tool):
+                send(method="session/update", params={"sessionId": "fixture-voice-session",
+                     "update": {"sessionUpdate": kind, "toolCallId": "simulated-read", **tool}})
+
+            tool_update("tool_call", title="Ler arquivo simulado", status="pending")
+            send(id="read-file", method="session/request_permission", params={
+                "sessionId": "fixture-voice-session",
+                "toolCall": {"toolCallId": "simulated-read", "title": "Ler arquivo simulado"},
+                "options": [{"optionId": "once", "name": "Permitir uma vez", "kind": "allow_once"}]
+            })
+            decision = json.loads(next(sys.stdin))
+            assert decision["id"] == "read-file"
+            assert decision["result"]["outcome"] == {"outcome": "selected", "optionId": "once"}
+            tool_update("tool_call_update", status="completed", content=[
+                {"type": "content", "content": {"type": "text", "text": "Conteúdo simulado."}}
+            ])
+        if turns == 3:
+            stream("\n\n".join(f"Parágrafo de teste {n}." for n in range(35)))
+            stream("\n\n- Item formatado\n\n[Link de teste](https://example.com)\n\n```swift\nlet answer")
+            time.sleep(3)
+            stream(" = 42\n```\n\nFim da resposta longa.")
+        else:
+            for chunk in ("Resposta do fixture ", str(turns)):
+                stream(chunk)
+        send(id=request["id"], result={"stopReason": "end_turn"})

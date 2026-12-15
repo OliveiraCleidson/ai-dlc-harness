@@ -1,0 +1,965 @@
+import AppKit
+import ApplicationServices
+import CryptoKit
+import Darwin
+
+func attribute(_ node: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(node, name as CFString, &value) == .success ? value : nil
+}
+
+func children(_ node: AXUIElement, _ name: String = kAXChildrenAttribute) -> [AXUIElement] {
+    attribute(node, name) as? [AXUIElement] ?? []
+}
+
+func find(_ label: String, in node: AXUIElement) -> AXUIElement? {
+    let attributes = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                      kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
+    if attributes.contains(where: { (attribute(node, $0) as? String) == label }) {
+        return node
+    }
+    for child in children(node) {
+        if let match = find(label, in: child) { return match }
+    }
+    return nil
+}
+
+struct RegressionFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+func wait<T>(_ description: String, seconds: TimeInterval = 25, until condition: () -> T?) throws -> T {
+    let deadline = Date.now.addingTimeInterval(seconds)
+    repeat {
+        if let value = condition() { return value }
+        Thread.sleep(forTimeInterval: 0.05)
+    } while Date.now < deadline
+    throw RegressionFailure(message: "Não apareceu: \(description)")
+}
+
+func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
+    guard AXIsProcessTrusted() else {
+        throw RegressionFailure(message: "Autorize a Acessibilidade para o terminal que executa este teste.")
+    }
+
+    let bundleID = "dev.cleidsonoliveira.aidlc.onboarding-regression"
+    if let preferences = UserDefaults(suiteName: bundleID) {
+        preferences.set(false, forKey: "setup.completed")
+        preferences.removeObject(forKey: "setup.preferredAgent")
+        if ["workflow-fixture", "workflow-real", "workspace-shell"].contains(codexMode ?? "") {
+            preferences.set("kiro", forKey: "setup.preferredAgent")
+        }
+        preferences.removeObject(forKey: "projects.selectedID")
+        preferences.removeObject(forKey: "projects.profile")
+        preferences.removeObject(forKey: "workspace.projectSidebarWidth")
+        preferences.removeObject(forKey: "workspace.artifactsSidebarWidth")
+        preferences.synchronize()
+    }
+    let existing = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
+    let probe = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: probe) }
+    let database = probe.appendingPathComponent("chat.sqlite3")
+    let projectRoot = probe.appendingPathComponent("Projetos", isDirectory: true)
+    let realWorkflow = codexMode == "workflow-real"
+    let identityAudit = codexMode == "agent-context"
+    let workspaceShell = codexMode == "workspace-shell"
+    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell
+    let unavailableProjectRoot = projectRoot
+    if !workflow { try Data().write(to: unavailableProjectRoot) }
+    func sqlite(_ command: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [database.path, ".timeout 1000", command]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw RegressionFailure(message: "Falha ao preparar o SQLite de teste.") }
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let unique = UUID().uuidString.prefix(6)
+    let existingFolder = projectRoot.appendingPathComponent("Meu primeiro projeto", isDirectory: true)
+    let first = projectRoot.appendingPathComponent("Meu primeiro projeto 2", isDirectory: true)
+    let second = probe.appendingPathComponent("Projeto B \(unique)", isDirectory: true)
+    try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+    let kiroChecks = probe.appendingPathComponent("kiro-checks")
+    let slowAgentStarted = probe.appendingPathComponent("slow-agent-started")
+    let slowAgentReleased = probe.appendingPathComponent("release-slow-agent")
+    func launch(onboarding: Bool, excluding: Set<pid_t>) throws -> NSRunningApplication {
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        launcher.arguments = [
+            "-n", "-F", "--env", "PATH=\(fixturePath):/usr/bin:/bin",
+            "--env", "AIDLC_TEST_DISCOVERY_DIR=\(probe.path)",
+            "--env", "AIDLC_TEST_DATABASE=\(database.path)",
+            "--env", "AIDLC_TEST_LEGACY_ENTRY=\(workflow ? 0 : 1)",
+            "--env", "AIDLC_PREVIEW_ONBOARDING=\(identityAudit ? 1 : 0)",
+            "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
+            "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
+            "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)", appPath
+        ] + (onboarding ? ["--args", "-setup.completed", "NO"] : [])
+        try launcher.run()
+        return try wait("janela do build de teste") {
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                !excluding.contains($0.processIdentifier)
+            }
+        }
+    }
+    var app = try launch(onboarding: true, excluding: existing)
+    defer { app.forceTerminate() }
+    var element = AXUIElementCreateApplication(app.processIdentifier)
+    _ = app.activate()
+    let reopenAt = Date.now.addingTimeInterval(2)
+    var requestedWindow = false
+    _ = try wait("janela aberta") {
+        if let window = children(element, kAXWindowsAttribute).first { return window }
+        if !requestedWindow, Date.now >= reopenAt {
+            requestedWindow = true
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 45, keyDown: down)
+                event?.flags = .maskCommand
+                event?.postToPid(app.processIdentifier)
+            }
+        }
+        return nil
+    }
+
+    func locate(_ label: String) -> AXUIElement? {
+        let windows = children(element, kAXWindowsAttribute)
+        if windows.isEmpty { _ = app.activate(options: [.activateAllWindows]) }
+        return windows.compactMap { find(label, in: $0) }.first ?? (identityAudit || workspaceShell ? find(label, in: element) : nil)
+    }
+
+    func resize(_ window: AXUIElement, to target: CGSize) throws {
+        var requested = target
+        guard let size = AXValueCreate(.cgSize, &requested),
+              AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, size) == .success else {
+            throw RegressionFailure(message: "Não foi possível redimensionar a janela de teste.")
+        }
+    }
+
+    func position(of label: String) -> CGPoint? {
+        guard let node = locate(label), let value = attribute(node, kAXPositionAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    }
+
+    func press(_ label: String, didAct: () -> Bool = { false }) throws {
+        let button = try wait(label) {
+            locate(label).flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+        }
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        if result != .success {
+            // Presenting a sheet can replace the element before AppKit returns.
+            if didAct() { return }
+            if (try? wait("efeito de \(label)", seconds: 2, until: { didAct() ? true : nil })) != nil { return }
+            if result == .failure || result == .cannotComplete,
+               let current = locate(label), attribute(current, kAXEnabledAttribute) as? Bool == true {
+                _ = app.activate()
+                if AXUIElementPerformAction(current, kAXPressAction as CFString) == .success || didAct() { return }
+                if let position = attribute(current, kAXPositionAttribute),
+                   let size = attribute(current, kAXSizeAttribute),
+                   CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
+                    var origin = CGPoint.zero
+                    var bounds = CGSize.zero
+                    if AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+                       AXValueGetValue(size as! AXValue, .cgSize, &bounds) {
+                        let centre = CGPoint(x: origin.x + bounds.width / 2, y: origin.y + bounds.height / 2)
+                        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: centre, mouseButton: .left)?
+                                .postToPid(app.processIdentifier)
+                        }
+                        if (try? wait("efeito de \(label)", seconds: 2, until: { didAct() ? true : nil })) != nil { return }
+                    }
+                }
+            }
+            let target = [kAXRoleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute]
+                .compactMap { attribute(button, $0).map { String(describing: $0) } }.joined(separator: ", ")
+            throw RegressionFailure(message: "Não foi possível acionar \(label) (AX \(result.rawValue), \(target)).")
+        }
+    }
+
+    func enter(_ value: String, into label: String) throws {
+        let field = try wait(label) { locate(label) }
+        guard AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, value as CFString) == .success else {
+            throw RegressionFailure(message: "Não foi possível preencher \(label).")
+        }
+    }
+
+    func pressReturn(shift: Bool = false) {
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)
+            if shift { event?.flags = .maskShift }
+            event?.postToPid(app.processIdentifier)
+        }
+    }
+
+    func openProjectForm(_ name: String) throws {
+        try press("Iniciar projeto", didAct: { locate("new-project-name") != nil })
+        try enter(name, into: "new-project-name")
+    }
+
+    func createFirstProject() throws {
+        try openProjectForm("Meu primeiro projeto")
+        try press("new-project-confirm", didAct: { locate("Preparar projeto") != nil })
+    }
+
+    if workspaceShell {
+        let name = "Café da Equipe"
+        let suggested = projectRoot.appendingPathComponent("cafe-da-equipe")
+        let custom = projectRoot.appendingPathComponent("pasta-personalizada")
+        try openProjectForm(name)
+        _ = try wait("slug sugerido") {
+            locate("new-project-path").flatMap { attribute($0, kAXValueAttribute) as? String } == suggested.path ? true : nil
+        }
+        try press("Cancelar", didAct: { locate("new-project-name") == nil })
+        guard !FileManager.default.fileExists(atPath: projectRoot.path) else {
+            throw RegressionFailure(message: "O modal criou uma pasta antes da confirmação.")
+        }
+        try openProjectForm(name)
+        try enter(custom.path, into: "new-project-path")
+        try press("new-project-confirm", didAct: { locate("Preparar projeto") != nil })
+        _ = try wait("projeto disponível") { locate("Preparar projeto") }
+        guard try sqlite("SELECT path FROM projects;") == custom.resolvingSymlinksInPath().path,
+              try sqlite("SELECT name FROM project_names;") == name,
+              !FileManager.default.fileExists(atPath: suggested.path) else {
+            throw RegressionFailure(message: "O nome ou o destino personalizado não foi preservado.")
+        }
+        for name in ["code", "docs", "tmp"] {
+            let folder = custom.appendingPathComponent(name)
+            guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw RegressionFailure(message: "O app não criou a pasta \(name) no projeto novo.")
+            }
+        }
+
+        let window = try wait("janela do shell") { children(element, kAXWindowsAttribute).first }
+        try resize(window, to: CGSize(width: 1200, height: 710))
+        try press("project-documents-toggle")
+        func dragDivider(_ id: String, horizontally distance: CGFloat, to minimum: CGFloat) throws {
+            let node = try wait(id) { locate(id) }
+            guard let origin = position(of: id), let size = attribute(node, kAXSizeAttribute),
+                  let windowSize = attribute(window, kAXSizeAttribute),
+                  let windowPosition = attribute(window, kAXPositionAttribute),
+                  [size, windowSize, windowPosition].allSatisfy({ CFGetTypeID($0) == AXValueGetTypeID() }) else {
+                throw RegressionFailure(message: "Divisor \(id) sem coordenadas.")
+            }
+            var bounds = CGSize.zero
+            var windowBounds = CGSize.zero
+            var windowOrigin = CGPoint.zero
+            guard AXValueGetValue(size as! AXValue, .cgSize, &bounds),
+                  AXValueGetValue(windowSize as! AXValue, .cgSize, &windowBounds),
+                  AXValueGetValue(windowPosition as! AXValue, .cgPoint, &windowOrigin) else {
+                throw RegressionFailure(message: "Divisor \(id) sem tamanho.")
+            }
+            let start = CGPoint(x: origin.x + bounds.width / 2, y: origin.y + bounds.height / 2)
+            let expected = distance < 0 ? windowOrigin.x + minimum : windowOrigin.x + windowBounds.width - minimum - bounds.width
+            let originalCursor = CGEvent(source: nil)?.location
+            defer { if let originalCursor { CGWarpMouseCursorPosition(originalCursor) } }
+            _ = app.activate()
+            for (type, delta) in [(CGEventType.mouseMoved, CGFloat.zero), (.leftMouseDown, 0),
+                                  (.leftMouseDragged, distance / 2), (.leftMouseDragged, distance), (.leftMouseUp, distance)] {
+                let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                    mouseCursorPosition: CGPoint(x: start.x + delta, y: start.y), mouseButton: .left)
+                event?.setIntegerValueField(.mouseEventClickState, value: 1)
+                event?.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.08)
+            }
+            do {
+                _ = try wait("\(id) em \(expected)", seconds: 4) {
+                    position(of: id).flatMap { abs($0.x - expected) <= 1 ? $0 : nil }
+                }
+            } catch {
+                throw RegressionFailure(message: "Divisor \(id) de \(origin.x) para \(position(of: id)?.x ?? -1), esperado \(expected).")
+            }
+        }
+        try dragDivider("workspace-project-divider", horizontally: -100, to: 172)
+        try dragDivider("workspace-artifacts-divider", horizontally: 150, to: 220)
+
+        let html = "<!doctype html><meta charset=utf-8><h1>Relatório do shell</h1>"
+        try html.write(to: custom.appendingPathComponent("relatorio.html"), atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        try press("Arquivos")
+        try press("project-document-relatorio.html", didAct: { locate("workspace-tab-file-relatorio.html") != nil })
+        try press("Visualizar relatório", didAct: { locate("workspace-tab-report-relatorio.html") != nil })
+        _ = try wait("HTML local na aba de navegador") { locate("Relatório do shell") }
+        try press("workspace-tab-main")
+        _ = try wait("conversa original do projeto") { locate("Conversa com Kiro CLI: Nova conversa") }
+
+        try press("workspace-tab-more", didAct: { locate("Abrir navegador") != nil })
+        try press("Abrir navegador", didAct: { locate("workspace-browser-address") != nil })
+        try enter("file:///etc/hosts", into: "workspace-browser-address")
+        pressReturn()
+        _ = try wait("URLs locais bloqueadas no navegador web") { locate("Digite um endereço HTTP ou HTTPS válido.") }
+
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        let portFile = probe.appendingPathComponent("browser-port")
+        server.arguments = ["-c", """
+        import http.server
+        import os
+        import sys
+        from pathlib import Path
+        os.chdir(os.environ['AIDLC_TEST_HTTP_ROOT'])
+        server = http.server.HTTPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)
+        Path(sys.argv[1]).write_text(str(server.server_port))
+        server.serve_forever()
+        """, portFile.path]
+        server.environment = ["AIDLC_TEST_HTTP_ROOT": custom.path]
+        server.standardOutput = FileHandle.nullDevice
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer { if server.isRunning { server.terminate() } }
+        let port = try wait("servidor HTTP da fixture", seconds: 5) {
+            (try? String(contentsOf: portFile, encoding: .utf8)).flatMap(Int.init)
+        }
+        try enter("http://127.0.0.1:\(port)/relatorio.html", into: "workspace-browser-address")
+        pressReturn()
+        _ = try wait("navegação HTTP na aba compartilhada") { locate("Relatório do shell") }
+
+        try press("workspace-tab-add", didAct: { locate("Codex") != nil })
+        let unavailable = try wait("Antigravity indisponível no seletor") { locate("Antigravity · Indisponível") }
+        guard attribute(unavailable, kAXEnabledAttribute) as? Bool == false else {
+            throw RegressionFailure(message: "O seletor habilitou um agente indisponível.")
+        }
+        try press("Codex", didAct: { locate("Sessão Codex aberta") != nil })
+        _ = try wait("conversa Codex selecionada") { locate("Conversa com Codex: Nova conversa") }
+        _ = try wait("sessão de agente da nova aba") { locate("Sessão Codex aberta") }
+        _ = try wait("próximo passo na aba adicional") { locate("Preparar projeto") }
+        let workingDirectory = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
+        let resolved = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
+        guard resolved == custom.resolvingSymlinksInPath().path else {
+            throw RegressionFailure(message: "O agente abriu \(resolved) em vez de \(custom.path).")
+        }
+        try enter("CONTINUIDADE", into: "chat-composer")
+        pressReturn()
+        _ = try wait("resposta do Codex com o projeto aberto") { locate("CONTINUIDADE_AX_OK") }
+        try press("workspace-tab-main")
+        _ = try wait("AI-DLC preservado depois de abrir o Codex") { locate("Conversa com Kiro CLI: Nova conversa") }
+        try press("Codex")
+        _ = try wait("resposta preservada ao voltar para a aba Codex") { locate("CONTINUIDADE_AX_OK") }
+        print("Shell: modal e slug, destino editável, arraste dos dois painéis, arquivo, navegação local e HTTP, Codex no projeto e agente indisponível.")
+        return
+    }
+
+    if identityAudit {
+        try press("Começar Jornada")
+        _ = try wait("Codex disponível") { locate("App Server verificado") }
+        try press("Codex")
+        try press("Usar agente")
+        try press("Salvar preferência")
+        try createFirstProject()
+        _ = try wait("Codex como executor do projeto") { locate("Conversa com Codex: Nova conversa") }
+        _ = try wait("Codex pronto para preparar o projeto") { locate("Sessão Codex aberta") }
+        try press("Preparar projeto")
+        _ = try wait("entradas preparadas pelo Codex") { locate("Entradas preparadas pelo Codex.") }
+        try press("Continuar AI-DLC")
+        _ = try wait("perguntas do AI-DLC abertas no Codex") { locate("workflow-option-A") }
+        try press("workflow-option-A")
+        try press("Revisar respostas")
+        try press("Enviar respostas")
+        _ = try wait("revisão aberta pelo Codex") { locate("Abrir requisitos") }
+        try press("Aprovar e continuar")
+        do {
+            _ = try wait("aprovação recebida no Codex") { locate("Aprovação recebida pelo Codex.") }
+            _ = try wait("próximo passo depois da revisão") { locate("Retomar etapa") }
+        } catch {
+            let stateFile = projectRoot.appendingPathComponent("meu-primeiro-projeto/aidlc-docs/aidlc-state.md")
+            let state = (try? String(contentsOf: stateFile, encoding: .utf8)) ?? "Estado indisponível"
+            let prompts = (try? String(contentsOf: probe.appendingPathComponent("codex-workflow-turns"), encoding: .utf8)) ?? ""
+            throw RegressionFailure(message: "\(error.localizedDescription)\n\(state)\n\(prompts)")
+        }
+
+        let previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("Codex restaurado com a preferência salva") { locate("Sessão Codex aberta") }
+        try press("Retomar etapa")
+        _ = try wait("orientação do Codex na etapa existente") { locate("Etapa retomada pelo Codex.") }
+        try press("workspace-tab-add", didAct: { locate("Kiro CLI") != nil })
+        try press("Kiro CLI", didAct: { locate("Conversa com Kiro CLI: Nova conversa") != nil })
+        _ = try wait("o mesmo próximo passo na aba do Kiro") { locate("Retomar etapa") }
+        try press("workspace-tab-main", didAct: { locate("Etapa retomada pelo Codex.") != nil })
+        _ = try wait("retorno à aba principal do Codex") { locate("Etapa retomada pelo Codex.") }
+        print("Codex selecionado no setup executou o AI-DLC, compartilhou o andamento entre abas e retomou com a preferência salva.")
+        return
+    }
+
+    if realWorkflow {
+        let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
+        func workspaceFile(_ path: String) -> String? {
+            try? String(contentsOf: project.appendingPathComponent(path), encoding: .utf8)
+        }
+        func expectKiro(_ description: String, until predicate: () -> Bool) throws {
+            var permits = 0
+            let deadline = Date.now.addingTimeInterval(190)
+            repeat {
+                if predicate() { return }
+                if let option = locate("chat-permission-allow_once"),
+                   permits < 100, AXUIElementPerformAction(option, kAXPressAction as CFString) == .success {
+                    permits += 1
+                    Thread.sleep(forTimeInterval: 0.24)
+                }
+                Thread.sleep(forTimeInterval: 0.12)
+            } while Date.now < deadline
+            throw RegressionFailure(message: "Kiro real não concluiu \(description).")
+        }
+        try createFirstProject()
+        _ = try wait("sessão de preparação") { locate("Preparar projeto") }
+        try enter("Teste em pasta descartável. Use as duas skills de preparação. Confirmo esta visão. Um time interno precisa de uma CLI que imprima uma saudação em português e termine com código 0. Devemos decidir explicitamente na Análise de Requisitos entre 'Olá' e 'Olá, mundo' e se haverá um argumento opcional. Confirme essas duas decisões como pendentes. Ambiente confirmado, Go e biblioteca padrão, sem rede e sem dependências externas. Grave vision.md e tech-env.md e pare.", into: "chat-composer")
+        pressReturn()
+        try expectKiro("a preparação") {
+            locate("Continuar AI-DLC") != nil && workspaceFile("vision.md") != nil && workspaceFile("tech-env.md") != nil
+        }
+        print("Kiro real no app escreveu as duas entradas.")
+        try press("Continuar AI-DLC")
+        try expectKiro("a abertura das perguntas") { locate("workflow-option-A") != nil }
+        let count = try wait("contagem de perguntas") { (1...50).first { locate("Pergunta 1 de \($0)") != nil } }
+        for index in 0..<count {
+            try press("workflow-option-A")
+            if index + 1 < count { try press("Próxima") }
+        }
+        try press("Revisar respostas")
+        try press("Enviar respostas")
+        try expectKiro("a revisão de requisitos") { locate("Abrir requisitos") != nil }
+        try press("Abrir requisitos")
+        _ = try wait("requisitos em prévia") { locate("Ver fonte") }
+        try press("workspace-tab-main")
+        try press("Aprovar e continuar")
+        let nextPlans = [
+            "aidlc-docs/inception/plans/execution-plan.md",
+            "aidlc-docs/inception/plans/story-generation-plan.md",
+        ]
+        try expectKiro("o registro de aprovação e a abertura da próxima etapa") {
+            workspaceFile("aidlc-docs/audit.md")?.contains("Aprovo explicitamente os requisitos") == true
+                && nextPlans.contains { workspaceFile($0) != nil }
+                && locate("Abrir requisitos") == nil
+        }
+        print("Kiro real no app registrou a aprovação e produziu o plano da próxima etapa.")
+        return
+    }
+
+    if workflow {
+        try createFirstProject()
+        try press("Preparar projeto")
+        _ = try wait("preparação concluída") { locate("Entradas criadas em meu-primeiro-projeto.") }
+        try press("Continuar AI-DLC")
+        _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
+        let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
+        let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
+        let questions = project.appendingPathComponent(questionPath)
+        let before = try Data(contentsOf: questions)
+        try press("workflow-option-A")
+        try press("Próxima")
+        try press("workflow-option-X")
+        try enter("CSV diário", into: "workflow-other")
+        try press("Voltar")
+        try press("Próxima")
+        guard try Data(contentsOf: questions) == before else {
+            throw RegressionFailure(message: "O rascunho alterou as perguntas antes do envio.")
+        }
+        var previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("perguntas retomadas") { locate("Pergunta 1 de 2") }
+        try press("Próxima")
+        _ = try wait("Outro restaurado") { locate("CSV diário") }
+        try press("Revisar respostas")
+        _ = try wait("revisão do lote") { locate("Revise suas respostas") }
+        try press("Enviar respostas")
+        _ = try wait("queda do ACP depois da gravação") {
+            FileManager.default.fileExists(atPath: probe.appendingPathComponent("notice-disconnected").path)
+                ? locate("Retomar") : nil
+        }
+        guard try String(contentsOf: questions, encoding: .utf8).contains("[Answer]: X - CSV diário") else {
+            throw RegressionFailure(message: "A queda do ACP descartou respostas já gravadas.")
+        }
+        try press("Retomar")
+        _ = try wait("sessão original pronta para reenviar") {
+            guard let confirm = locate("Confirmar envio"), attribute(confirm, kAXEnabledAttribute) as? Bool == true else { return nil as AXUIElement? }
+            return confirm
+        }
+        try press("Confirmar envio")
+        _ = try wait("revisão formal") { locate("Abrir requisitos") }
+        let saved = try String(contentsOf: questions, encoding: .utf8)
+        guard saved == String(decoding: before, as: UTF8.self)
+            .replacingOccurrences(of: "[Answer]:\n\n", with: "[Answer]: A\n\n")
+            .replacingOccurrences(of: "[Answer]:\n", with: "[Answer]: X - CSV diário\n") else {
+            throw RegressionFailure(message: "A gravação modificou mais do que os campos de resposta.")
+        }
+        try press("Abrir requisitos")
+        _ = try wait("prévia Markdown de requisitos") { locate("Ver fonte") }
+        try press("Fixar prévia")
+        try press("workspace-tab-main")
+        try press("Pedir ajustes")
+        try enter("Confirme que a exportação funciona sem rede.", into: "workflow-review-changes")
+        try press("Enviar pedido de ajustes")
+        _ = try wait("pedido de ajuste respondido") { locate("Confirmei a exportação sem rede. Os requisitos permanecem em revisão.") }
+        try press("Aprovar e continuar")
+        _ = try wait("próxima etapa") {
+            locate("Inception · Workflow Planning · Ready to proceed")
+        }
+        let audit = try String(contentsOf: project.appendingPathComponent("aidlc-docs/audit.md"), encoding: .utf8)
+        guard audit.contains("**User Response**: Solicito ajustes"), audit.contains("**User Response**: Aprovo explicitamente") else {
+            throw RegressionFailure(message: "O ajuste ou a aprovação não foi registrado na auditoria.")
+        }
+        if locate("Arquivos") == nil { try press("project-documents-toggle") }
+        try press("Arquivos")
+        try press("project-folder-0-relatorios", didAct: { locate("Recolher 0-relatorios") != nil })
+        try press("project-document-0-relatorios/0-relatorio.html", didAct: { locate("Visualizar relatório") != nil })
+        try press("Visualizar relatório", didAct: { locate("Relatório local da fixture") != nil })
+        _ = try wait("HTML local renderizado") { locate("Relatório local da fixture") }
+        guard locate("SCRIPT EXECUTADO") == nil, locate("CSS FORA DO RELATÓRIO") == nil else {
+            throw RegressionFailure(message: "O relatório executou script ou carregou CSS acima da pasta do relatório.")
+        }
+        try press("workspace-tab-main")
+        let window = try wait("janela do projeto") { children(element, kAXWindowsAttribute).first }
+        try resize(window, to: CGSize(width: 460, height: 560))
+        try press("project-documents-toggle")
+        _ = try wait("fluxo em janela estreita") { locate("Inception · Workflow Planning · Ready to proceed") }
+        previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("etapa restaurada após relançar") { locate("Inception · Workflow Planning · Ready to proceed") }
+        print("AI-DLC fixture: preparação, rascunho retomado, revisão explícita, artefato, HTML, auditoria e retomada.")
+        return
+    }
+
+    if let codexMode {
+        let fixture = codexMode == "codex-fixture"
+        try press("Começar Jornada")
+        _ = try wait("App Server detectado") { locate("App Server verificado") }
+        try press("Codex")
+        try press("Usar agente")
+        try press("Começar conversa")
+        try press("Chat livre", didAct: { locate("Sessão Codex aberta") != nil })
+        _ = try wait("sessão Codex") { locate("Sessão Codex aberta") }
+        let chatWindow = try wait("janela do chat Codex") { children(element, kAXWindowsAttribute).first }
+        func windowSize(_ window: AXUIElement) -> CGSize? {
+            guard let value = attribute(window, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+            var size = CGSize.zero
+            return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
+        }
+        let screenSize = try wait("dimensões da janela do chat em tela ampla") { windowSize(chatWindow) }
+        func verifyExpandedImage() throws {
+            let image = try wait("imagem ampliada") { locate("Imagem gerada ampliada") }
+            guard let window = attribute(image, kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
+                  let size = windowSize(window as! AXUIElement), size.width >= 0.86 * screenSize.width,
+                  size.height >= 0.86 * screenSize.height, size.width <= screenSize.width, size.height <= screenSize.height else {
+                throw RegressionFailure(message: "A janela da imagem não ocupa quase toda a área útil do monitor.")
+            }
+        }
+        let request = fixture ? "Gere um PNG" : "Gere um PNG quadrado simples com um círculo azul sobre fundo branco. Use a ferramenta nativa image_gen, sem scripts, sem SVG, e responda ao final apenas IMAGEM_AX_OK."
+        try enter(request, into: "chat-composer")
+        pressReturn()
+        _ = try wait("geração de imagem na trilha enquanto ocorre", seconds: fixture ? 20 : 85) { locate("Gerar imagem") }
+        if fixture {
+            _ = try wait("comentário público enquanto ocorre") { locate("Preparando o PNG.") }
+            _ = try wait("comando na trilha") { locate("chat-tool-command") }
+            try press("chat-tool-command", didAct: { locate("fixture concluído") != nil })
+            _ = try wait("saída dentro do comando") { locate("fixture concluído") }
+            try press("chat-tool-command", didAct: { locate("fixture concluído") == nil })
+            try Data().write(to: probe.appendingPathComponent("codex-release-image"))
+            _ = try wait("prévia na operação durante a geração") { locate("chat-artifact-operation-open") }
+            guard locate("chat-artifact-open") == nil else {
+                throw RegressionFailure(message: "A imagem apareceu na resposta antes do encerramento do turno.")
+            }
+            try press("chat-artifact-operation-open", didAct: { locate("Imagem gerada ampliada") != nil })
+            try verifyExpandedImage()
+            try Data().write(to: probe.appendingPathComponent("codex-release-final"))
+            _ = try wait("imagem associada à resposta salva") {
+                (try? sqlite("SELECT json_array_length(CAST(transcript AS TEXT),'$.messages[1].artifacts') FROM chats WHERE agent='codex';")) == "1" ? true : nil
+            }
+            _ = try wait("prévia preservada depois que a imagem mudou de posição") { locate("Imagem gerada ampliada") }
+            try press("Fechar", didAct: { locate("Imagem gerada ampliada") == nil })
+        }
+        _ = try wait("prévia gerada na resposta", seconds: fixture ? 20 : 210) { locate("chat-artifact-open") }
+        _ = try wait("resposta final após a imagem", seconds: 60) { locate("IMAGEM_AX_OK") }
+        if fixture {
+            guard locate("chat-artifact-operation-open") == nil, locate("chat-tool-command") == nil else {
+                throw RegressionFailure(message: "O turno concluído não recolheu a atividade ou repetiu a imagem.")
+            }
+            try press("chat-activity-details", didAct: { locate("chat-tool-command") != nil })
+            _ = try wait("atividade pode ser reaberta") { locate("chat-tool-command") }
+        }
+        if fixture { try resize(chatWindow, to: CGSize(width: 620, height: 560)) }
+        try press("chat-artifact-open", didAct: { locate("Imagem gerada ampliada") != nil })
+        try verifyExpandedImage()
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(app.processIdentifier)
+        }
+        _ = try wait("imagem fechada com Esc") { locate("Imagem gerada ampliada") == nil ? true : nil }
+        try enter("Sem ferramentas, responda apenas CONTINUIDADE_AX_OK", into: "chat-composer")
+        pressReturn()
+        _ = try wait("segundo turno na mesma conversa", seconds: 75) { locate("CONTINUIDADE_AX_OK") }
+        let identity = try sqlite("SELECT json_extract(CAST(transcript AS TEXT),'$.resumeID') FROM chats WHERE agent='codex';")
+        let path = try sqlite("SELECT json_extract(CAST(transcript AS TEXT),'$.messages[1].artifacts[0].path') FROM chats WHERE agent='codex';")
+        let artifact = URL(fileURLWithPath: path)
+        let png = try Data(contentsOf: artifact)
+        let digest = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+        guard identity.hasPrefix("codex-app-server:"), digest == artifact.deletingPathExtension().lastPathComponent,
+              png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+            throw RegressionFailure(message: "O histórico não aponta para um PNG válido da sessão Codex.")
+        }
+        print("Codex \(codexMode): trilha, PNG ampliado, resposta e segundo turno. \(png.count) bytes SHA-256 \(digest)")
+        if fixture {
+            let source = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
+            try FileManager.default.removeItem(at: URL(fileURLWithPath: source).appendingPathComponent("fixture.png"))
+        }
+        let pid = app.processIdentifier
+        app.forceTerminate()
+        _ = try wait("fechamento do teste Codex") { kill(pid, 0) == -1 && errno == ESRCH ? true : nil }
+        app = try launch(onboarding: false, excluding: existing.union([pid]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        if (try? wait("chat livre", seconds: 3) { locate("Histórico de conversas") }) == nil {
+            try press("Chat livre", didAct: { locate("Histórico de conversas") != nil })
+        }
+        if locate("chat-artifact-open") == nil {
+            _ = try wait("nova sessão pronta após relançar") { locate("Sessão Codex aberta") }
+            try press("Histórico de conversas", didAct: {
+                (try? wait("popover do histórico", seconds: 3) { locate("Conversas de Codex") }) != nil
+            })
+            try press(String(request.prefix(64)), didAct: { locate("Retomar") != nil })
+        }
+        _ = try wait("imagem persistida após relançar") { locate("chat-artifact-open") }
+        print("Codex \(codexMode): imagem reaberta após relançar")
+        try press("Retomar", didAct: {
+            (try? wait("retomada solicitada", seconds: 3) { locate("Sessão Codex aberta") ?? locate("Retomando sessão ACP…") }) != nil
+        })
+        _ = try wait("sessão original retomada") { locate("Sessão Codex aberta") }
+        try enter("Sem ferramentas, responda apenas RETOMADA_AX_OK", into: "chat-composer")
+        pressReturn()
+        _ = try wait("turno após retomar", seconds: 70) { locate("RETOMADA_AX_OK") }
+        if fixture && !FileManager.default.fileExists(atPath: probe.appendingPathComponent("codex-resumed").path) {
+            throw RegressionFailure(message: "O fixture não recebeu thread/resume.")
+        }
+        let resumedIdentity = try sqlite("SELECT json_extract(CAST(transcript AS TEXT),'$.resumeID') FROM chats WHERE agent='codex';")
+        guard resumedIdentity == identity else {
+            throw RegressionFailure(message: "O Codex abriu outro contexto ao retomar a conversa.")
+        }
+        print("Codex \(codexMode): novo turno com o mesmo ID de sessão")
+        return
+    }
+
+    let keyField = "elevenlabs-key"
+    _ = try wait("sondagens ACP iniciadas antes de Começar Jornada") {
+        FileManager.default.fileExists(atPath: kiroChecks.path) &&
+            FileManager.default.fileExists(atPath: slowAgentStarted.path) ? true : nil
+    }
+    try press("Começar Jornada")
+    try press("Kiro CLI")
+    _ = try wait("Kiro simulado detectado") { locate("kiro-cli 1.0.0") }
+    let agentWindow = try wait("janela da seleção") { children(element, kAXWindowsAttribute).first }
+    try resize(agentWindow, to: CGSize(width: 900, height: 650))
+    _ = try wait("cards em duas colunas") {
+        guard let left = position(of: "Claude Code"), let right = position(of: "Codex") else { return nil as Bool? }
+        return right.x > left.x + 100 && abs(left.y - right.y) < 4 ? true : nil
+    }
+    try resize(agentWindow, to: CGSize(width: 460, height: 560))
+    _ = try wait("cards em uma coluna com ação disponível") {
+        guard let top = position(of: "Claude Code"), let bottom = position(of: "Codex"),
+              let action = locate("Usar agente"), attribute(action, kAXEnabledAttribute) as? Bool == true else { return nil as Bool? }
+        return abs(top.x - bottom.x) < 4 && bottom.y > top.y + 50 ? true : nil
+    }
+    try resize(agentWindow, to: CGSize(width: 900, height: 650))
+    print("Seletor passa de duas colunas para uma e mantém a ação disponível")
+    try press("Usar agente")
+    _ = try wait("Kiro selecionável antes de o Antigravity terminar") { locate("Tudo pronto para conversar") }
+    try Data().write(to: slowAgentReleased)
+    print("Descoberta pré-carregada e agente pronto selecionável enquanto outro está pendente")
+    try press("Personalizar")
+    if locate("Remover chave") != nil { try press("Remover chave") }
+    _ = try wait("campo de chave") { locate(keyField) }
+
+    try press("Começar conversa")
+    _ = try wait("criação direta do primeiro projeto") { locate("Criar meu primeiro projeto") }
+    try press("Chat livre", didAct: { locate("Sessão ACP aberta") != nil })
+    _ = try wait("chat sem a ElevenLabs") { locate("Sessão ACP aberta") }
+    guard locate("Falar") == nil else {
+        throw RegressionFailure(message: "O chat de texto exibiu o controle de voz antes de cadastrar a chave.")
+    }
+    print("Chat de texto disponível sem ElevenLabs")
+    try enter("/pl", into: "chat-composer")
+    try press("chat-command-plan", didAct: {
+        (try? wait("comando preenchido") {
+            locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
+        }) != nil
+    })
+    _ = try wait("comando preenchido") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
+    }
+    try enter("", into: "chat-composer")
+
+    let checkCount = (try String(contentsOf: kiroChecks, encoding: .utf8)).split(separator: "\n").count
+    try press("Configurar agente")
+    _ = try wait("status de Kiro mantido no retorno ao seletor") { locate("kiro-cli 1.0.0") }
+    try press("Usar agente")
+    guard (try String(contentsOf: kiroChecks, encoding: .utf8)).split(separator: "\n").count == checkCount else {
+        throw RegressionFailure(message: "O retorno ao seletor reiniciou uma verificação já concluída.")
+    }
+    try press("Personalizar")
+    try enter("fixture-local-key", into: keyField)
+    try press("Conectar ElevenLabs")
+    _ = try wait("chave cadastrada") { locate("Chave cadastrada") }
+
+    try press("Testar conversando") {
+        (try? wait("modal de voz") { locate("Teste de voz") }) != nil
+    }
+    _ = try wait("modal de voz") { locate("Teste de voz") }
+    _ = try wait("microfone disponível com o agente conectado") {
+        locate("Falar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+    }
+
+    try enter("Primeira pergunta ao fixture", into: "chat-composer")
+    pressReturn(shift: true)
+    _ = try wait("Shift+Enter acrescenta uma linha") {
+        locate("chat-composer").flatMap { field in
+            (attribute(field, kAXValueAttribute) as? String)?.contains("\n") == true ? field : nil
+        }
+    }
+    try enter("Primeira pergunta ao fixture\nSegunda linha", into: "chat-composer")
+    pressReturn()
+    _ = try wait("primeira resposta ACP") { locate("Resposta do fixture 1") }
+
+    try press("Fechar")
+    try press("Começar conversa")
+    _ = try wait("primeira resposta preservada") { locate("Resposta do fixture 1") }
+    try enter("Segunda pergunta ao fixture", into: "chat-composer")
+    try press("Enviar")
+    _ = try wait("aprovação pendente") { locate("Permitir esta ação?") }
+    try press("Permitir uma vez", didAct: {
+        (try? wait("aprovação aplicada") { locate("Resposta do fixture 2") }) != nil
+    })
+    _ = try wait("segunda resposta na mesma sessão ACP") { locate("Resposta do fixture 2") }
+    print("Modal e chat preservam a sessão ACP em dois turnos de texto com fixture")
+
+    try enter("Envie uma resposta longa e formatada", into: "chat-composer")
+    try press("Enviar")
+    let scrollBar = try wait("barra vertical do transcript") {
+        guard let area = locate("chat-transcript"),
+              let scrollBar = attribute(area, kAXVerticalScrollBarAttribute) else { return nil as AXUIElement? }
+        let bar = scrollBar as! AXUIElement
+        return (attribute(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0 > 0.6 ? bar : nil
+    }
+    guard AXUIElementSetAttributeValue(scrollBar, kAXValueAttribute as CFString, NSNumber(value: 0.12)) == .success else {
+        throw RegressionFailure(message: "Não foi possível mover a barra do transcript.")
+    }
+    _ = try wait("Ir para o fim quando a leitura está acima") { locate("Ir para o fim") }
+    _ = try wait("fim do streaming do fixture") { locate("Fim da resposta longa.") }
+    guard let fraction = attribute(scrollBar, kAXValueAttribute) as? NSNumber,
+          fraction.doubleValue < 0.5, locate("Ir para o fim") != nil else {
+        throw RegressionFailure(message: "Novo fragmento moveu a posição de leitura para o fim.")
+    }
+    try press("Ir para o fim") {
+        (try? wait("retorno ao fim") {
+            guard let value = attribute(scrollBar, kAXValueAttribute) as? NSNumber else { return nil as Bool? }
+            return value.doubleValue > 0.9 ? true : nil
+        }) == true
+    }
+    _ = try wait("fim da resposta longa") { locate("Fim da resposta longa.") }
+    _ = try wait("ação de copiar código") { locate("Copiar código") }
+    print("Compositor multilinha, Markdown e posição de leitura confirmados")
+
+    let mainWindow = try wait("janela da conversa") { children(element, kAXWindowsAttribute).first }
+    try resize(mainWindow, to: CGSize(width: 460, height: 560))
+    for label in ["Configurar agente", "chat-transcript", "chat-composer", "Falar"] {
+        _ = try wait("\(label) na janela compacta") { locate(label) }
+    }
+    print("Cabeçalho, transcript, compositor e microfone disponíveis em janela compacta")
+
+    try enter("Cancele este turno", into: "chat-composer")
+    try press("Enviar")
+    _ = try wait("resposta parcial durante o turno") { locate("Resposta parcial antes de parar.") }
+    try enter("Mensagem guardada durante a resposta", into: "chat-composer")
+    pressReturn()
+    _ = try wait("mensagem aguardando na fila") { locate("Remover da fila") }
+    try press("Remover da fila", didAct: {
+        (try? wait("mensagem removida da fila") {
+            locate("Mensagem guardada durante a resposta") == nil ? true : nil
+        }) == true
+    })
+    try press("Parar resposta", didAct: {
+        (try? wait("cancelamento aplicado") { locate("Resposta interrompida.") }) != nil
+    })
+    _ = try wait("cancelamento confirmado pelo agente") { locate("Resposta interrompida.") }
+
+    try enter("Simule uma queda após o primeiro fragmento", into: "chat-composer")
+    try press("Enviar")
+    _ = try wait("reconexão disponível após a queda") { locate("Reconectar") }
+    _ = try wait("trecho preservado após a queda") { locate("Resposta parcial antes da desconexão.") }
+    try press("Reconectar")
+    _ = try wait("sessão aberta novamente") { locate("Sessão ACP aberta") }
+    _ = try wait("aviso de nova sessão") { locate("Nova sessão ACP. O agente começa sem o contexto anterior.") }
+    guard locate("Resposta parcial antes da desconexão.") != nil else {
+        throw RegressionFailure(message: "A reconexão apagou o trecho da resposta anterior.")
+    }
+    print("Resposta parcial e aviso de novo contexto preservados na reconexão")
+
+    try press("Nova conversa", didAct: {
+        (try? wait("nova sessão aberta") {
+            locate("Sessão ACP aberta") != nil && locate("Resposta do fixture 2") == nil ? true : nil
+        }) == true
+    })
+    _ = try wait("nova sessão após limpar a conversa") { locate("Sessão ACP aberta") }
+    try press("Histórico de conversas", didAct: {
+        (try? wait("menu de histórico") { locate("Conversas de Kiro CLI") }) != nil
+    })
+    try press("Primeira pergunta ao fixture Segunda linha", didAct: {
+        (try? wait("histórico reaberto") { locate("Histórico local. Reconecte para abrir uma nova sessão.") }) != nil
+    })
+    _ = try wait("histórico reaberto") { locate("Histórico local. Reconecte para abrir uma nova sessão.") }
+    if let area = locate("chat-transcript"), let vertical = attribute(area, kAXVerticalScrollBarAttribute) {
+        // Earlier messages may be outside the lazy list's viewport after restoring a long chat.
+        let bar = vertical as! AXUIElement
+        _ = AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: 0))
+    }
+    _ = try wait("resposta anterior restaurada") { locate("Resposta do fixture 2") }
+    print("Aprovação e cancelamento reais no ACP simulado e histórico reaberto")
+
+    try press("Configurar agente")
+    try press("Usar agente")
+    try press("Personalizar")
+    guard locate("Voz verificada") == nil else {
+        throw RegressionFailure(message: "Turnos de texto marcaram a voz como verificada.")
+    }
+    try press("Remover chave")
+    _ = try wait("campo de chave após remoção") { locate(keyField) }
+    print("Cadastro e remoção da chave de teste confirmados")
+
+    try press("Começar conversa")
+    var wide = CGSize(width: 960, height: 680)
+    guard let wideValue = AXValueCreate(.cgSize, &wide),
+          AXUIElementSetAttributeValue(mainWindow, kAXSizeAttribute as CFString, wideValue) == .success else {
+        throw RegressionFailure(message: "Não foi possível abrir a sidebar de projetos.")
+    }
+    try press("Criar meu primeiro projeto", didAct: { locate("Não foi possível abrir o projeto") != nil })
+    _ = try wait("falha de criação recuperável") { locate("Não foi possível abrir o projeto") }
+    try press("OK", didAct: { locate("Criar meu primeiro projeto") != nil })
+    guard try sqlite("SELECT count(*) FROM projects") == "0" else {
+        throw RegressionFailure(message: "Uma falha de criação deixou um projeto no catálogo.")
+    }
+    try FileManager.default.removeItem(at: unavailableProjectRoot)
+    try FileManager.default.createDirectory(at: existingFolder, withIntermediateDirectories: true)
+    let existingVision = existingFolder.appendingPathComponent("vision.md")
+    try Data("Dados da pasta existente".utf8).write(to: existingVision)
+    try press("Criar meu primeiro projeto", didAct: { locate("Começar preparação") != nil })
+    _ = try wait("recursos locais e registro do projeto criado") {
+        FileManager.default.fileExists(atPath: first.appendingPathComponent(".aidlc-interface/skills/tech-env/SKILL.md").path)
+            && (try? sqlite("SELECT count(*) FROM projects")) == "1" ? true : nil
+    }
+    guard try sqlite("SELECT count(*) FROM projects") == "1",
+          try String(contentsOf: existingVision, encoding: .utf8) == "Dados da pasta existente" else {
+        throw RegressionFailure(message: "A criação duplicou o registro ou alterou a pasta existente.")
+    }
+    let firstID = try sqlite("SELECT id FROM projects")
+    try press("Começar preparação")
+    _ = try wait("documentos de preparação no primeiro projeto") { locate("Entradas criadas em \(first.lastPathComponent).") }
+    _ = try wait("visão e ambiente gravados") {
+        ["vision.md", "tech-env.md"].allSatisfy { FileManager.default.fileExists(atPath: first.appendingPathComponent($0).path) }
+            ? true : nil
+    }
+    func postToActiveTestApp(_ code: CGKeyCode, flags: CGEventFlags = []) {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+    func hasSheet() -> Bool {
+        func containsDialog(_ node: AXUIElement, depth: Int) -> Bool {
+            if attribute(node, kAXRoleAttribute) as? String == kAXSheetRole ||
+                attribute(node, kAXSubroleAttribute) as? String == kAXDialogSubrole { return true }
+            return depth > 0 && children(node).contains { containsDialog($0, depth: depth - 1) }
+        }
+        return children(element, kAXWindowsAttribute).contains { containsDialog($0, depth: 3) }
+    }
+    _ = app.activate(options: [.activateAllWindows])
+    try press("Abrir pasta existente", didAct: hasSheet)
+    _ = try wait("seletor nativo de pasta") { hasSheet() ? true : nil }
+    _ = app.activate()
+    postToActiveTestApp(5, flags: [.maskCommand, .maskShift])
+    Thread.sleep(forTimeInterval: 0.4)
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+        throw RegressionFailure(message: "O seletor de pasta deixou de estar no aplicativo de teste.")
+    }
+    let pathText = Array(second.path.utf16)
+    for offset in stride(from: 0, to: pathText.count, by: 12) {
+        let chunk = Array(pathText[offset..<min(offset + 12, pathText.count)])
+        chunk.withUnsafeBufferPointer { pointer in
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+            key?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: pointer.baseAddress)
+            key?.post(tap: .cghidEventTap)
+        }
+    }
+    Thread.sleep(forTimeInterval: 0.9)
+    postToActiveTestApp(36)
+    Thread.sleep(forTimeInterval: 0.6)
+    postToActiveTestApp(36)
+    _ = try wait("pasta existente registrada") { locate("Preparar projeto") }
+    guard try sqlite("SELECT count(*) FROM projects") == "2" else {
+        throw RegressionFailure(message: "O seletor não registrou exatamente a segunda pasta.")
+    }
+    guard locate("Entradas criadas em \(first.lastPathComponent).") == nil else {
+        throw RegressionFailure(message: "A conversa do primeiro projeto apareceu no segundo.")
+    }
+    try press("project-\(firstID)")
+    try press("Abrir preparação")
+    _ = try wait("histórico e sessão ACP retomados em A") {
+        locate("Entradas criadas em \(first.lastPathComponent).") != nil &&
+            (try? String(contentsOf: probe.appendingPathComponent("project-loads"), encoding: .utf8))
+            .map { $0.contains("\(first.lastPathComponent) aidlc-preparacao-v1") } == true ? true : nil
+    }
+    try press("Chat livre")
+    try press("project-\(firstID)")
+    try press("Abrir execução v1")
+    try press("Iniciar AI-DLC v1")
+    _ = try wait("turno de execução em andamento") { locate("Preparando a revisão dos requisitos.") }
+    try enter("Aprovo os requisitos da fixture", into: "chat-composer")
+    pressReturn()
+    _ = try wait("decisão pendente na fila") { locate("Remover da fila") }
+    try Data().write(to: probe.appendingPathComponent("review-release"))
+    _ = try wait("andamento AI-DLC na interface") { locate("Inception · Requirements Analysis · Awaiting approval") }
+    _ = try wait("envio manual disponível após a revisão") { locate("Enviar a próxima mensagem") }
+    let yaml = try String(contentsOf: first.appendingPathComponent(".aidlc-interface/state.yaml"), encoding: .utf8)
+    guard yaml.contains("phase: \"inception\""),
+          !FileManager.default.fileExists(atPath: second.appendingPathComponent(".aidlc-interface/state.yaml").path) else {
+        throw RegressionFailure(message: "O estado AI-DLC foi gravado no projeto errado.")
+    }
+    try press("Enviar a próxima mensagem")
+    _ = try wait("nova fase após decisão explícita") { locate("Construction · Build and Test · Ready to proceed") }
+    print("Criação direta, seletor nativo, revisão explícita e atualização do andamento verificadas")
+    let firstPID = app.processIdentifier
+    app.forceTerminate()
+    _ = try wait("fechamento do app de teste") { kill(firstPID, 0) == -1 && errno == ESRCH ? true : nil }
+    app = try launch(onboarding: false, excluding: existing.union([firstPID]))
+    element = AXUIElementCreateApplication(app.processIdentifier)
+    _ = app.activate()
+    _ = try wait("retomada do projeto e perfil depois de relançar") {
+        let loads = try? String(contentsOf: probe.appendingPathComponent("project-loads"), encoding: .utf8)
+        return locate("A resposta explícita foi recebida.") != nil
+            && loads?.contains("\(first.lastPathComponent) aidlc-execucao-v1") == true ? true : nil
+    }
+    print("Retomada do projeto e do perfil preservada após relançar")
+}
+
+do {
+    guard (3...4).contains(CommandLine.arguments.count) else {
+        throw RegressionFailure(message: "Execute com verify-onboarding.sh.")
+    }
+    try verify(appPath: CommandLine.arguments[1], fixturePath: CommandLine.arguments[2], codexMode: CommandLine.arguments.dropFirst(3).first)
+} catch {
+    FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+    exit(1)
+}

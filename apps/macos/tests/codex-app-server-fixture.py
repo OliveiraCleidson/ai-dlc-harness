@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import time
+import zlib
+
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 1.0.0")
+    sys.exit(0)
+if sys.argv[1:] != ["app-server", "--listen", "stdio://"]:
+    sys.exit(1)
+
+probe = Path(os.environ["AIDLC_TEST_DISCOVERY_DIR"])
+conversation = "native-codex-fixture"
+workspace = None
+portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
+
+def emit(**message):
+    print(json.dumps(message), flush=True)
+
+def reply(request, **result):
+    emit(id=request["id"], result=result)
+
+def notify(method, **params):
+    emit(method=method, params={"threadId": conversation, **params})
+
+def item(method, turn, identity, kind, **fields):
+    notify(method, turnId=turn, item={"id": identity, "type": kind, **fields})
+
+def text(turn, identity, phase, content):
+    item("item/started", turn, identity, "agentMessage", phase=phase, text="")
+    notify("item/agentMessage/delta", turnId=turn, itemId=identity, delta=content)
+    item("item/completed", turn, identity, "agentMessage", phase=phase, text=content)
+
+def png(destination):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+    header = struct.pack(">2I5B", 32, 32, 8, 2, 0, 0, 0)
+    body = (b"\x00" + b"\xff\x7f\x70" * 32) * 32
+    destination.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(body)) + chunk(b"IEND", b""))
+
+def wait_for(name):
+    deadline = time.monotonic() + 45
+    while not (probe / name).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+def workflow_turn(prompt):
+    context, message = prompt.split("\n\nMensagem da pessoa:\n", 1)
+    with (probe / "codex-workflow-turns").open("a") as turns:
+        turns.write(message + "\n")
+    assert "Confira" in context or "confira o andamento atual" in context
+    if message.startswith("Vamos preparar"):
+        skill = ".aidlc-interface/skills/working-backwards/SKILL.md"
+        assert skill in context and (workspace / skill).is_file()
+        (workspace / "vision.md").write_text("# Visão da fixture Codex\n")
+        (workspace / "tech-env.md").write_text("# Ambiente da fixture Codex\n")
+        return "Entradas preparadas pelo Codex."
+
+    rule = ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md"
+    assert rule in context and (workspace / rule).is_file()
+    assert all(folder in context for folder in ("code/", "docs/", "tmp/", "aidlc-docs/"))
+    state = workspace / "aidlc-docs/aidlc-state.md"
+    requirements = state.parent / "inception/requirements"
+    requirements.mkdir(parents=True, exist_ok=True)
+    questions = requirements / "requirement-verification-questions.md"
+    if message.startswith("Vamos usar vision.md"):
+        questions.write_text("# Perguntas\n\n## Question 1\nQual é o público?\n\nA) Equipe interna\nB) Clientes\n\n[Answer]:\n")
+        stage, status, answer = "Requirements Analysis - Questions", "Waiting for user answers", "Perguntas abertas pelo Codex."
+    elif message.startswith("Preenchi os campos"):
+        assert "[Answer]: A" in questions.read_text()
+        (requirements / "requirements.md").write_text("# Requisitos da fixture\n")
+        stage, status, answer = "Requirements Analysis - Formal Review", "Review required", "Revisão aberta pelo Codex."
+    elif message.startswith("Aprovo explicitamente"):
+        stage, status, answer = "Workflow Planning", "Ready to proceed", "Aprovação recebida pelo Codex."
+    else:
+        assert message.startswith("Confira o andamento atual")
+        assert "Workflow Planning" in state.read_text()
+        return "Etapa retomada pelo Codex."
+    state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                     f"- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: {stage}\n- **Status**: {status}\n")
+    return answer
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    params = request.get("params", {})
+    if method == "initialize":
+        reply(request, userAgent="codex-app-server-fixture")
+    elif method == "thread/start":
+        workspace = Path(params["cwd"])
+        (probe / "codex-workspace").write_text(str(workspace))
+        reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
+    elif method == "thread/resume":
+        assert params["threadId"] == conversation and params["excludeTurns"]
+        workspace = Path((probe / "codex-workspace").read_text())
+        (probe / "codex-resumed").touch()
+        reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
+    elif method == "model/list":
+        reply(request, data=[{"model": "fixture-model", "displayName": "Codex Fixture", "defaultReasoningEffort": "medium",
+                              "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}])
+    elif method == "turn/start":
+        prompt = params["input"][0]["text"]
+        turn = str(request["id"])
+        reply(request, turn={"id": turn})
+        if portable_workflow:
+            text(turn, "final", "final_answer", workflow_turn(prompt))
+        elif "Gere um PNG" in prompt:
+            text(turn, "progress", "commentary", "Preparando o PNG.")
+            item("item/started", turn, "command", "commandExecution", status="inProgress", command="printf fixture")
+            notify("item/commandExecution/outputDelta", turnId=turn, itemId="command", delta="fixture")
+            item("item/completed", turn, "command", "commandExecution", status="completed", aggregatedOutput="fixture concluído", exitCode=0)
+            item("item/started", turn, "image", "imageGeneration", status="in_progress")
+            wait_for("codex-release-image")
+            path = workspace / "fixture.png"
+            png(path)
+            item("item/completed", turn, "image", "imageGeneration", status="completed", savedPath=str(path))
+            wait_for("codex-release-final")
+            text(turn, "final", "final_answer", "IMAGEM_AX_OK")
+        else:
+            text(turn, "final", "final_answer", "CONTINUIDADE_AX_OK" if "CONTINUIDADE" in prompt else "RETOMADA_AX_OK")
+        notify("turn/completed", turn={"id": turn, "status": "completed"})
