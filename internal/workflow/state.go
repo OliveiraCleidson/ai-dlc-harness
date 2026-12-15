@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"regexp"
@@ -38,6 +37,10 @@ type State struct {
 }
 
 func ProjectState(workspace string) (State, error) {
+	return projectState(workspace, stateSource, true)
+}
+
+func projectState(workspace, source string, persist bool) (State, error) {
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return State{}, fmt.Errorf("abrir pasta do projeto: %w", err)
@@ -55,7 +58,7 @@ func ProjectState(workspace string) (State, error) {
 	visual, _ := visualResources(root)
 	state.VisualSkillsAvailable = len(visual) > 0
 	var sourceDigest string
-	data, err := readStateFile(root)
+	data, _, err := readProjectRegular(root, source, 256*1024)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -70,8 +73,14 @@ func ProjectState(workspace string) (State, error) {
 	}
 	state.Artifacts = projectArtifacts(root)
 	state.Gate = projectGate(state)
-	if hasDocument(root, visualManifest) || (inApplicationDesign(state) && state.VisualSkillsAvailable) {
-		review, reviewErr := loadVisualReview(root)
+	manifest := hasDocument(root, visualManifest)
+	adoptedDesign := inApplicationDesign(state) && hasDocument(root, adoptionDesignMarker)
+	if manifest || adoptedDesign || (inApplicationDesign(state) && state.VisualSkillsAvailable) {
+		reader := loadVisualReview
+		if adoptedDesign && !manifest {
+			reader = loadAdoptedDesign
+		}
+		review, reviewErr := reader(root)
 		if reviewErr == nil {
 			state.VisualReview = &review
 			state.Artifacts = append(state.Artifacts, review.artifacts()...)
@@ -131,25 +140,35 @@ func ProjectState(workspace string) (State, error) {
 		if err != nil || !bytes.HasPrefix(old, []byte(projectionHeader)) {
 			return state, errors.New("o arquivo .aidlc-interface/state.yaml já existe e foi preservado")
 		}
-	} else {
-		if err := root.MkdirAll(".aidlc-interface", 0o755); err != nil {
-			return state, err
-		}
 	}
 	if state.Phase == "preparation" && old != nil {
 		if bytes.Contains(old, []byte("stale: true")) || bytes.Contains(old, []byte("\nsource_sha256: \"")) {
 			state.Phase, state.Stale = "unknown", true
 		}
 	}
+	if !persist {
+		return state, nil
+	}
+	projection := stateProjectionBytes(state, sourceDigest)
+	if bytes.Equal(old, projection) {
+		return state, nil
+	}
+	if err := checkProjectParents(root, stateProjection); err != nil {
+		return state, err
+	}
+	if err := root.MkdirAll(".aidlc-interface", 0o755); err != nil {
+		return state, err
+	}
+	return state, publish(root, stateProjection, projection, true)
+}
+
+func stateProjectionBytes(state State, sourceDigest string) []byte {
 	projection := fmt.Appendf([]byte(projectionHeader), "phase: %q\nstage: %q\nstatus: %q\nstale: %t\nvision: %t\ntech_env: %t\n",
 		state.Phase, state.Stage, state.Status, state.Stale, state.Vision, state.Environment)
 	if sourceDigest != "" {
 		projection = fmt.Appendf(projection, "source: %q\nsource_sha256: %q\n", stateSource, sourceDigest)
 	}
-	if bytes.Equal(old, projection) {
-		return state, nil
-	}
-	return state, publish(root, stateProjection, projection, true)
+	return projection
 }
 
 var pendingRequirementsReview = regexp.MustCompile(`\b(?:awaiting|waiting for|pending)\s+(?:(?:formal|explicit|human|user)\s+)*(?:approval|review)\b`)
@@ -211,27 +230,6 @@ func projectGate(state State) string {
 func hasDocument(root *os.Root, name string) bool {
 	info, err := root.Stat(name)
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
-}
-
-func readStateFile(root *os.Root) ([]byte, error) {
-	const maxStateSize = 256 * 1024
-	info, err := root.Stat(stateSource)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxStateSize {
-		return nil, errors.New("arquivo de estado AI-DLC inválido")
-	}
-	file, err := root.Open(stateSource)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxStateSize+1))
-	if len(data) > maxStateSize {
-		return nil, errors.New("arquivo de estado AI-DLC excede o tamanho esperado")
-	}
-	return data, err
 }
 
 var workflowField = regexp.MustCompile(`^-\s+\*\*(Lifecycle Phase|Current Phase|Current Stage|Status)\*\*:\s*(.{1,120})$`)

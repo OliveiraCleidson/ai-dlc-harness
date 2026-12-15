@@ -14,6 +14,7 @@ import (
 	"aidlc/internal/agents"
 	"aidlc/internal/core"
 	"aidlc/internal/harness"
+	"aidlc/internal/projectimport"
 	"aidlc/internal/voice"
 	"aidlc/internal/workflow"
 )
@@ -92,6 +93,23 @@ func main() {
 		decode(&request)
 		state, err := harness.Decide(context.Background(), arguments[2], request)
 		encode(state, err)
+	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "project" && arguments[1] == "inspect-import":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		plan, err := projectimport.Inspect(ctx, arguments[2], optional(arguments[3:]))
+		encode(plan, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "apply-import":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var request projectimport.Request
+		decode(&request)
+		receipt, err := projectimport.Apply(ctx, arguments[2], request)
+		encode(receipt, err)
+	case len(arguments) == 4 && arguments[0] == "project" && arguments[1] == "analyze-import":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		analysis, err := agents.AnalyzeImport(ctx, arguments[2], arguments[3])
+		encode(analysis, err)
 	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "review-inception":
 		var request harness.ReviewRequest
 		decode(&request)

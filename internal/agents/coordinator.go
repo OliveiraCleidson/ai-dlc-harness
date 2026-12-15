@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"aidlc/internal/harness"
+	"aidlc/internal/projectimport"
 	"aidlc/internal/workflow"
 )
 
@@ -192,17 +193,6 @@ func (output *reviewOutput) Write(data []byte) (int, error) {
 
 func ReviewInception(ctx context.Context, workspace string, request harness.ReviewRequest) (harness.Review, error) {
 	return harness.RunReview(ctx, workspace, request, func(ctx context.Context, dir, scope string, start func() error) (string, error) {
-		search := newSearchPath()
-		cli := search.find("codex")
-		if cli == "" {
-			return "", errors.New("o Codex CLI precisa estar disponível para a conferência de leitura")
-		}
-		ctx = context.WithValue(ctx, readOnlyKey{}, true)
-		connection, err := startCodex(ctx, search.env(), cli)
-		if err != nil {
-			return "", err
-		}
-		defer connection.close()
 		prompt := "Confira os artefatos de Inception desta cópia do projeto AI-DLC. Verifique a rastreabilidade entre requisitos, plano, design e protótipo quando presentes. " +
 			"Responda com um relatório curto em Markdown com achados, referências a arquivos e pendências. Trabalhe em leitura."
 		switch scope {
@@ -211,17 +201,38 @@ func ReviewInception(ctx context.Context, workspace string, request harness.Revi
 		case "unitsDependencies":
 			prompt += " Nesta conferência, examine dependências, ordem de execução e mapeamento de requisitos e histórias por unidade."
 		}
-		var input bytes.Buffer
-		if err = json.NewEncoder(&input).Encode(chatCommand{Text: prompt}); err != nil {
-			return "", err
-		}
-		output := &reviewOutput{start: start}
-		if err = runCodex(ctx, connection, dir, "", &input, output, nil); err != nil {
-			return "", err
-		}
-		if output.end != "end_turn" {
-			return "", fmt.Errorf("o turno de conferência terminou sem sucesso: %s", output.end)
-		}
-		return output.answer.String(), nil
+		return readOnlyTurn(ctx, dir, prompt, start)
 	})
+}
+
+func AnalyzeImport(ctx context.Context, folder, revision string) (projectimport.Analysis, error) {
+	return projectimport.Analyze(ctx, folder, revision, func(ctx context.Context, dir, prompt string) (string, error) {
+		return readOnlyTurn(ctx, dir, prompt, func() error { return nil })
+	})
+}
+
+func readOnlyTurn(ctx context.Context, dir, prompt string, start func() error) (string, error) {
+	search := newSearchPath()
+	cli := search.find("codex")
+	if cli == "" {
+		return "", errors.New("o Codex CLI precisa estar disponível para a análise de leitura")
+	}
+	ctx = context.WithValue(ctx, readOnlyKey{}, true)
+	connection, err := startCodex(ctx, search.env(), cli)
+	if err != nil {
+		return "", err
+	}
+	defer connection.close()
+	var input bytes.Buffer
+	if err = json.NewEncoder(&input).Encode(chatCommand{Text: prompt}); err != nil {
+		return "", err
+	}
+	output := &reviewOutput{start: start}
+	if err = runCodex(ctx, connection, dir, "", &input, output, nil); err != nil {
+		return "", err
+	}
+	if output.end != "end_turn" {
+		return "", fmt.Errorf("a análise terminou sem sucesso: %s", output.end)
+	}
+	return output.answer.String(), nil
 }

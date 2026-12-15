@@ -40,10 +40,17 @@ type VisualReview struct {
 	Prototype string            `json:"prototype,omitempty"`
 	Approved  bool              `json:"approved,omitempty"`
 	Files     map[string]string `json:"files"`
+	Documents []string          `json:"documents,omitempty"`
 }
 
 func (review VisualReview) artifacts() []Artifact {
 	items := []Artifact{{designDocument, "Design da aplicação", "Design da aplicação"}}
+	if len(review.Documents) > 0 {
+		items = nil
+		for _, document := range review.Documents {
+			items = append(items, Artifact{document, path.Base(document), "Design da aplicação"})
+		}
+	}
 	for _, filename := range review.Diagrams {
 		items = append(items, Artifact{filename, path.Base(filename), "Design da aplicação"})
 	}
@@ -125,6 +132,10 @@ func loadVisualReview(root *os.Root) (VisualReview, error) {
 	} else if manifest.Prototype != "" {
 		return review, errors.New("o manifesto precisa indicar interface aplicável para incluir um protótipo")
 	}
+	return finalizeVisualReview(root, review, files)
+}
+
+func finalizeVisualReview(root *os.Root, review VisualReview, files map[string]string) (VisualReview, error) {
 	snapshot, err := json.Marshal(files)
 	if err != nil {
 		return review, err
@@ -141,6 +152,27 @@ func loadVisualReview(root *os.Root) (VisualReview, error) {
 		}
 	}
 	return review, nil
+}
+
+func loadAdoptedDesign(root *os.Root) (VisualReview, error) {
+	var review VisualReview
+	files := make(map[string]string)
+	for _, name := range []string{"application-design.md", "components.md", "component-methods.md", "services.md", "component-dependency.md"} {
+		filename := designDirectory + "/" + name
+		data, err := adoptionRead(root, filename, visualFileLimit)
+		if err != nil {
+			return review, err
+		}
+		if len(data) == 0 {
+			continue
+		}
+		review.Documents = append(review.Documents, filename)
+		files[filename] = digest(data)
+	}
+	if len(review.Documents) == 0 {
+		return review, errors.New("a revisão de design precisa de documentos históricos reconhecidos")
+	}
+	return finalizeVisualReview(root, review, files)
 }
 
 func staticPrototypeAsset(name string) bool {

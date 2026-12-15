@@ -103,27 +103,32 @@ func prepareWorkspace(workspace string, initialize bool) error {
 	return initializeLayout(root)
 }
 
-func prepareResources(root *os.Root, files []resourceFile) error {
+type preparedResource struct {
+	file resourceFile
+	old  string
+}
+
+func planResources(root *os.Root, files []resourceFile) ([]preparedResource, error) {
 	var known []resourceVersion
 	if err := json.Unmarshal(resourceHistory, &known); err != nil {
-		return fmt.Errorf("ler revisões incorporadas: %w", err)
+		return nil, fmt.Errorf("ler revisões incorporadas: %w", err)
 	}
 	previous, err := readInstallRecord(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var changes []struct {
-		file resourceFile
-		old  string
-	}
+	var changes []preparedResource
 	record := resourceVersion{SHA256: make(map[string]string, len(files))}
 	for _, item := range files {
+		if err := checkProjectParents(root, item.path); err != nil {
+			return nil, err
+		}
 		old, err := resourceDigest(root, item.path)
 		if item.documentation() && (err == nil && old != "" || errors.Is(err, errResourceConflict)) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		current := digest(item.data)
 		if !item.documentation() {
@@ -141,16 +146,37 @@ func prepareResources(root *os.Root, files []resourceFile) error {
 				}
 			}
 			if !recognized {
-				return resourceConflict(item.path)
+				return nil, resourceConflict(item.path)
 			}
 		}
-		changes = append(changes, struct {
-			file resourceFile
-			old  string
-		}{item, old})
+		changes = append(changes, preparedResource{item, old})
+	}
+	hashes, err := json.Marshal(record.SHA256)
+	if err != nil {
+		return nil, err
+	}
+	record.Version = digest(hashes)
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	data = append(data, '\n')
+	if !bytes.Equal(previous, data) {
+		changes = append(changes, preparedResource{resourceFile{installRecord, data}, contentDigest(previous)})
+	}
+	return changes, nil
+}
+
+func prepareResources(root *os.Root, files []resourceFile) error {
+	changes, err := planResources(root, files)
+	if err != nil {
+		return err
 	}
 	for _, change := range changes {
 		item := change.file
+		if err := checkProjectParents(root, item.path); err != nil {
+			return err
+		}
 		if err := root.MkdirAll(path.Dir(item.path), 0o755); err != nil {
 			return fmt.Errorf("preparar %s: %w", item.path, err)
 		}
@@ -174,26 +200,14 @@ func prepareResources(root *os.Root, files []resourceFile) error {
 			return fmt.Errorf("preparar %s: %w", item.path, err)
 		}
 	}
-	hashes, err := json.Marshal(record.SHA256)
-	if err != nil {
-		return err
+	return nil
+}
+
+func contentDigest(data []byte) string {
+	if data == nil {
+		return ""
 	}
-	record.Version = digest(hashes)
-	data, err := json.MarshalIndent(record, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if bytes.Equal(previous, data) {
-		return nil
-	}
-	err = publish(root, installRecord, data, previous != nil)
-	if errors.Is(err, fs.ErrExist) {
-		if saved, readErr := readInstallRecord(root); readErr == nil && bytes.Equal(saved, data) {
-			return nil
-		}
-	}
-	return err
+	return digest(data)
 }
 
 func readInstallRecord(root *os.Root) ([]byte, error) {
