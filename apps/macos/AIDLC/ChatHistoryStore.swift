@@ -124,6 +124,17 @@ struct ChatHistoryStore {
         }
     }
 
+    func claimWorkflowDecision(_ identity: String, key: String) throws -> Bool {
+        try withDatabase { database in
+            try statement(database, "INSERT OR IGNORE INTO workflow_drafts (id, payload) VALUES (?, ?)") { query in
+                try bind(key, at: 1, to: query)
+                try bind(identity, at: 2, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) == 1
+            }
+        }
+    }
+
     func save(_ transcript: ChatTranscript, id: UUID, agent: String) throws {
         guard !transcript.messages.isEmpty else { return }
         let json = try JSONEncoder().encode(transcript)

@@ -12,12 +12,16 @@ struct ProjectProgress: Decodable, Sendable {
     let stale: Bool?
     let gate: String?
     let gateRevision: String?
+    let gateIssue: String?
+    let visualReview: WorkflowDecision.Gate.VisualReview?
+    let visualSkillsAvailable: Bool?
     let offersStories: Bool?
     let artifacts: [ProjectDocuments.Artifact]?
     let phaseOutcomes: [String: String]?
 
     var decision: WorkflowDecision.Gate? {
-        gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true) }
+        gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
+                                         visual: visualReview, issue: gateIssue) }
     }
 
     var nextAction: NextAction? {
@@ -352,6 +356,7 @@ final class ProjectWorkspaceModel: ObservableObject {
         var shouldPrepare = prepare
         repeat {
             let preparing = shouldPrepare
+            let previousSkills = state.progress[project.id]?.visualSkillsAvailable == true
             do {
                 let item = try await Task.detached(priority: .utility) {
                     try ProjectWorkspaceService.load(path: path, operation: preparing ? .prepare : .status)
@@ -365,6 +370,12 @@ final class ProjectWorkspaceModel: ObservableObject {
                         else if item.phase != "preparation" || state.selection.profile == .execution { .execution }
                         else { .preparation }
                     if state.selection.profile != profile { changeSelection(.project(project.id, profile)) }
+                }
+                if preparing, !previousSkills, item.visualSkillsAvailable == true, state.selection.projectID == project.id {
+                    session.reloadExecutionProfile(projectID: project.id)
+                    for (_, conversation) in tabs.assistants(in: .project(project.id)) {
+                        conversation.reloadExecutionProfile(projectID: project.id)
+                    }
                 }
             } catch {
                 // Preserve a confirmed conversation and gate when refreshing encounters a transient failure.

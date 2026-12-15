@@ -99,6 +99,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             "--env", "AIDLC_PREVIEW_ONBOARDING=\(identityAudit ? 1 : 0)",
             "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
+            "--env", "AIDLC_TEST_VISUAL_REVIEW=\(workspaceShell ? 1 : 0)",
             "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)", appPath
         ] + (onboarding ? ["--args", "-setup.completed", "NO"] : [])
         try launcher.run()
@@ -343,6 +344,110 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Codex")
         _ = try wait("resposta preservada ao voltar para a aba Codex") { locate("CONTINUIDADE_AX_OK") }
         print("Shell: modal e slug, destino editável, arraste dos dois painéis, arquivo, navegação local e HTTP, Codex no projeto e agente indisponível.")
+
+        let aidlc = custom.appendingPathComponent("aidlc-docs")
+        let design = aidlc.appendingPathComponent("inception/application-design")
+        try FileManager.default.createDirectory(at: aidlc, withIntermediateDirectories: true)
+        try "# Visão da jornada\n".write(to: custom.appendingPathComponent("vision.md"), atomically: true, encoding: .utf8)
+        try "# Ambiente da jornada\n".write(to: custom.appendingPathComponent("tech-env.md"), atomically: true, encoding: .utf8)
+        try """
+        # AI-DLC State Tracking
+
+        ## Current Status
+        - **Lifecycle Phase**: INCEPTION
+        - **Current Stage**: Workflow Planning
+        - **Status**: Ready to proceed
+        """.write(to: aidlc.appendingPathComponent("aidlc-state.md"), atomically: true, encoding: .utf8)
+        try press("workspace-tab-main")
+        try press("Atualizar andamento")
+        try press("Retomar etapa")
+        _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
+        guard let unreviewed = locate("Aprovar design"),
+              attribute(unreviewed, kAXEnabledAttribute) as? Bool == false else {
+            throw RegressionFailure(message: "A aprovação ficou disponível antes de abrir os artefatos.")
+        }
+        try press("Pedir ajustes")
+        try enter("Ajuste o espaçamento.", into: "workflow-review-changes")
+        try press("Enviar pedido de ajustes")
+        _ = try wait("ajuste sem avançar a fase") { locate("Ajuste registrado, design ainda em revisão.") }
+
+        let diagram = "aidlc-docs/inception/application-design/diagrams/fluxo.excalidraw"
+        let prototype = "aidlc-docs/inception/application-design/prototype/index.html"
+        func openVisualReview(navigate: Bool) throws {
+            try press("Abrir diagrama · fluxo.excalidraw")
+            _ = try wait("aba do diagrama com PNG") { locate("Ampliar diagrama") }
+            if navigate {
+                try press("Ampliar diagrama")
+                _ = try wait("ampliação do diagrama") { locate("Diagrama ampliado") }
+                try press("Fechar")
+                try press("Ver fonte")
+                _ = try wait("cena editável visível") { locate("project-document-preview") }
+                try press("Ler documento")
+            }
+            _ = try wait("aba de arquivo") { locate("workspace-tab-file-\(diagram)") }
+            try press("workspace-tab-main")
+            try press("Abrir protótipo")
+            _ = try wait("aba de protótipo") { locate("workspace-tab-report-\(prototype)") }
+            _ = try wait("tela inicial do protótipo") { locate("Solicitações") }
+            if navigate {
+                let listLink = try wait("link até o detalhe") { locate("Ver solicitação") }
+                guard AXUIElementPerformAction(listLink, kAXPressAction as CFString) == .success else {
+                    throw RegressionFailure(message: "O link do protótipo não respondeu a AXPress.")
+                }
+                _ = try wait("navegação para detalhe") { locate("Detalhe da solicitação") }
+                let confirmLink = try wait("link para confirmação") { locate("Confirmar revisão") }
+                guard AXUIElementSetAttributeValue(confirmLink, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+                    throw RegressionFailure(message: "Não foi possível focar o link de confirmação pelo teclado.")
+                }
+                pressReturn()
+                _ = try wait("navegação pelo teclado para confirmação") { locate("Revisão concluída") }
+                let back = try wait("link de volta") { locate("Voltar às solicitações") }
+                _ = AXUIElementPerformAction(back, kAXPressAction as CFString)
+                _ = try wait("volta à lista do protótipo") { locate("Solicitações") }
+            }
+            try press("workspace-tab-main")
+            _ = try wait("ações da revisão visual após navegar no shell") {
+                locate("Aprovar design").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+            }
+        }
+        try openVisualReview(navigate: true)
+        try "/* CSS alterado após a abertura */".write(to: design.appendingPathComponent("prototype/styles.css"),
+                                                       atomically: true, encoding: .utf8)
+        try press("Aprovar design")
+        _ = try wait("impedimento da aprovação de uma revisão antiga") {
+            locate("O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
+        }
+        try press("Atualizar andamento")
+        _ = try wait("revisão alterada requer nova leitura") {
+            locate("Aprovar design").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == false ? $0 : nil }
+        }
+        try openVisualReview(navigate: false)
+        let approve = try wait("aprovação da nova revisão") { locate("Aprovar design") }
+        _ = AXUIElementPerformAction(approve, kAXPressAction as CFString)
+        _ = AXUIElementPerformAction(approve, kAXPressAction as CFString)
+        let sends = probe.appendingPathComponent("design-sends")
+        _ = try wait("queda de ACP após a aprovação") { locate("Retomar") }
+        let delivered = try String(contentsOf: sends, encoding: .utf8).split(separator: "\n")
+        guard delivered.count == 1, !FileManager.default.fileExists(atPath: aidlc.appendingPathComponent("audit.md").path) else {
+            throw RegressionFailure(message: "A aprovação incerta foi duplicada ou confirmada sem auditoria.")
+        }
+        try press("Retomar")
+        try press("Confirmar envio da aprovação")
+        _ = try wait("avanço após a aprovação da revisão") { locate("Construction · Build and Test · Ready to proceed") }
+        let audit = try String(contentsOf: aidlc.appendingPathComponent("audit.md"), encoding: .utf8)
+        let sent = try String(contentsOf: sends, encoding: .utf8).split(separator: "\n")
+        guard sent == delivered + delivered, audit.contains(String(delivered[0])) else {
+            throw RegressionFailure(message: "A auditoria não confirmou a mesma revisão após retomar a sessão.")
+        }
+        let previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("Construction restaurada ao reabrir o app") { locate("Construction · Build and Test · Ready to proceed") }
+        try press("Retomar etapa")
+        _ = try wait("agente retoma o estado aprovado") { locate("Construção retomada após a revisão visual.") }
+        print("Revisão visual: diagrama e fonte, três telas por links e teclado, ajustes, revisão alterada, aprovação única, queda ACP, auditoria e retomada.")
         return
     }
 

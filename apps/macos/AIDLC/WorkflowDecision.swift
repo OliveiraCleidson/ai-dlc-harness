@@ -3,9 +3,25 @@ import SwiftUI
 @MainActor
 final class WorkflowDecision: ObservableObject {
     struct Gate: Equatable, Hashable {
+        struct VisualReview: Decodable, Hashable, Sendable {
+            let revision: String
+            let diagrams: [String]?
+            let prototype: String?
+            let approved: Bool?
+            let files: [String: String]
+
+            var paths: [String] {
+                let artifacts = (diagrams ?? []) + (prototype.map { [$0] } ?? [])
+                return artifacts.isEmpty ? ["aidlc-docs/inception/application-design/application-design.md"] : artifacts
+            }
+        }
+
         let kind: String
         let revision: String?
         let offersStories: Bool
+        let visual: VisualReview?
+        let issue: String?
+        var isDesign: Bool { kind == "design" }
     }
 
     struct Batch: Codable {
@@ -40,6 +56,7 @@ final class WorkflowDecision: ObservableObject {
     private struct ProjectStatus: Decodable {
         let gate: String?
         let gateRevision: String?
+        let visualReview: Gate.VisualReview?
     }
 
     enum Delivery: String, Codable { case editing, writing, written, submitted, uncertain }
@@ -69,6 +86,7 @@ final class WorkflowDecision: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var loading = true
     @Published private(set) var sentReview = false
+    @Published private var openedDesign: [String: String] = [:]
     private var loaded = false
 
     init(project: ChatHistoryStore.Project, store: ChatHistoryStore) {
@@ -229,23 +247,50 @@ final class WorkflowDecision: ObservableObject {
     }
 
     private func reviewKey(_ revision: String) -> String { "review:\(project.id.uuidString):\(revision)" }
+    private func designKey(_ revision: String) -> String { "design-review:\(project.id.uuidString):\(revision)" }
 
-    func loadReview(_ revision: String?) {
+    private func reviewIdentity(_ session: ConversationViewModel) -> String? {
+        guard let context = session.target?.historyKey, let identity = session.workflowIdentity(for: project.id) else { return nil }
+        return "\(context):\(identity)"
+    }
+
+    func markDesignViewed(_ path: String, revision: String) {
+        if openedDesign[path] != revision { openedDesign[path] = revision }
+    }
+
+    func hasViewedDesign(_ gate: Gate) -> Bool {
+        guard let visual = gate.visual, let revision = gate.revision else { return false }
+        return visual.paths.allSatisfy { openedDesign[$0] == revision }
+    }
+
+    func loadReview(_ gate: Gate) {
         error = nil
         sentReview = false
-        guard let revision else { return }
-        do { sentReview = try store.workflowDraft(reviewKey(revision)) != nil } catch { errorMessage(error) }
+        guard let revision = gate.revision else { return }
+        if gate.visual?.approved == true { sentReview = true; return }
+        do { sentReview = try store.workflowDraft(gate.isDesign ? designKey(revision) : reviewKey(revision)) != nil }
+        catch { errorMessage(error) }
     }
 
     @discardableResult
     func review(_ session: ConversationViewModel, gate: Gate, changes: String? = nil, includeStories: Bool = false) async -> Bool {
         guard !sentReview, !busy, let revision = gate.revision,
-              let identity = session.workflowIdentity(for: project.id), let attempt = session.readyAttempt else { return false }
+              let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return false }
+        if gate.isDesign && changes == nil && !hasViewedDesign(gate) { return false }
         busy = true
         defer { busy = false }
         do {
-            try await verifyGate("review", revision: revision)
-            guard session.workflowIdentity(for: project.id) == identity, session.readyAttempt == attempt else { return false }
+            let state = try await verifyGate(gate.kind, revision: revision)
+            guard reviewIdentity(session) == identity, session.readyAttempt == attempt else { return false }
+            if gate.isDesign {
+                if state.visualReview?.approved == true { sentReview = true; return false }
+                if let changes {
+                    return session.send("Solicito ajustes no design da aplicação (revisão \(revision)): \(changes). Mantenha Application Design em revisão.") != nil
+                }
+                let claimed = try store.claimWorkflowDecision(identity, key: designKey(revision))
+                sentReview = true
+                return claimed && sendDesignApproval(session, revision: revision)
+            }
             let approval = includeStories
                 ? "Aprovo explicitamente os requisitos de \(Self.requirementsPath) e escolho incluir a etapa User Stories."
                 : "Aprovo explicitamente os requisitos de \(Self.requirementsPath). Registre a aprovação em aidlc-docs/audit.md e avance até a próxima revisão humana."
@@ -260,6 +305,34 @@ final class WorkflowDecision: ObservableObject {
         return false
     }
 
+    func retryDesignReview(_ session: ConversationViewModel, gate: Gate) async {
+        guard gate.isDesign, gate.visual?.approved != true, !busy, let revision = gate.revision,
+              let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            error = nil
+            let state = try await verifyGate(gate.kind, revision: revision)
+            guard state.visualReview?.approved != true,
+                  reviewIdentity(session) == identity, session.readyAttempt == attempt else { return }
+            guard try store.workflowDraft(designKey(revision)) == identity else {
+                throw ProjectDocuments.Failure(message: "Retome a sessão original para confirmar o envio da aprovação.")
+            }
+            _ = sendDesignApproval(session, revision: revision)
+        } catch { errorMessage(error) }
+    }
+
+    private func sendDesignApproval(_ session: ConversationViewModel, revision: String) -> Bool {
+        let text = "Aprovo explicitamente o design da aplicação na revisão \(revision). " +
+            "Registre a decisão em aidlc-docs/audit.md, incluindo em linha própria <!-- aidlc-design-approved:\(revision) -->. " +
+            "Se essa revisão já estiver registrada, reaproveite a decisão e avance somente até a próxima revisão humana."
+        guard session.send(text) != nil else {
+            error = "A aprovação foi guardada localmente. O envio à sessão ainda precisa de confirmação."
+            return false
+        }
+        return true
+    }
+
     func sendManualAnswer(_ answer: String, in session: ConversationViewModel) -> Bool {
         guard session.workflowIdentity(for: project.id) != nil, !busy else { return false }
         return session.send(answer.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
@@ -269,11 +342,12 @@ final class WorkflowDecision: ObservableObject {
         _ = sendManualAnswer("Consulte as respostas já preenchidas em \(Self.questionsPath). Indique as pendências, se houver, e aguarde a revisão humana.", in: session)
     }
 
-    private func verifyGate(_ gate: String, revision: String) async throws {
+    @discardableResult private func verifyGate(_ gate: String, revision: String) async throws -> ProjectStatus {
         let state = try await ProjectDocuments.request(ProjectStatus.self, "status", project: project)
         guard state.gate == gate, state.gateRevision == revision else {
             throw ProjectDocuments.Failure(message: "O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
         }
+        return state
     }
 
     private func matches(_ batch: Batch, _ answers: [Answer]) -> Bool {
@@ -305,7 +379,7 @@ struct WorkflowDecisionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(gate.kind == "questions" ? "Responder perguntas" : "Revisar requisitos")
+                Text(gate.kind == "questions" ? "Responder perguntas" : gate.isDesign ? "Revisar design" : "Revisar requisitos")
                     .font(AppTypography.itemTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(collapsed ? "Expandir" : "Recolher") { collapsed.toggle() }
@@ -327,7 +401,7 @@ struct WorkflowDecisionCard: View {
                 if decision.draft?.delivery == .editing { index = 0; reviewing = false }
                 await decision.load(force: true)
             } else {
-                decision.loadReview(gate.revision)
+                decision.loadReview(gate)
             }
         }
         .onChange(of: session.completedTurn) { decision.confirmNotice($0) }
@@ -422,9 +496,28 @@ struct WorkflowDecisionCard: View {
 
     @ViewBuilder private var review: some View {
         if decision.sentReview {
-            Text("Decisão enviada. Aguardando o próximo estado do AI-DLC.")
+            if gate.isDesign && gate.visual?.approved != true {
+                Text("Aprovação registrada no app. Aguardando confirmação na auditoria do AI-DLC.")
+                Button("Confirmar envio da aprovação") { Task { await decision.retryDesignReview(session, gate: gate) } }
+                    .disabled(!canSend)
+            } else {
+                Text("Decisão enviada. Aguardando o próximo estado do AI-DLC.")
+            }
         } else {
-            Button("Abrir requisitos") { openArtifact(WorkflowDecision.requirementsPath) }
+            if gate.isDesign {
+                if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
+                ForEach(gate.visual?.paths ?? [], id: \.self) { path in
+                    Button(path == WorkspaceDocument.prototypePath ? "Abrir protótipo" :
+                           WorkspaceDocument.isDiagram(path) ? "Abrir diagrama · \((path as NSString).lastPathComponent)" : "Abrir design") {
+                        openArtifact(path)
+                    }
+                }
+                if gate.visual != nil && !decision.hasViewedDesign(gate) {
+                    Text("Abra os artefatos desta revisão para liberar a aprovação. Você também pode revisar a fonte do diagrama.").foregroundStyle(.secondary)
+                }
+            } else {
+                Button("Abrir requisitos") { openArtifact(WorkflowDecision.requirementsPath) }
+            }
             if requestingChanges {
                 TextField("Quais ajustes são necessários?", text: $changes)
                     .accessibilityIdentifier("workflow-review-changes")
@@ -447,13 +540,14 @@ struct WorkflowDecisionCard: View {
     }
 
     @ViewBuilder private var reviewActions: some View {
-        Button("Pedir ajustes") { requestingChanges = true }
-        if gate.offersStories || session.latestAnswer?.localizedCaseInsensitiveContains("Add User Stories") == true
-            || session.latestAnswer?.localizedCaseInsensitiveContains("Incluir histórias") == true {
+        Button("Pedir ajustes") { requestingChanges = true }.disabled(gate.isDesign && gate.revision == nil)
+        if !gate.isDesign && (gate.offersStories || session.latestAnswer?.localizedCaseInsensitiveContains("Add User Stories") == true
+            || session.latestAnswer?.localizedCaseInsensitiveContains("Incluir histórias") == true) {
             Button("Incluir histórias") { Task { await decision.review(session, gate: gate, includeStories: true) } }
                 .disabled(!canSend || gate.revision == nil)
         }
-        Button("Aprovar e continuar") { Task { await decision.review(session, gate: gate) } }
-            .buttonStyle(.borderedProminent).disabled(!canSend || gate.revision == nil)
+        Button(gate.isDesign ? "Aprovar design" : "Aprovar e continuar") { Task { await decision.review(session, gate: gate) } }
+            .buttonStyle(.borderedProminent)
+            .disabled(!canSend || gate.revision == nil || (gate.isDesign && !decision.hasViewedDesign(gate)))
     }
 }

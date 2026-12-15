@@ -214,6 +214,16 @@ final class ConversationViewModel: ObservableObject {
         open()
     }
 
+    func reloadExecutionProfile(projectID: UUID) {
+        guard target?.project?.project.id == projectID, requiresExplicitSend else { return }
+        transcript.notice("Skills do AI-DLC atualizadas. A nova sessão usa o andamento salvo no projeto.")
+        stopConnection()
+        transcript.resumeID = nil
+        transcript.profileRevision = nil
+        saveHistoryIfNeeded()
+        open()
+    }
+
     private func resetCapabilities() {
         capabilities = Capabilities()
     }

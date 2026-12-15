@@ -122,6 +122,11 @@ struct ChatTranscriptRegression {
         let second = try store.registerProject(path: directory.appendingPathComponent("Segundo projeto").path)
         let projects = try reopened.projects()
         precondition(first == repeated && first.id != second.id && Set(projects) == Set([first, second]))
+        let decisionKey = "design-review:\(first.id):revision"
+        let claimed = try store.claimWorkflowDecision("session-one", key: decisionKey)
+        let duplicate = try reopened.claimWorkflowDecision("session-two", key: decisionKey)
+        let savedDecision = try reopened.workflowDraft(decisionKey)
+        precondition(claimed && !duplicate && savedDecision == "session-one")
         let base = directory.appendingPathComponent("Projetos")
         let suggested = try ChatHistoryStore.Project.reserveFolder(in: base, named: "Meu primeiro projeto")
         let document = suggested.appendingPathComponent("vision.md")

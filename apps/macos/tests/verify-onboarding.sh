@@ -13,8 +13,9 @@ cp apps/macos/tests/codex-app-server-fixture.py "$test_root/codex-bin/codex"
 chmod u+x "$test_root/codex-bin/codex"
 mkdir -p "$test_root/context-bin"
 cp "$test_root/bin/kiro-cli" "$test_root/codex-bin/codex" "$test_root/context-bin/"
+cp apps/macos/tests/excalidraw-fixture.py "$test_root/context-bin/excalidraw"
 printf '#!/bin/sh\nexit 1\n' > "$test_root/context-bin/agy"
-chmod u+x "$test_root/context-bin/agy"
+chmod u+x "$test_root/context-bin/agy" "$test_root/context-bin/excalidraw"
 
 swiftc apps/macos/AIDLC/ChatTranscript.swift apps/macos/AIDLC/ChatMarkdown.swift \
     apps/macos/AIDLC/ChatHistoryStore.swift apps/macos/tests/ChatTranscriptRegression.swift -o "$test_root/chat-transcript-regression"

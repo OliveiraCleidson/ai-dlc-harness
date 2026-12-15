@@ -277,7 +277,9 @@ struct ProjectWorkspace: View {
                         tabs.openReport(document.path, in: .project(selected.id))
                     }, onOpenSource: {}, onLink: {
                         tabs.openFile($0, in: .project(selected.id))
-                    })
+                    }, onPresented: visualPresentation(document.path, project: selected),
+                                          artifacts: visualArtifacts(document.path, project: selected))
+                    .id(progress[selected.id]?.visualReview?.revision)
                 }
             case .website(let browser):
                 WorkspaceBrowser(model: browser)
@@ -287,7 +289,10 @@ struct ProjectWorkspace: View {
                                           revision: model.state.documentRevisions[selected.id, default: 0],
                                           onMode: { _ in }, onOpenReport: {}, onOpenSource: {
                         tabs.openFile(path, in: .project(selected.id))
-                    }, onLink: { tabs.openFile($0, in: .project(selected.id)) })
+                    }, onLink: { tabs.openFile($0, in: .project(selected.id)) },
+                                          onPresented: visualPresentation(path, project: selected),
+                                          artifacts: visualArtifacts(path, project: selected))
+                    .id(progress[selected.id]?.visualReview?.revision)
                 }
             }
         }
@@ -297,6 +302,20 @@ struct ProjectWorkspace: View {
     private struct SurfaceIdentity: Hashable {
         let scope: WorkspaceTabs.Scope
         let tab: WorkspaceTabs.ID
+    }
+
+    private func visualPresentation(_ path: String, project: ChatHistoryStore.Project) -> (() -> Void)? {
+        guard let gate = progress[project.id]?.decision, gate.isDesign,
+              let visual = gate.visual, visual.paths.contains(path), let revision = gate.revision else { return nil }
+        return {
+            guard selected?.id == project.id, progress[project.id]?.gateRevision == revision else { return }
+            model.decision?.markDesignViewed(path, revision: revision)
+        }
+    }
+
+    private func visualArtifacts(_ path: String, project: ChatHistoryStore.Project) -> [String: String]? {
+        guard let review = progress[project.id]?.visualReview, review.paths.contains(path) else { return nil }
+        return review.files
     }
 
     @ViewBuilder private func projectFlow(_ project: ChatHistoryStore.Project, agent: SetupAgent,
@@ -319,7 +338,11 @@ struct ProjectWorkspace: View {
                                     decision: model.decision, voice: voice, readReplies: readReplies,
                                     waitingForAgents: waitingForAgents,
                                     refreshing: loading.contains(project.id), hasError: errors[project.id] != nil,
-                                    onConfigure: onConfigure, openArtifact: { tabs.openFile($0, in: .project(project.id)) },
+                                    onConfigure: onConfigure, openArtifact: { path in
+                    let scope = WorkspaceTabs.Scope.project(project.id)
+                    if path == WorkspaceDocument.prototypePath { tabs.openReport(path, in: scope) }
+                    else { tabs.openFile(path, in: scope) }
+                },
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                 })
@@ -411,10 +434,17 @@ struct ProjectWorkspace: View {
                     }
                     .font(AppTypography.label)
                 }
-                let next = item.gate == "questions" ? "Aguardando respostas" : item.gate == "review" ? "Revisar requisitos" : item.status
+                let next = item.gate == "questions" ? "Aguardando respostas" : item.gate == "review" ? "Revisar requisitos" :
+                    item.gate == "design" ? "Revisar design" : item.status
                 Text([item.title, item.stage, legacyEntry ? item.status : next].compactMap { $0 }.joined(separator: " · "))
                     .font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                if item.installed, item.visualSkillsAvailable != true, !legacyEntry {
+                    Button("Atualizar skills do AI-DLC") { Task { await model.refresh(project, prepare: true) } }
+                        .buttonStyle(.link)
+                        .disabled(loading.contains(project.id) || session.status == .waiting ||
+                                  tabs.assistants(in: .project(project.id)).contains { $0.1.status == .waiting })
+                }
             }
             if let error = errors[project.id] ?? progress[project.id]?.resourceIssue {
                 if progress[project.id] == nil { Text("Andamento indisponível").font(AppTypography.label) }

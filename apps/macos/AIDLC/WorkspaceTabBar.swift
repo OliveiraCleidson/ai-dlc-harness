@@ -97,7 +97,8 @@ struct WorkspaceTabBar: View {
         case .assistant(let agent, _): (agent.name, "bubble.left")
         case .file(let document): (URL(fileURLWithPath: document.path).lastPathComponent, "doc.text")
         case .website: ("Navegador", "globe")
-        case .report(let path): (URL(fileURLWithPath: path).lastPathComponent, "globe")
+        case .report(let path): path == WorkspaceDocument.prototypePath
+            ? ("Protótipo", "rectangle.on.rectangle") : (URL(fileURLWithPath: path).lastPathComponent, "globe")
         }
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import PDFKit
 import SwiftUI
 import WebKit
@@ -28,6 +29,8 @@ enum ProjectDocuments {
         let path: String
         let mimeType: String
         let data: Data
+
+        var checksum: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     }
 
     struct Failure: LocalizedError {
@@ -37,14 +40,16 @@ enum ProjectDocuments {
 
     static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
                                           _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
-        let data = try await Task.detached(priority: .utility) {
-            let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
+        let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
+        let request = Task.detached(priority: .utility) {
+            try Task.checkCancellation()
             let output = Pipe()
             process.standardOutput = output
             process.standardError = output
             let input = payload.map { _ in Pipe() }
             if let input { process.standardInput = input }
             try process.run()
+            if Task.isCancelled && command == "render-diagram" && process.isRunning { process.terminate() }
             if let input, let payload {
                 defer { try? input.fileHandleForWriting.close() }
                 try input.fileHandleForWriting.write(contentsOf: payload)
@@ -55,7 +60,15 @@ enum ProjectDocuments {
                 throw Failure(message: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
             }
             return data
-        }.value
+        }
+        let data = try await withTaskCancellationHandler {
+            try await request.value
+        } onCancel: {
+            if command == "render-diagram" {
+                request.cancel()
+                if process.isRunning { process.terminate() }
+            }
+        }
         try Task.checkCancellation()
         return try JSONDecoder().decode(type, from: data)
     }
@@ -145,10 +158,13 @@ private final class ProjectPreviewModel: ObservableObject {
         return nil
     }
 
-    func load(_ path: String, project: ChatHistoryStore.Project) async {
+    func load(_ path: String, project: ChatHistoryStore.Project, expected: String?) async {
         do {
             let loaded = try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
             guard !Task.isCancelled else { return }
+            if let expected, loaded.checksum != expected {
+                throw ProjectDocuments.Failure(message: "O arquivo mudou. Atualize o andamento e abra a revisão atual.")
+            }
             state = .loaded(loaded)
         } catch {
             guard !Task.isCancelled else { return }
@@ -278,8 +294,11 @@ struct ProjectDocumentsPane: View {
     }
 
     private func fileButton(_ path: String, title: String) -> some View {
-        Button { openFile(path, false) } label: {
-            Label(title, systemImage: "doc.text")
+        let isPrototype = path == WorkspaceDocument.prototypePath
+        return Button {
+            if isPrototype { openReport(path) } else { openFile(path, false) }
+        } label: {
+            Label(title, systemImage: WorkspaceDocument.isDiagram(path) ? "point.3.connected.trianglepath.dotted" : "doc.text")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -308,6 +327,8 @@ struct ProjectDocumentReader: View {
     let onOpenReport: () -> Void
     let onOpenSource: () -> Void
     let onLink: (String) -> Void
+    var onPresented: (() -> Void)? = nil
+    var artifacts: [String: String]? = nil
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var preview = ProjectPreviewModel()
     private var file: ProjectDocuments.File? { preview.file }
@@ -321,7 +342,7 @@ struct ProjectDocumentReader: View {
             HStack {
                 Text(document.path).font(AppTypography.label).lineLimit(1).help(document.path)
                 Spacer(minLength: 4)
-                if file != nil && ["md", "markdown"].contains(ext) {
+                if file != nil && (["md", "markdown"].contains(ext) || WorkspaceDocument.isDiagram(document.path)) {
                     Button(document.mode == .source ? "Ler documento" : "Ver fonte") {
                         onMode(document.mode == .source ? .preview : .source)
                     }
@@ -354,13 +375,17 @@ struct ProjectDocumentReader: View {
                 ProgressView("Abrindo documento…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: revision + retry) { await preview.load(document.path, project: project) }
+        .task(id: revision + retry) {
+            await preview.load(document.path, project: project, expected: artifacts?[document.path])
+        }
     }
 
     @ViewBuilder private func reader(_ file: ProjectDocuments.File) -> some View {
         if inBrowser, WorkspaceDocument.isReport(document.path) {
-            LocalReportView(project: project, file: file)
+            LocalReportView(project: project, file: file, onPresented: onPresented, artifacts: artifacts)
                 .accessibilityIdentifier("project-html-preview")
+        } else if WorkspaceDocument.isDiagram(document.path), document.mode == .preview {
+            DiagramPreview(project: project, source: file, onPresented: onPresented)
         } else if ext == "pdf", let pdf = PDFDocument(data: file.data) {
             ProjectPDFView(document: pdf)
         } else if file.mimeType.hasPrefix("image/"), let image = NSImage(data: file.data) {
@@ -385,6 +410,7 @@ struct ProjectDocumentReader: View {
                 .padding(14)
             }
             .accessibilityIdentifier("project-document-preview")
+            .onAppear { onPresented?() }
         } else {
             Text("Use o Finder para abrir este formato.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -408,6 +434,50 @@ struct ProjectDocumentReader: View {
     }
 }
 
+private struct DiagramPreview: View {
+    let project: ChatHistoryStore.Project
+    let source: ProjectDocuments.File
+    let onPresented: (() -> Void)?
+    @StateObject private var viewer = ChatImageViewer()
+    @State private var image: NSImage?
+    @State private var message: String?
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { viewer.show(image, title: "Diagrama", imageLabel: "Diagrama ampliado") } label: {
+                    Image(nsImage: image).resizable().scaledToFit().padding(12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ampliar diagrama")
+            } else if let message {
+                Label(message, systemImage: "exclamationmark.circle").padding(16)
+                    .accessibilityIdentifier("diagram-preview-error")
+            } else {
+                ProgressView("Renderizando diagrama…")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: source.data) {
+            image = nil
+            message = nil
+            do {
+                let preview = try await ProjectDocuments.request(ProjectDocuments.File.self, "render-diagram", project: project,
+                                                                  [source.path, source.checksum])
+                guard !Task.isCancelled else { return }
+                guard let rendered = NSImage(data: preview.data) else {
+                    throw ProjectDocuments.Failure(message: "Não foi possível abrir a imagem do diagrama.")
+                }
+                image = rendered
+                onPresented?()
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
+            }
+        }
+        .onDisappear { viewer.close() }
+    }
+}
+
 private struct ProjectPDFView: NSViewRepresentable {
     let document: PDFDocument
     func makeNSView(context: Context) -> PDFView {
@@ -423,8 +493,10 @@ private struct ProjectPDFView: NSViewRepresentable {
 private struct LocalReportView: NSViewRepresentable {
     let project: ChatHistoryStore.Project
     let file: ProjectDocuments.File
+    let onPresented: (() -> Void)?
+    let artifacts: [String: String]?
 
-    func makeCoordinator() -> Loader { Loader(project: project, file: file) }
+    func makeCoordinator() -> Loader { Loader(project: project, file: file, artifacts: artifacts) }
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -436,6 +508,7 @@ private struct LocalReportView: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         let loader = context.coordinator
+        loader.onPresented = onPresented
         guard loader.loaded != file.data else { return }
         loader.file = file
         loader.loaded = file.data
@@ -450,19 +523,26 @@ private struct LocalReportView: NSViewRepresentable {
 
     @MainActor final class Loader: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
         let project: ChatHistoryStore.Project
+        let artifacts: [String: String]?
         var file: ProjectDocuments.File
         var loaded: Data?
+        var onPresented: (() -> Void)?
         private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-        init(project: ChatHistoryStore.Project, file: ProjectDocuments.File) {
+        init(project: ChatHistoryStore.Project, file: ProjectDocuments.File, artifacts: [String: String]?) {
             self.project = project
             self.file = file
+            self.artifacts = artifacts
         }
 
         func webView(_ view: WKWebView, decidePolicyFor navigation: WKNavigationAction) async -> WKNavigationActionPolicy {
             let url = navigation.request.url
-            return url?.scheme == "aidlc-report" && url?.host == "project" &&
+            return url?.scheme == "aidlc-report" && url?.host == "project" && url?.query == nil &&
                 url?.path == "/" + file.path ? .allow : .cancel
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if webView.url?.path == "/" + file.path { onPresented?() }
         }
 
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -477,6 +557,10 @@ private struct LocalReportView: NSViewRepresentable {
                     let parent = (currentFile.path as NSString).deletingLastPathComponent
                     if path != currentFile.path {
                         let ext = (path as NSString).pathExtension.lowercased()
+                        if currentFile.path == WorkspaceDocument.prototypePath,
+                           (path as NSString).deletingLastPathComponent != parent {
+                            throw URLError(.noPermissionsToReadFile)
+                        }
                         guard ["css", "png", "jpg", "jpeg", "gif", "webp"].contains(ext),
                               (parent.isEmpty ? !path.contains("/") : path.hasPrefix(parent + "/")) else {
                             throw URLError(.noPermissionsToReadFile)
@@ -484,6 +568,7 @@ private struct LocalReportView: NSViewRepresentable {
                     }
                     let result = path == currentFile.path ? currentFile :
                         try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
+                    if let artifacts, artifacts[path] != result.checksum { throw URLError(.resourceUnavailable) }
                     guard !Task.isCancelled else { return }
                     var headers = ["Content-Type": result.mimeType, "Content-Security-Policy": LocalReportView.policy]
                     var bytes = result.data

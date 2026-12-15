@@ -2,6 +2,7 @@ import Combine
 import Foundation
 
 struct WorkspaceDocument: Equatable {
+    static let prototypePath = "aidlc-docs/inception/application-design/prototype/index.html"
     enum Mode: Equatable { case preview, source }
     let path: String
     var mode: Mode = .preview
@@ -10,6 +11,8 @@ struct WorkspaceDocument: Equatable {
     static func isReport(_ path: String) -> Bool {
         ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
     }
+
+    static func isDiagram(_ path: String) -> Bool { (path as NSString).pathExtension.lowercased() == "excalidraw" }
 }
 
 @MainActor

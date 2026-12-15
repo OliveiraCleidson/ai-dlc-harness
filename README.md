@@ -43,7 +43,15 @@ Em **Ajustes → Ajustes de conexão e voz**, o app mostra as CLIs instaladas e 
 
 Projetos novos recebem `code/` para código, testes e build, `docs/` para documentação de entrega e `tmp/` para arquivos temporários ignorados pelo Git. A raiz continua sendo o workspace do agente. O AI-DLC grava em `aidlc-docs/`, e a preparação usa `vision.md` e `tech-env.md` na raiz. Ao cadastrar um projeto existente, o app respeita a organização que ele já usa.
 
-O aplicativo distribui as regras AWS AI-DLC v1.0.1 sob MIT-0 e duas skills próprias com os mesmos documentos de saída do guia consultado. O Kiro usa perfis nativos em uma configuração exclusiva do AI-DLC. Os outros agentes recebem as instruções do perfil em cada turno, na pasta do projeto. Se o Kiro solicitar autenticação nessa configuração, siga o comando que aparece junto ao chat e reconecte. [Proveniência dos recursos](internal/workflow/assets/aws-source.json) · [Licença das regras](internal/workflow/assets/aws/LICENSE)
+O aplicativo distribui as regras AWS AI-DLC v1.0.1 sob MIT-0 e skills próprias para preparação e design visual. O Kiro usa perfis nativos em uma configuração exclusiva do AI-DLC. Os outros agentes recebem as instruções do perfil em cada turno, na pasta do projeto. Se o Kiro solicitar autenticação nessa configuração, siga o comando que aparece junto ao chat e reconecte. [Proveniência dos recursos](internal/workflow/assets/aws-source.json) · [Licença das regras](internal/workflow/assets/aws/LICENSE)
+
+### Revisar o design da aplicação
+
+Em **Workflow Planning**, o agente avalia os requisitos e mantém a visualização Mermaid. **Application Design** usa Excalidraw para decisões técnicas que se beneficiam de um diagrama e HTML/CSS de baixa fidelidade para jornadas de interface. Os dois formatos são preferenciais quando aplicáveis. O agente salva os arquivos em `aidlc-docs/inception/application-design/`.
+
+O cartão **Revisar design** abre o diagrama em uma aba com ampliação e acesso à fonte. **Abrir protótipo** abre a jornada navegável em outra aba do projeto. Depois de consultar os artefatos, você pode pedir ajustes ou aprovar a revisão atual. Mudanças nos arquivos exigem uma nova leitura. Projetos preparados antes dessa adição podem usar **Atualizar skills do AI-DLC**.
+
+A prévia em PNG usa o executável `excalidraw` no PATH. A versão 1.4.0 foi verificada com Node.js 24 e Chrome. Instale o CLI oficial para habilitar a prévia. A cena original também pode ser aberta pela opção **Ver fonte**. [Instalação do Excalidraw CLI](https://plus.excalidraw.com/docs/cli)
 
 ### Testar o chat ACP
 

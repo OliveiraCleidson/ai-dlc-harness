@@ -522,10 +522,14 @@ private struct ChatMessageRow: View {
 }
 
 @MainActor
-private final class ChatImageViewer: NSObject, ObservableObject, NSWindowDelegate {
+final class ChatImageViewer: NSObject, ObservableObject, NSWindowDelegate {
     private var panel: NSPanel?
 
     func show(_ image: NSImage) {
+        show(image, title: "Imagem gerada", imageLabel: "Imagem gerada ampliada")
+    }
+
+    func show(_ image: NSImage, title: String, imageLabel: String) {
         let parent = panel?.parent ?? NSApp.keyWindow ?? NSApp.mainWindow
         guard let visibleFrame = (parent?.screen ?? NSScreen.main)?.visibleFrame else { return }
         close()
@@ -535,7 +539,7 @@ private final class ChatImageViewer: NSObject, ObservableObject, NSWindowDelegat
                            width: size.width, height: size.height)
         let window = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .resizable],
                              backing: .buffered, defer: true)
-        window.title = "Imagem gerada"
+        window.title = title
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenAuxiliary]
         window.contentMinSize = CGSize(width: 240, height: 180)
@@ -543,7 +547,7 @@ private final class ChatImageViewer: NSObject, ObservableObject, NSWindowDelegat
             Button("Fechar") { [weak window] in window?.performClose(nil) }
                 .keyboardShortcut(.cancelAction)
             Image(nsImage: image).resizable().scaledToFit()
-                .accessibilityLabel("Imagem gerada ampliada")
+                .accessibilityLabel(imageLabel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(12))
         window.setFrame(frame, display: false)
