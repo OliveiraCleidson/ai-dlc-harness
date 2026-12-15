@@ -2,6 +2,14 @@ import Combine
 import Foundation
 
 struct ProjectProgress: Decodable, Sendable {
+    struct Boundary: Decodable, Sendable {
+        enum Mode: String, Decodable, Sendable { case ready, closed, authorized, construction }
+        let mode: Mode
+        let revision: String
+        let stage: String?
+        var canBuild: Bool { mode == .authorized || mode == .construction }
+    }
+
     let installed: Bool
     let vision: Bool
     let environment: Bool
@@ -13,26 +21,32 @@ struct ProjectProgress: Decodable, Sendable {
     let gate: String?
     let gateRevision: String?
     let gateIssue: String?
+    let gateDocument: String?
     let visualReview: WorkflowDecision.Gate.VisualReview?
     let visualSkillsAvailable: Bool?
     let offersStories: Bool?
     let artifacts: [ProjectDocuments.Artifact]?
     let phaseOutcomes: [String: String]?
+    let boundary: Boundary?
+    let reviewRevision: String?
+    let reviews: [InceptionReview]?
 
     var decision: WorkflowDecision.Gate? {
         gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
-                                         visual: visualReview, issue: gateIssue) }
+                                         visual: visualReview, issue: gateIssue, document: gateDocument) }
     }
 
     var nextAction: NextAction? {
-        guard installed, gate == nil, phaseOutcomes?["operations"] != "complete" else { return nil }
+        guard installed, gate == nil, phaseOutcomes?["operations"] != "complete",
+              boundary?.mode != .ready, boundary?.mode != .closed else { return nil }
+        if boundary?.mode == .authorized { return .resumeConstruction }
         if stale == true { return .inspect }
         if !vision || !environment { return .prepare }
         return phase == "preparation" ? .begin : .resume
     }
 
     enum NextAction: Equatable {
-        case prepare, begin, resume, inspect
+        case prepare, begin, resume, inspect, resumeConstruction
 
         var title: String {
             switch self {
@@ -40,12 +54,14 @@ struct ProjectProgress: Decodable, Sendable {
             case .begin: "Continuar AI-DLC"
             case .resume: "Retomar etapa"
             case .inspect: "Verificar andamento"
+            case .resumeConstruction: "Retomar Construction"
             }
         }
     }
 
     var title: String {
-        switch phase {
+        if boundary?.mode == .closed { return "Encerrado com artefatos" }
+        return switch phase {
         case "inception": "Inception"
         case "construction": "Construction"
         case "operations": "Operations"
@@ -56,6 +72,16 @@ struct ProjectProgress: Decodable, Sendable {
         }
     }
 
+}
+
+struct InceptionReview: Decodable, Identifiable, Sendable {
+    let id: String
+    let revision: String
+    let attempt: String
+    let status: String
+    let report: String?
+    let message: String?
+    var active: Bool { ["reserved", "connecting", "running"].contains(status) }
 }
 
 private enum ProjectWorkspaceService {
@@ -138,6 +164,7 @@ final class ProjectWorkspaceModel: ObservableObject {
     private var profiles: [UUID: ProjectProfile] = [:]
     private var decisions: [UUID: WorkflowDecision] = [:]
     private var startSubscription: AnyCancellable?
+    private var reviewTasks: [UUID: Task<Void, Never>] = [:]
 
     init(session: ConversationViewModel, repository: ChatHistoryStore, preferences: UserDefaults,
          preferredAgent: SetupAgent?, legacyEntry: Bool) {
@@ -280,6 +307,88 @@ final class ProjectWorkspaceModel: ObservableObject {
             _ = conversation.send("Confira o andamento atual do AI-DLC e me oriente sobre o próximo passo. Aguarde minha confirmação antes de atravessar uma revisão humana.")
         case .inspect:
             _ = conversation.send("Faça apenas uma leitura dos documentos do AI-DLC, explique por que o estado não pôde ser identificado e sugira como recuperá-lo. Aguarde confirmação antes de alterar arquivos.")
+        case .resumeConstruction:
+            startConstruction(in: conversation)
+        }
+    }
+
+    enum LifecycleAction: String { case exit, authorize, reopen }
+
+    private struct LifecycleRequest: Encodable {
+        let id = UUID()
+        let action: String
+        let revision: String
+    }
+
+    func decideLifecycle(_ action: LifecycleAction, project: ChatHistoryStore.Project) async {
+        guard selected?.id == project.id, session.status != .waiting,
+              let boundary = state.progress[project.id]?.boundary,
+              state.loading.insert(project.id).inserted else { return }
+        defer { state.loading.remove(project.id) }
+        do {
+            let payload = try JSONEncoder().encode(LifecycleRequest(action: action.rawValue, revision: boundary.revision))
+            let item = try await ProjectDocuments.request(ProjectProgress.self, "decide", project: project, payload: payload)
+            state.progress[project.id] = item
+            state.documentRevisions[project.id, default: 0] += 1
+            state.errors[project.id] = nil
+            guard selected?.id == project.id else { return }
+            reconcileConnection()
+            if action == .authorize, item.boundary?.canBuild == true {
+                if session.status == .ready { startConstruction(in: session) }
+                else {
+                    startSubscription = session.statusChanges.filter { $0 == .ready }.first().sink { [weak self] _ in
+                        guard let self, self.selected?.id == project.id else { return }
+                        self.startConstruction(in: self.session)
+                    }
+                }
+            }
+        } catch {
+            state.errors[project.id] = error.localizedDescription
+        }
+    }
+
+    private func startConstruction(in conversation: ConversationViewModel) {
+        guard let target = conversation.target?.project, target.construction,
+              target.project.id == selected?.id else { return }
+        _ = conversation.send("Inicie a fase Construction autorizada pela pessoa para o plano de Inception aprovado. Confira o andamento salvo e execute até a próxima revisão humana.")
+    }
+
+    private struct ReviewRequest: Encodable {
+        let id = UUID()
+        let agent = "codex"
+        let category = "consistency"
+        let revision: String
+        let retryOf: String?
+    }
+
+    func requestReview(_ project: ChatHistoryStore.Project, retryOf: String? = nil) {
+        guard selected?.id == project.id, reviewTasks[project.id] == nil,
+              let revision = state.progress[project.id]?.reviewRevision else { return }
+        reviewTasks[project.id] = Task {
+            let poll = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if !Task.isCancelled { await refresh(project, repeatIfLoading: true) }
+                }
+            }
+            defer { poll.cancel(); reviewTasks[project.id] = nil }
+            do {
+                let payload = try JSONEncoder().encode(ReviewRequest(revision: revision, retryOf: retryOf))
+                _ = try await ProjectDocuments.request(InceptionReview.self, "review-inception", project: project, payload: payload)
+                await refresh(project, repeatIfLoading: true)
+            } catch {
+                if !Task.isCancelled { state.errors[project.id] = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelReview(_ review: InceptionReview, project: ChatHistoryStore.Project) async {
+        do {
+            _ = try await ProjectDocuments.request(InceptionReview.self, "cancel-review", project: project, [review.id, review.attempt])
+            reviewTasks[project.id]?.cancel()
+            await refresh(project, repeatIfLoading: true)
+        } catch {
+            state.errors[project.id] = error.localizedDescription
         }
     }
 
@@ -405,13 +514,20 @@ final class ProjectWorkspaceModel: ObservableObject {
                   let profile = state.selection.profile,
                   profile != .execution || (item.vision && item.environment) {
             if decisions[project.id] == nil { decisions[project.id] = WorkflowDecision(project: project, store: repository) }
+            if item.boundary?.mode == .closed && !legacyEntry {
+                session.activate(nil)
+                for (_, conversation) in tabs.assistants(in: .project(project.id)) { conversation.activate(nil) }
+                return
+            }
             if let agent = projectAgent, legacyEntry || availability[agent] != false {
-                session.activate(.project(ProjectConversation(project: project, profile: profile, agent: agent)))
+                session.activate(.project(ProjectConversation(project: project, profile: profile, agent: agent,
+                                                               managed: !legacyEntry, construction: !legacyEntry && item.boundary?.canBuild == true)))
             } else if session.status != .waiting {
                 session.activate(nil)
             }
             for (agent, conversation) in tabs.assistants(in: .project(project.id)) where conversation.status != .waiting {
-                let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent))
+                let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent,
+                                                                            observer: !legacyEntry))
                 if availability[agent] != false { conversation.activate(target, restoreLatest: false) }
                 else { conversation.activate(nil) }
             }

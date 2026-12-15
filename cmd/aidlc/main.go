@@ -13,9 +13,12 @@ import (
 
 	"aidlc/internal/agents"
 	"aidlc/internal/core"
+	"aidlc/internal/harness"
 	"aidlc/internal/voice"
 	"aidlc/internal/workflow"
 )
+
+var debugFixtures string
 
 func main() {
 	arguments := os.Args[1:]
@@ -49,13 +52,19 @@ func main() {
 		runChat(func(ctx context.Context) error {
 			return agents.ProjectAssistant(ctx, arguments[2], arguments[3], optional(arguments[4:]), os.Stdin, os.Stdout)
 		})
-	case len(arguments) >= 5 && len(arguments) <= 7 && arguments[0] == "project" && arguments[1] == "workflow":
+	case len(arguments) >= 5 && len(arguments) <= 7 && arguments[0] == "project" && (arguments[1] == "workflow" || arguments[1] == "coordinate" || arguments[1] == "consult"):
 		var revision string
 		if len(arguments) == 7 {
 			revision = arguments[6]
 		}
 		runChat(func(ctx context.Context) error {
-			return agents.ProjectWorkflow(ctx, arguments[2], arguments[3], arguments[4], optional(arguments[5:]), revision, os.Stdin, os.Stdout)
+			if arguments[1] == "consult" {
+				return agents.ProjectConsult(ctx, arguments[2], arguments[3], arguments[4], optional(arguments[5:]), revision, os.Stdin, os.Stdout)
+			}
+			if debugFixtures == "1" && arguments[1] == "workflow" && os.Getenv("AIDLC_TEST_LEGACY_ENTRY") == "1" {
+				return agents.ProjectWorkflow(ctx, arguments[2], arguments[3], arguments[4], optional(arguments[5:]), revision, os.Stdin, os.Stdout)
+			}
+			return agents.ProjectCoordinator(ctx, arguments[2], arguments[3], arguments[4], optional(arguments[5:]), revision, os.Stdin, os.Stdout)
 		})
 	case len(arguments) >= 4 && len(arguments) <= 6 && arguments[0] == "project" && arguments[1] == "chat":
 		var savedRevision string
@@ -63,7 +72,7 @@ func main() {
 			savedRevision = arguments[5]
 		}
 		runChat(func(ctx context.Context) error {
-			return agents.ProjectChat(ctx, arguments[2], arguments[3], optional(arguments[4:]), savedRevision, os.Stdin, os.Stdout)
+			return agents.ProjectCoordinator(ctx, arguments[2], arguments[3], "kiro", optional(arguments[4:]), savedRevision, os.Stdin, os.Stdout)
 		})
 	case len(arguments) == 3 && arguments[0] == "project" && (arguments[1] == "init" || arguments[1] == "prepare" || arguments[1] == "status"):
 		switch arguments[1] {
@@ -76,8 +85,23 @@ func main() {
 				fail(err)
 			}
 		}
-		state, err := workflow.ProjectState(arguments[2])
+		state, err := harness.Status(arguments[2])
 		encode(state, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "decide":
+		var request harness.Decision
+		decode(&request)
+		state, err := harness.Decide(context.Background(), arguments[2], request)
+		encode(state, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "review-inception":
+		var request harness.ReviewRequest
+		decode(&request)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		review, err := agents.ReviewInception(ctx, arguments[2], request)
+		encode(review, err)
+	case len(arguments) == 5 && arguments[0] == "project" && arguments[1] == "cancel-review":
+		review, err := harness.CancelReview(arguments[2], arguments[3], arguments[4])
+		encode(review, err)
 	case len(arguments) == 5 && arguments[0] == "project" && arguments[1] == "files":
 		offset, err := strconv.Atoi(arguments[4])
 		if err != nil {
@@ -119,6 +143,14 @@ func encode(value any, err error) {
 		fail(err)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(value); err != nil {
+		fail(err)
+	}
+}
+
+func decode(value any) {
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 64*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
 		fail(err)
 	}
 }

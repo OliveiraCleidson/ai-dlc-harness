@@ -43,11 +43,14 @@ func initializeLayout(root *os.Root) error {
 }
 
 const (
-	VisionPath       = "vision.md"
-	EnvironmentPath  = "tech-env.md"
-	QuestionsPath    = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
-	RequirementsPath = "aidlc-docs/inception/requirements/requirements.md"
-	AuditPath        = "aidlc-docs/audit.md"
+	VisionPath        = "vision.md"
+	EnvironmentPath   = "tech-env.md"
+	QuestionsPath     = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
+	RequirementsPath  = "aidlc-docs/inception/requirements/requirements.md"
+	AuditPath         = "aidlc-docs/audit.md"
+	ExecutionPlanPath = "aidlc-docs/inception/plans/execution-plan.md"
+	UnitsPath         = "aidlc-docs/inception/application-design/unit-of-work.md"
+	UnitsPlanPath     = "aidlc-docs/inception/plans/unit-of-work-plan.md"
 )
 
 type Artifact struct {
@@ -64,7 +67,9 @@ func projectArtifacts(root *os.Root) []Artifact {
 		{QuestionsPath, "Perguntas de requisitos", "Análise de requisitos"},
 		{RequirementsPath, "Requisitos", "Análise de requisitos"},
 		{"aidlc-docs/inception/user-stories/stories.md", "Histórias de usuário", "Planejamento"},
-		{"aidlc-docs/inception/plans/execution-plan.md", "Plano do workflow", "Planejamento"},
+		{ExecutionPlanPath, "Plano do workflow", "Planejamento"},
+		{UnitsPath, "Unidades de trabalho", "Planejamento"},
+		{UnitsPlanPath, "Plano de divisão em unidades", "Planejamento"},
 		{stateSource, "Estado do AI-DLC", "Andamento"},
 		{AuditPath, "Auditoria", "Andamento"},
 	} {

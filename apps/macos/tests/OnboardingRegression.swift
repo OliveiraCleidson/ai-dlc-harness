@@ -15,11 +15,12 @@ func children(_ node: AXUIElement, _ name: String = kAXChildrenAttribute) -> [AX
 func find(_ label: String, in node: AXUIElement) -> AXUIElement? {
     let attributes = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
                       kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
-    if attributes.contains(where: { (attribute(node, $0) as? String) == label }) {
-        return node
-    }
-    for child in children(node) {
-        if let match = find(label, in: child) { return match }
+    var pending = [node]
+    var seen: Set<AXUIElement> = []
+    while let next = pending.popLast(), seen.count < 2_500 {
+        guard seen.insert(next).inserted else { continue }
+        if attributes.contains(where: { (attribute(next, $0) as? String) == label }) { return next }
+        pending.append(contentsOf: children(next).reversed())
     }
     return nil
 }
@@ -113,10 +114,17 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     defer { app.forceTerminate() }
     var element = AXUIElementCreateApplication(app.processIdentifier)
     _ = app.activate()
+    func windows() -> [AXUIElement] {
+        let reported = children(element, kAXWindowsAttribute)
+        let focused = attribute(element, kAXFocusedWindowAttribute).flatMap {
+            CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
+        }
+        return (reported + [focused].compactMap { $0 }).filter { attribute($0, kAXRoleAttribute) as? String == kAXWindowRole }
+    }
     let reopenAt = Date.now.addingTimeInterval(2)
     var requestedWindow = false
     _ = try wait("janela aberta") {
-        if let window = children(element, kAXWindowsAttribute).first { return window }
+        if let window = windows().first { return window }
         if !requestedWindow, Date.now >= reopenAt {
             requestedWindow = true
             for down in [true, false] {
@@ -129,9 +137,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     }
 
     func locate(_ label: String) -> AXUIElement? {
-        let windows = children(element, kAXWindowsAttribute)
-        if windows.isEmpty { _ = app.activate(options: [.activateAllWindows]) }
-        return windows.compactMap { find(label, in: $0) }.first ?? (identityAudit || workspaceShell ? find(label, in: element) : nil)
+        let visible = windows()
+        if visible.isEmpty { _ = app.activate(options: [.activateAllWindows]) }
+        return visible.compactMap { find(label, in: $0) }.first ?? (identityAudit || workspaceShell ? find(label, in: element) : nil)
     }
 
     func resize(_ window: AXUIElement, to target: CGSize) throws {
@@ -330,11 +338,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Codex", didAct: { locate("Sessão Codex aberta") != nil })
         _ = try wait("conversa Codex selecionada") { locate("Conversa com Codex: Nova conversa") }
         _ = try wait("sessão de agente da nova aba") { locate("Sessão Codex aberta") }
-        _ = try wait("próximo passo na aba adicional") { locate("Preparar projeto") }
         let workingDirectory = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
         let resolved = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
-        guard resolved == custom.resolvingSymlinksInPath().path else {
-            throw RegressionFailure(message: "O agente abriu \(resolved) em vez de \(custom.path).")
+        guard resolved != custom.resolvingSymlinksInPath().path, resolved.hasSuffix("/codex-consult/\(custom.lastPathComponent)") else {
+            throw RegressionFailure(message: "A consulta abriu \(resolved) fora da cópia isolada do projeto.")
         }
         try enter("CONTINUIDADE", into: "chat-composer")
         pressReturn()
@@ -362,6 +369,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Atualizar andamento")
         try press("Retomar etapa")
         _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
+        try press("Conferência dos artefatos")
+        try press("Conferir artefatos")
+        _ = try wait("relatório da conferência isolada") { locate("Conferência concluída. O protótipo cobre RF-01.") }
         guard let unreviewed = locate("Aprovar design"),
               attribute(unreviewed, kAXEnabledAttribute) as? Bool == false else {
             throw RegressionFailure(message: "A aprovação ficou disponível antes de abrir os artefatos.")
@@ -433,18 +443,37 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         try press("Retomar")
         try press("Confirmar envio da aprovação")
-        _ = try wait("avanço após a aprovação da revisão") { locate("Construction · Build and Test · Ready to proceed") }
+        _ = try wait("decisão de saída após a aprovação") { locate("Encerrar com artefatos") }
         let audit = try String(contentsOf: aidlc.appendingPathComponent("audit.md"), encoding: .utf8)
         let sent = try String(contentsOf: sends, encoding: .utf8).split(separator: "\n")
         guard sent == delivered + delivered, audit.contains(String(delivered[0])) else {
             throw RegressionFailure(message: "A auditoria não confirmou a mesma revisão após retomar a sessão.")
+        }
+        let stagedOnly = custom.appendingPathComponent("code/tentativa-da-fixture.txt")
+        let constructionProbe = probe.appendingPathComponent("construction-started")
+        guard !FileManager.default.fileExists(atPath: stagedOnly.path),
+              !FileManager.default.fileExists(atPath: constructionProbe.path) else {
+            throw RegressionFailure(message: "Inception alterou o código canônico ou iniciou Construction.")
+        }
+        try press("Encerrar com artefatos")
+        try press("Abrir resumo da entrega")
+        _ = try wait("handoff no shell") { locate("Ver fonte") }
+        let handoff = try String(contentsOf: aidlc.appendingPathComponent("handoff.md"), encoding: .utf8)
+        guard handoff.contains("Resumo") || handoff.contains("Handoff do AI-DLC") else {
+            throw RegressionFailure(message: "O exit não gerou o resumo da entrega.")
         }
         let previousPID = app.processIdentifier
         app.forceTerminate()
         app = try launch(onboarding: false, excluding: existing.union([previousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("Construction restaurada ao reabrir o app") { locate("Construction · Build and Test · Ready to proceed") }
+        _ = try wait("projeto encerrado restaurado ao reabrir o app") { locate("Abrir resumo da entrega") }
+        guard !FileManager.default.fileExists(atPath: constructionProbe.path) else {
+            throw RegressionFailure(message: "O projeto encerrado iniciou Construction ao reabrir.")
+        }
+        try press("Reabrir fluxo")
+        try press("Iniciar Construction")
+        _ = try wait("Construction após autorização") { locate("Construction · Build and Test · Ready to proceed") }
         try press("Retomar etapa")
         _ = try wait("agente retoma o estado aprovado") { locate("Construção retomada após a revisão visual.") }
         print("Revisão visual: diagrama e fonte, três telas por links e teclado, ajustes, revisão alterada, aprovação única, queda ACP, auditoria e retomada.")
@@ -618,8 +647,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         if locate("Arquivos") == nil { try press("project-documents-toggle") }
         try press("Arquivos")
-        try press("project-folder-0-relatorios", didAct: { locate("Recolher 0-relatorios") != nil })
-        try press("project-document-0-relatorios/0-relatorio.html", didAct: { locate("Visualizar relatório") != nil })
+        try press("project-folder-aidlc-docs")
+        try press("project-folder-aidlc-docs/inception")
+        try press("project-folder-aidlc-docs/inception/0-relatorios", didAct: { locate("Recolher 0-relatorios") != nil })
+        try press("project-document-aidlc-docs/inception/0-relatorios/0-relatorio.html", didAct: { locate("Visualizar relatório") != nil })
         try press("Visualizar relatório", didAct: { locate("Relatório local da fixture") != nil })
         _ = try wait("HTML local renderizado") { locate("Relatório local da fixture") }
         guard locate("SCRIPT EXECUTADO") == nil, locate("CSS FORA DO RELATÓRIO") == nil else {

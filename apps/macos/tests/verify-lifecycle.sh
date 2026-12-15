@@ -1,0 +1,86 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/../../.."
+mkdir -p .build
+repo="$(pwd)"
+test_root="$(mktemp -d "$repo/.build/lifecycle-regression.XXXXXX")"
+mkdir "$test_root/bin" "$test_root/workspace" "$test_root/probe"
+cp apps/macos/tests/kiro-fixture.py "$test_root/bin/kiro-cli"
+cp apps/macos/tests/codex-app-server-fixture.py "$test_root/bin/codex"
+chmod u+x "$test_root/bin/kiro-cli" "$test_root/bin/codex"
+go build -o "$test_root/aidlc" ./cmd/aidlc
+python3 - "$test_root" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+base = Path(sys.argv[1])
+root = base / "workspace"
+probe = base / "probe"
+helper = base / "aidlc"
+env = {**os.environ, "PATH": str(base / "bin") + ":/usr/bin:/bin",
+       "AIDLC_TEST_DISCOVERY_DIR": str(probe), "AIDLC_TEST_VISUAL_REVIEW": "1"}
+
+def run(arguments, payload=None, allowed=(0,)):
+    data = None if payload is None else json.dumps(payload) + "\n"
+    result = subprocess.run([str(helper), "project", arguments[0], str(root), *arguments[1:]],
+                            input=data, capture_output=True, text=True, env=env, timeout=35)
+    assert result.returncode in allowed, (arguments, result.returncode, result.stdout, result.stderr)
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+def status():
+    return run(["status"])[0]
+
+run(["init"])
+(root / "aidlc-docs").mkdir()
+(root / "vision.md").write_text("# Visão aprovada\n")
+(root / "tech-env.md").write_text("# Ambiente\n")
+(root / "code/existing.txt").write_text("Código existente.\n")
+(root / "aidlc-docs/aidlc-state.md").write_text(
+    "# AI-DLC State Tracking\n\n## Current Status\n"
+    "- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Workflow Planning\n- **Status**: Ready to proceed\n"
+)
+conversation = ["coordinate", "aidlc-execucao-v1", "kiro"]
+run(conversation, {"text": "Confira o andamento atual"})
+before = status()
+assert before["gate"] == "design"
+assert not (root / "code/tentativa-da-fixture.txt").exists()
+assert run(conversation, {"text": "Aprovo por texto livre"})[-1]["text"] == "failed"
+review = run(["review-inception"], {"id": "review", "revision": before["reviewRevision"],
+                                  "agent": "codex", "category": "consistency"})[0]
+assert review["status"] == "completed" and "RF-01" in review["report"], review
+
+revision = before["gateRevision"]
+marker = f"<!-- aidlc-design-approved:{revision} -->"
+approval = {"text": f"Aprovo explicitamente o design da aplicação. {marker}",
+            "intent": {"id": f"design:{revision}:approve", "gate": "design",
+                       "revision": revision, "operation": "approve"}}
+first = run(conversation, approval, allowed=(1,))[0]
+assert first["kind"] == "ready" and status()["gate"] == "design"
+recovered = run([*conversation, first["resumeId"], first["profileRevision"]], approval)
+assert recovered[-1]["text"] == "end_turn", recovered
+assert marker in (root / "aidlc-docs/audit.md").read_text()
+
+boundary = status()["boundary"]
+assert boundary["mode"] == "ready", boundary
+assert not (probe / "construction-started").exists()
+revision = boundary["revision"]
+exit_request = {"id": "exit", "action": "exit", "revision": revision}
+assert run(["decide"], exit_request)[0]["boundary"]["mode"] == "closed"
+assert run(["decide"], exit_request)[0]["boundary"]["mode"] == "closed"
+assert (root / "aidlc-docs/handoff.md").is_file()
+assert status()["boundary"]["mode"] == "closed"
+assert not (probe / "construction-started").exists()
+assert (root / "code/existing.txt").read_text() == "Código existente.\n"
+assert not (root / "code/tentativa-da-fixture.txt").exists()
+
+run(["decide"], {"id": "reopen", "action": "reopen", "revision": revision})
+assert run(["decide"], {"id": "authorize", "action": "authorize", "revision": revision})[0]["boundary"]["mode"] == "authorized"
+assert not (probe / "construction-started").exists()
+run(conversation, {"text": "Inicie a fase Construction autorizada pela pessoa"})
+assert status()["phase"] == "construction" and (probe / "construction-started").exists()
+print("AI-DLC: design isolado, segunda revisão, queda e retry, exit, handoff e Construction sob autorização.")
+PY

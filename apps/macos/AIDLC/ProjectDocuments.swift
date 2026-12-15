@@ -41,6 +41,7 @@ enum ProjectDocuments {
     static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
                                           _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
         let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
+        let cancellable = command == "render-diagram" || command == "review-inception"
         let request = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             let output = Pipe()
@@ -49,7 +50,7 @@ enum ProjectDocuments {
             let input = payload.map { _ in Pipe() }
             if let input { process.standardInput = input }
             try process.run()
-            if Task.isCancelled && command == "render-diagram" && process.isRunning { process.terminate() }
+            if Task.isCancelled && cancellable && process.isRunning { process.terminate() }
             if let input, let payload {
                 defer { try? input.fileHandleForWriting.close() }
                 try input.fileHandleForWriting.write(contentsOf: payload)
@@ -64,7 +65,7 @@ enum ProjectDocuments {
         let data = try await withTaskCancellationHandler {
             try await request.value
         } onCancel: {
-            if command == "render-diagram" {
+            if cancellable {
                 request.cancel()
                 if process.isRunning { process.terminate() }
             }

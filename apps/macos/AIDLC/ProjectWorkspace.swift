@@ -238,7 +238,9 @@ struct ProjectWorkspace: View {
             switch tab.content {
             case .main:
                 if let selected {
-                    if let agent = model.projectAgent {
+                    if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry {
+                        lifecyclePanel(selected, item: item)
+                    } else if let agent = model.projectAgent {
                         projectFlow(selected, agent: agent, conversation: session)
                     } else if progress[selected.id]?.installed == true {
                         ContentUnavailableAgent(title: "Escolha um agente para o AI-DLC", onConfigure: onConfigure)
@@ -259,7 +261,9 @@ struct ProjectWorkspace: View {
                     ProgressView("Abrindo projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .assistant(let agent, let conversation):
-                if let selected {
+                if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry {
+                    lifecyclePanel(selected, item: item)
+                } else if let selected {
                     projectFlow(selected, agent: agent, conversation: conversation)
                 } else {
                     ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
@@ -323,7 +327,16 @@ struct ProjectWorkspace: View {
         if let item = progress[project.id], item.installed,
            let profile = ProjectProfile(rawValue: selectedProfile),
            profile != .execution || (item.vision && item.environment) {
-            if !legacyEntry, let status = availability[agent]?.state, status != .ready {
+            let coordinator = legacyEntry || conversation === session
+            if coordinator, !legacyEntry, item.boundary?.mode == .ready {
+                VStack(spacing: 0) {
+                    lifecyclePanel(project, item: item, compact: true)
+                    reviewPanel(project, item: item)
+                    ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
+                                          waitingForAgents: waitingForAgents, showsNewConversation: false,
+                                          showsComposer: false, onConfigure: onConfigure)
+                }
+            } else if !legacyEntry, let status = availability[agent]?.state, status != .ready {
                 VStack(spacing: 12) {
                     Text("\(agent.name) indisponível").font(AppTypography.sectionTitle)
                     Text("Verifique o agente para continuar o projeto. Os artefatos já estão disponíveis.")
@@ -334,8 +347,15 @@ struct ProjectWorkspace: View {
             } else if conversation.target?.agent != agent || conversation.target?.project?.project.id != project.id {
                 ProgressView("Verificando projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProjectWorkflowChat(conversation: conversation, item: item, profile: profile, legacy: legacyEntry,
-                                    decision: model.decision, voice: voice, readReplies: readReplies,
+                VStack(spacing: 0) {
+                    if coordinator, !legacyEntry { reviewPanel(project, item: item) }
+                    if coordinator, !legacyEntry, item.boundary?.mode == .construction, item.phaseOutcomes?["operations"] == "complete" {
+                        Button("Encerrar com artefatos") { Task { await model.decideLifecycle(.exit, project: project) } }
+                            .buttonStyle(.borderedProminent).padding(8)
+                            .disabled(loading.contains(project.id) || session.status == .waiting)
+                    }
+                    ProjectWorkflowChat(conversation: conversation, item: item, profile: profile, legacy: legacyEntry,
+                                    coordinator: coordinator, decision: model.decision, voice: voice, readReplies: readReplies,
                                     waitingForAgents: waitingForAgents,
                                     refreshing: loading.contains(project.id), hasError: errors[project.id] != nil,
                                     onConfigure: onConfigure, openArtifact: { path in
@@ -345,10 +365,97 @@ struct ProjectWorkspace: View {
                 },
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
-                })
+                    })
+                }
             }
         } else {
             projectIntro(project)
+        }
+    }
+
+    @ViewBuilder private func lifecyclePanel(_ project: ChatHistoryStore.Project, item: ProjectProgress, compact: Bool = false) -> some View {
+        let closed = item.boundary?.mode == .closed
+        VStack(alignment: .leading, spacing: 16) {
+            Label(closed ? "Encerrado com artefatos" : "Inception concluída",
+                  systemImage: closed ? "checkmark.seal" : "flag.checkered")
+                .font(AppTypography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text(closed
+                 ? "O resumo da entrega reúne os artefatos revisados e o ponto de retomada do projeto."
+                 : "Revise os artefatos do projeto e escolha encerrar aqui ou autorizar a implementação.")
+                .font(AppTypography.body)
+                .foregroundStyle(AppTypography.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if let boundary = item.boundary {
+                Text([closed ? boundary.stage : nil, "Revisão \(boundary.revision.prefix(10))"].compactMap { $0 }.joined(separator: " · "))
+                    .font(AppTypography.metadata)
+                    .foregroundStyle(.secondary)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack { lifecycleActions(project, closed: closed) }
+                VStack(alignment: .leading) { lifecycleActions(project, closed: closed) }
+            }
+            .disabled(loading.contains(project.id) || session.status == .waiting)
+        }
+        .padding(compact ? 12 : 24)
+        .frame(maxWidth: 550, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
+    }
+
+    @ViewBuilder private func lifecycleActions(_ project: ChatHistoryStore.Project, closed: Bool) -> some View {
+        if closed {
+            Button("Abrir resumo da entrega", systemImage: "doc.text") {
+                tabs.openFile("aidlc-docs/handoff.md", in: .project(project.id))
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Reabrir fluxo") { Task { await model.decideLifecycle(.reopen, project: project) } }
+        } else {
+            Button("Encerrar com artefatos") { Task { await model.decideLifecycle(.exit, project: project) } }
+                .buttonStyle(.borderedProminent)
+            Button("Iniciar Construction") { Task { await model.decideLifecycle(.authorize, project: project) } }
+        }
+    }
+
+    @ViewBuilder private func reviewPanel(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
+        if item.phase == "inception", let revision = item.reviewRevision, item.boundary?.canBuild != true {
+            let review = item.reviews?.first { $0.revision == revision }
+            if review != nil || availability[.codex]?.state == .ready {
+                DisclosureGroup("Conferência dos artefatos") {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if let review, review.active {
+                            ProgressView("Conferindo a revisão…").controlSize(.small)
+                            Button("Cancelar conferência") { Task { await model.cancelReview(review, project: project) } }
+                        } else if let review, review.status == "completed", let report = review.report {
+                            ScrollView {
+                                Text(report).font(AppTypography.body).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 140)
+                        } else {
+                            if let message = review?.message, !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                            Button(review == nil ? "Conferir artefatos" : "Repetir conferência") {
+                                model.requestReview(project, retryOf: review?.attempt)
+                            }
+                            .disabled(availability[.codex]?.state != .ready)
+                        }
+                        if let previous = item.reviews?.first(where: { $0.revision != revision && $0.status == "completed" }),
+                           let report = previous.report {
+                            DisclosureGroup("Conferência da revisão \(previous.revision.prefix(10))") {
+                                ScrollView {
+                                    Text(report).font(AppTypography.detail).textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(maxHeight: 100)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                }
+                .font(AppTypography.detail)
+                .padding(10)
+                .background(.primary.opacity(0.055))
+            }
         }
     }
 
@@ -516,6 +623,7 @@ private struct ProjectWorkflowChat: View {
     let item: ProjectProgress
     let profile: ProjectProfile
     let legacy: Bool
+    let coordinator: Bool
     let decision: WorkflowDecision?
     @ObservedObject var voice: ElevenVoiceSettings
     let readReplies: Bool
@@ -527,6 +635,7 @@ private struct ProjectWorkflowChat: View {
     let start: () -> Void
 
     private var actionTitle: String? {
+        guard coordinator else { return nil }
         if legacy {
             return conversation.transcript.messages.isEmpty && item.gate == nil
                 ? (profile == .preparation ? "Começar preparação" : "Iniciar AI-DLC v1") : nil
@@ -543,7 +652,7 @@ private struct ProjectWorkflowChat: View {
             }
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,
-                                  gate: legacy || profile != .execution ? nil : item.decision,
+                                  gate: legacy || !coordinator || profile != .execution ? nil : item.decision,
                                   openArtifact: openArtifact, showsNewConversation: legacy, onConfigure: onConfigure)
                 .id(conversation.target)
         }

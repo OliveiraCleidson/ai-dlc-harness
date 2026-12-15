@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"aidlc/internal/harness"
 	"aidlc/internal/workflow"
 )
 
@@ -143,6 +144,7 @@ func ProjectWorkflow(ctx context.Context, workspace, profileID, provider, resume
 	if resumeID != "" && savedRevision != "" && savedRevision != profile.Revision {
 		return errors.New("os recursos ou as instruções do perfil mudaram. Abra uma nova sessão para continuar neste projeto")
 	}
+	profile = coordinatorProfile(ctx, profile)
 	if provider != "kiro" {
 		return chatWithDirectory(ctx, provider, resumeID, workspace, input, output, &profile)
 	}
@@ -292,6 +294,12 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 			continue
 		}
 		text := prompt.Text
+		if err := beginCoordinatorTurn(ctx, prompt); err != nil {
+			if err := encoder.Encode(ChatEvent{Kind: "done", Text: "failed", Detail: err.Error()}); err != nil {
+				return err
+			}
+			continue
+		}
 		if profile != nil && !kiroProfile {
 			text = profile.TurnPrompt(text)
 		}
@@ -302,13 +310,14 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 }
 
 type chatCommand struct {
-	Text       string `json:"text"`
-	Model      string `json:"model"`
-	Control    string `json:"control"`
-	Value      string `json:"value"`
-	Cancel     bool   `json:"cancel"`
-	Permission string `json:"permission"`
-	Option     string `json:"option"`
+	Intent     *harness.Intent `json:"intent,omitempty"`
+	Text       string          `json:"text"`
+	Model      string          `json:"model"`
+	Control    string          `json:"control"`
+	Value      string          `json:"value"`
+	Cancel     bool            `json:"cancel"`
+	Permission string          `json:"permission"`
+	Option     string          `json:"option"`
 	err        error
 }
 

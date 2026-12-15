@@ -64,6 +64,10 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	}
 	method := "thread/start"
 	params := map[string]any{"approvalPolicy": "on-request", "sandbox": "workspace-write"}
+	readOnly, _ := ctx.Value(readOnlyKey{}).(bool)
+	if readOnly {
+		params["approvalPolicy"], params["sandbox"] = "never", "read-only"
+	}
 	if resumeID != "" {
 		method = "thread/resume"
 		params["threadId"] = resumeID
@@ -140,12 +144,18 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 				return err
 			}
 		} else if strings.TrimSpace(command.Text) != "" {
+			if err := beginCoordinatorTurn(ctx, command); err != nil {
+				if err := encoder.Encode(ChatEvent{Kind: "done", Text: "failed", Detail: err.Error()}); err != nil {
+					return err
+				}
+				continue
+			}
 			text := command.Text
 			if profile != nil {
 				text = profile.TurnPrompt(text)
 			}
 			turn := codexTurn{connection: connection, output: encoder, threadID: thread.Thread.ID,
-				phases: make(map[string]string), permissions: make(map[string]codexPermission)}
+				phases: make(map[string]string), permissions: make(map[string]codexPermission), readOnly: readOnly}
 			if err := turn.run(ctx, settings, text, &commands); err != nil {
 				return fmt.Errorf("turno do Codex: %w", err)
 			}
@@ -189,6 +199,7 @@ type codexPermission struct {
 }
 
 type codexTurn struct {
+	readOnly     bool
 	connection   *acpConnection
 	output       *json.Encoder
 	threadID     string
@@ -317,7 +328,7 @@ func (turn *codexTurn) request(msg rpcMessage, canAsk bool) error {
 		} `json:"networkApprovalContext"`
 		AvailableDecisions []json.RawMessage `json:"availableDecisions"`
 	}
-	if json.Unmarshal(msg.Params, &request) != nil || !canAsk || turn.cancelled || request.ThreadID != turn.threadID ||
+	if json.Unmarshal(msg.Params, &request) != nil || !canAsk || turn.readOnly || turn.cancelled || request.ThreadID != turn.threadID ||
 		request.ItemID == "" || request.TurnID == "" || turn.turnID != "" && turn.turnID != request.TurnID {
 		return turn.connection.send(rpcMessage{ID: msg.ID, Result: json.RawMessage(`{"decision":"cancel"}`)})
 	}

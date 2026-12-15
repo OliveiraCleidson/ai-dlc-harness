@@ -21,7 +21,11 @@ for arch in $ARCHS; do
         *) echo "error: Arquitetura macOS não suportada pelo build da CLI: $arch" >&2; exit 1 ;;
     esac
     binary="$work_dir/aidlc-$go_arch"
-    GOOS=darwin GOARCH="$go_arch" CGO_ENABLED=0 go build -o "$binary" ./cmd/aidlc
+    if [ "$CONFIGURATION" = Debug ]; then
+        GOOS=darwin GOARCH="$go_arch" CGO_ENABLED=0 go build -ldflags '-X main.debugFixtures=1' -o "$binary" ./cmd/aidlc
+    else
+        GOOS=darwin GOARCH="$go_arch" CGO_ENABLED=0 go build -o "$binary" ./cmd/aidlc
+    fi
     set -- "$@" "$binary"
 done
 

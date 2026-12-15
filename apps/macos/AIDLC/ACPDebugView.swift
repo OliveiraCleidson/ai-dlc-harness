@@ -77,6 +77,7 @@ struct ConversationWorkspace: View {
     var gate: WorkflowDecision.Gate?
     var openArtifact: ((String) -> Void)?
     var showsNewConversation = true
+    var showsComposer = true
     let onConfigure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -149,7 +150,7 @@ struct ConversationWorkspace: View {
             Rectangle().fill(colors.line).frame(height: 1)
 
             ChatConversationView(session: session, readReplies: readReplies, voice: voice,
-                                 decision: decision, gate: gate, openArtifact: openArtifact)
+                                 decision: decision, gate: gate, openArtifact: openArtifact, showsComposer: showsComposer)
         }
     }
     private var history: some View {

@@ -21,6 +21,7 @@ struct ChatConversationView: View {
     var decision: WorkflowDecision?
     var gate: WorkflowDecision.Gate?
     var openArtifact: ((String) -> Void)?
+    var showsComposer = true
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var voiceTurn = VoiceTurn()
@@ -36,12 +37,14 @@ struct ChatConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             transcript.frame(maxHeight: .infinity)
-            composer
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
-                .frame(maxWidth: ChatColors.width)
-                .frame(maxWidth: .infinity)
+            if showsComposer {
+                composer
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: ChatColors.width)
+                    .frame(maxWidth: .infinity)
+            }
         }
         .background(colors.pane)
         .onDisappear {

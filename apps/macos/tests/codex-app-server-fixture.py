@@ -17,6 +17,7 @@ probe = Path(os.environ["AIDLC_TEST_DISCOVERY_DIR"])
 conversation = "native-codex-fixture"
 workspace = None
 portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
+artifact_review = False
 
 def emit(**message):
     print(json.dumps(message), flush=True)
@@ -94,6 +95,11 @@ for line in sys.stdin:
         reply(request, userAgent="codex-app-server-fixture")
     elif method == "thread/start":
         workspace = Path(params["cwd"])
+        artifact_review = params.get("sandbox") == "read-only"
+        if artifact_review:
+            assert params["approvalPolicy"] == "never"
+            assert (workspace / "aidlc-docs/inception/application-design/visual-review.json").is_file()
+            assert not (workspace / "code").exists()
         (probe / "codex-workspace").write_text(str(workspace))
         reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
     elif method == "thread/resume":
@@ -108,7 +114,10 @@ for line in sys.stdin:
         prompt = params["input"][0]["text"]
         turn = str(request["id"])
         reply(request, turn={"id": turn})
-        if portable_workflow:
+        if artifact_review:
+            assert "Confira os artefatos de Inception" in prompt
+            text(turn, "final", "final_answer", "Conferência concluída. O protótipo cobre RF-01.")
+        elif portable_workflow:
             text(turn, "final", "final_answer", workflow_turn(prompt))
         elif "Gere um PNG" in prompt:
             text(turn, "progress", "commentary", "Preparando o PNG.")

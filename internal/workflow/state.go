@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const stateSource = "aidlc-docs/aidlc-state.md"
@@ -28,6 +29,7 @@ type State struct {
 	Gate                  string            `json:"gate,omitempty"`
 	GateRevision          string            `json:"gateRevision,omitempty"`
 	GateIssue             string            `json:"gateIssue,omitempty"`
+	GateDocument          string            `json:"gateDocument,omitempty"`
 	VisualReview          *VisualReview     `json:"visualReview,omitempty"`
 	VisualSkillsAvailable bool              `json:"visualSkillsAvailable,omitempty"`
 	OffersStories         bool              `json:"offersStories,omitempty"`
@@ -84,6 +86,19 @@ func ProjectState(workspace string) (State, error) {
 		}
 	}
 	switch state.Gate {
+	case "plan", "units":
+		state.GateDocument = ExecutionPlanPath
+		if state.Gate == "units" {
+			state.GateDocument = UnitsPath
+			if !hasDocument(root, UnitsPath) {
+				state.GateDocument = UnitsPlanPath
+			}
+		}
+		if data, _, err := readProjectRegular(root, state.GateDocument, 1024*1024); err == nil {
+			state.GateRevision = digest(data)
+		} else {
+			state.GateIssue = "O documento da etapa ainda precisa ser disponibilizado para revisão."
+		}
 	case "questions":
 		if questions, _, err := readProjectRegular(root, QuestionsPath, maxQuestionDocument); err == nil {
 			state.GateRevision = digest(questions)
@@ -163,10 +178,21 @@ func projectGate(state State) string {
 		return ""
 	}
 	stage := strings.ToLower(state.Stage)
+	situation := stage + " " + strings.ToLower(state.Status)
+	if strings.Contains(stage, "workflow planning complete") && strings.EqualFold(state.Status, "ready to proceed") {
+		return "plan"
+	}
+	if awaitingReview(situation) {
+		switch {
+		case strings.Contains(stage, "workflow planning") || strings.Contains(stage, "planejamento do workflow"):
+			return "plan"
+		case strings.Contains(stage, "units generation") || strings.Contains(stage, "geração de unidades"):
+			return "units"
+		}
+	}
 	if !strings.Contains(stage, "requirements analysis") && !strings.Contains(stage, "análise de requisitos") {
 		return ""
 	}
-	situation := stage + " " + strings.ToLower(state.Status)
 	for _, marker := range []string{"awaiting answers", "awaiting user answers", "waiting for user answers", "question-answer gate", "aguardando respostas", "pending answers"} {
 		if strings.Contains(situation, marker) {
 			return "questions"
@@ -258,7 +284,11 @@ func readPhaseOutcomes(markdown string) map[string]string {
 	for line := range strings.SplitSeq(markdown, "\n") {
 		line = strings.ToLower(strings.TrimSpace(line))
 		if strings.HasPrefix(line, "##") {
-			current = strings.TrimSuffix(strings.TrimPrefix(line, "### "), " phase")
+			current = ""
+			if heading, ok := strings.CutPrefix(line, "### "); ok {
+				heading = strings.TrimLeftFunc(strings.TrimSpace(strings.Trim(heading, "*")), func(r rune) bool { return !unicode.IsLetter(r) })
+				current = strings.TrimSuffix(heading, " phase")
+			}
 		}
 		if !knownPhase(current) || (!strings.HasPrefix(line, "- [x] ") && !strings.HasPrefix(line, "- [ ] ")) {
 			continue

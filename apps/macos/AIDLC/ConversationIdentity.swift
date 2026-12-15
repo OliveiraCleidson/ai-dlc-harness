@@ -4,6 +4,9 @@ struct ProjectConversation: Hashable, Sendable {
     let project: ChatHistoryStore.Project
     let profile: ProjectProfile
     let agent: SetupAgent
+    var managed = false
+    var construction = false
+    var observer = false
 }
 
 enum ConversationTarget: Hashable, Sendable {
@@ -24,12 +27,14 @@ enum ConversationTarget: Hashable, Sendable {
 
     var historyKey: String {
         guard let project else { return agent.rawValue }
-        return "project:\(project.project.id.uuidString):\(agent.rawValue):\(project.profile.rawValue)"
+        let scope = project.construction ? ":construction" : ""
+        return "project:\(project.project.id.uuidString):\(agent.rawValue):\(project.profile.rawValue)\(scope)"
     }
 
     var arguments: [String] {
         guard let project else { return ["agents", "chat", agent.rawValue] }
-        return ["project", "workflow", project.project.path, project.profile.rawValue, project.agent.rawValue]
+        let route = project.observer ? "consult" : project.managed ? "coordinate" : "workflow"
+        return ["project", route, project.project.path, project.profile.rawValue, project.agent.rawValue]
     }
 }
 

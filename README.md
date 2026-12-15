@@ -53,6 +53,12 @@ O cartão **Revisar design** abre o diagrama em uma aba com ampliação e acesso
 
 A prévia em PNG usa o executável `excalidraw` no PATH. A versão 1.4.0 foi verificada com Node.js 24 e Chrome. Instale o CLI oficial para habilitar a prévia. A cena original também pode ser aberta pela opção **Ver fonte**. [Instalação do Excalidraw CLI](https://plus.excalidraw.com/docs/cli)
 
+### Encerrar com artefatos ou iniciar Construction
+
+Depois de concluir as etapas aplicáveis de Inception, use **Encerrar com artefatos** para guardar `aidlc-docs/handoff.md` com a revisão, os documentos, a auditoria e o ponto de retomada. O projeto reabre no resumo. Use **Reabrir fluxo** para voltar à decisão e **Iniciar Construction** para autorizar a implementação da revisão atual.
+
+O agente do projeto trabalha em uma cópia durante a preparação e Inception. O helper publica na pasta original as entradas, os artefatos de Inception, o andamento e a auditoria. Em **Conferência dos artefatos**, o Codex pode revisar uma cópia de leitura enquanto o agente escolhido continua responsável pelo AI-DLC. Mudanças na revisão mantêm os resultados anteriores identificados pelo conteúdo que analisaram.
+
 ### Testar o chat ACP
 
 No build **Debug**, selecione um agente com ACP verificado e clique em **Testar ACP**. O modal abre uma sessão em uma pasta temporária e recebe as respostas de texto em streaming. Se a CLI exigir login, autentique-se nela e use **Reconectar** no modal. [Sessões ACP](https://agentclientprotocol.com/protocol/v1/session-setup) · [Mensagens ACP](https://agentclientprotocol.com/protocol/v1/prompt-turn)
@@ -71,6 +77,7 @@ O andamento do AI-DLC continua vindo dos arquivos do projeto pelo helper Go. O S
 
 ```sh
 go test -race ./...
+apps/macos/tests/verify-lifecycle.sh
 apps/macos/tests/verify-onboarding.sh
 ```
 

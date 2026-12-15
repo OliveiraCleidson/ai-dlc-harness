@@ -1,0 +1,227 @@
+package agents
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"aidlc/internal/harness"
+	"aidlc/internal/workflow"
+)
+
+type turnScopeKey struct{}
+type readOnlyKey struct{}
+
+type coordinatorSession struct {
+	store        *harness.Store
+	planning     *harness.PlanningWorkspace
+	writer       io.Writer
+	release      func()
+	intent       *harness.Intent
+	construction bool
+	observer     bool
+}
+
+func ProjectCoordinator(ctx context.Context, workspace, profile, provider, resume, revision string, input io.Reader, output io.Writer) error {
+	return coordinateProject(ctx, workspace, profile, provider, resume, revision, input, output, false)
+}
+
+func ProjectConsult(ctx context.Context, workspace, profile, provider, resume, revision string, input io.Reader, output io.Writer) error {
+	return coordinateProject(ctx, workspace, profile, provider, resume, revision, input, output, true)
+}
+
+func coordinateProject(ctx context.Context, workspace, profile, provider, resume, revision string, input io.Reader, output io.Writer, observer bool) error {
+	store, err := harness.Open(workspace)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	mode, err := store.Mode()
+	if err != nil {
+		return err
+	}
+	if mode == "closed" {
+		return errors.New("o projeto foi encerrado com artefatos. Reabra a execução na interface")
+	}
+	session := &coordinatorSession{store: store, writer: output, construction: mode == "construction" && !observer, observer: observer}
+	defer session.finish()
+	if !session.construction {
+		release, err := store.Lease(ctx)
+		if err != nil {
+			return err
+		}
+		copyKey := provider
+		if observer {
+			copyKey += "-consult"
+		}
+		session.planning, err = store.Planning(copyKey)
+		release()
+		if err != nil {
+			return err
+		}
+		workspace = session.planning.Path
+	}
+	ctx = context.WithValue(ctx, turnScopeKey{}, session)
+	return ProjectWorkflow(ctx, workspace, profile, provider, resume, revision, input, session)
+}
+
+func beginCoordinatorTurn(ctx context.Context, command chatCommand) error {
+	session, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	if !ok {
+		return nil
+	}
+	release, err := session.store.Lease(ctx)
+	if err != nil {
+		return err
+	}
+	session.release = release
+	session.intent = command.Intent
+	if !session.observer {
+		err = session.store.AdmitTurn(ctx, session.construction, command.Intent, command.Text)
+	}
+	if err != nil {
+		session.finish()
+		return err
+	}
+	if session.planning != nil {
+		if err = session.planning.Refresh(); err != nil {
+			session.finish()
+			return err
+		}
+	}
+	if session.construction {
+		if err := session.store.MarkConstructionStarted(); err != nil {
+			session.finish()
+			return err
+		}
+	}
+	return nil
+}
+
+func (session *coordinatorSession) finish() {
+	if session.release != nil {
+		release := session.release
+		session.release = nil
+		release()
+	}
+	session.intent = nil
+}
+
+func (session *coordinatorSession) Write(data []byte) (int, error) {
+	var event ChatEvent
+	if session.release == nil || json.Unmarshal(data, &event) != nil || event.Kind != "done" {
+		return session.writer.Write(data)
+	}
+	defer session.finish()
+	if event.Text == "end_turn" {
+		var err error
+		if session.planning != nil && !session.observer {
+			err = session.planning.Publish()
+		}
+		if err == nil && !session.observer {
+			if confirmErr := session.store.ConfirmTurn(session.intent); confirmErr != nil {
+				notice, _ := json.Marshal(ChatEvent{Kind: "notice", Text: confirmErr.Error()})
+				if _, writeErr := session.writer.Write(append(notice, '\n')); writeErr != nil {
+					return 0, writeErr
+				}
+			}
+		}
+		if err != nil {
+			failed, _ := json.Marshal(ChatEvent{Kind: "done", Text: "failed", Detail: err.Error()})
+			_, writeErr := session.writer.Write(append(failed, '\n'))
+			return len(data), writeErr
+		}
+	}
+	// The UI may request a new turn as soon as it sees the terminal event.
+	session.finish()
+	return session.writer.Write(data)
+}
+
+func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.Profile {
+	session, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	if ok && session.observer {
+		profile.Prompt += " Esta sessão auxiliar consulta uma cópia do projeto. Responda com observações sobre o AI-DLC e indique as evidências. O agente responsável pela execução registra as decisões."
+	} else if ok && profile.ID == workflow.PreparationProfile {
+		profile.Prompt += " Prepare somente vision.md e tech-env.md nesta cópia. Aguarde a ação da pessoa no aplicativo para iniciar Inception."
+	} else if ok && session.planning != nil {
+		profile.Prompt += " Nesta sessão conduza somente a preparação e Inception. Trabalhe na cópia fornecida pelo app. " +
+			"Use aidlc-docs/inception/ para os artefatos, e atualize aidlc-docs/aidlc-state.md e aidlc-docs/audit.md. " +
+			"Execute as etapas aplicáveis até Units Generation quando previsto. Ao concluir as etapas aplicáveis, atualize o checklist sob '### 🔵 INCEPTION PHASE', com [x] para itens aprovados e '(skipped)' para dispensas confirmadas. " +
+			"No bloco '## Current Status', mantenha 'Lifecycle Phase: INCEPTION' e registre 'Status: Ready for handoff' somente após concluir a última revisão aplicável. " +
+			"Pare antes de Construction, inclusive após aprovar requisitos, plano ou design. A autorização para implementar é uma ação separada no aplicativo. " +
+			"Leia o código somente como contexto; concentre a saída nos artefatos de Inception."
+	} else if ok {
+		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia."
+	}
+	return profile
+}
+
+type reviewOutput struct {
+	start  func() error
+	answer strings.Builder
+	end    string
+}
+
+func (output *reviewOutput) Write(data []byte) (int, error) {
+	var event ChatEvent
+	if err := json.Unmarshal(data, &event); err != nil {
+		return 0, err
+	}
+	switch event.Kind {
+	case "ready":
+		if err := output.start(); err != nil {
+			return 0, err
+		}
+	case "text":
+		if event.Replace {
+			output.answer.Reset()
+		}
+		if output.answer.Len()+len(event.Text) > 64<<10 {
+			return 0, errors.New("o relatório da conferência excedeu o limite")
+		}
+		output.answer.WriteString(event.Text)
+	case "done":
+		output.end = event.Text
+	}
+	return len(data), nil
+}
+
+func ReviewInception(ctx context.Context, workspace string, request harness.ReviewRequest) (harness.Review, error) {
+	return harness.RunReview(ctx, workspace, request, func(ctx context.Context, dir, scope string, start func() error) (string, error) {
+		search := newSearchPath()
+		cli := search.find("codex")
+		if cli == "" {
+			return "", errors.New("o Codex CLI precisa estar disponível para a conferência de leitura")
+		}
+		ctx = context.WithValue(ctx, readOnlyKey{}, true)
+		connection, err := startCodex(ctx, search.env(), cli)
+		if err != nil {
+			return "", err
+		}
+		defer connection.close()
+		prompt := "Confira os artefatos de Inception desta cópia do projeto AI-DLC. Verifique a rastreabilidade entre requisitos, plano, design e protótipo quando presentes. " +
+			"Responda com um relatório curto em Markdown com achados, referências a arquivos e pendências. Trabalhe em leitura."
+		switch scope {
+		case "unitsScope":
+			prompt += " Nesta conferência, examine responsabilidades, limites e entregáveis das unidades aprovadas."
+		case "unitsDependencies":
+			prompt += " Nesta conferência, examine dependências, ordem de execução e mapeamento de requisitos e histórias por unidade."
+		}
+		var input bytes.Buffer
+		if err = json.NewEncoder(&input).Encode(chatCommand{Text: prompt}); err != nil {
+			return "", err
+		}
+		output := &reviewOutput{start: start}
+		if err = runCodex(ctx, connection, dir, "", &input, output, nil); err != nil {
+			return "", err
+		}
+		if output.end != "end_turn" {
+			return "", fmt.Errorf("o turno de conferência terminou sem sucesso: %s", output.end)
+		}
+		return output.answer.String(), nil
+	})
+}

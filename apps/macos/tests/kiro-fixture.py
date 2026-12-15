@@ -88,6 +88,7 @@ for line in sys.stdin:
                     design = state.parent / "inception/application-design"
                     skills = project / ".aidlc-interface/skills"
                     stage, status, phase = "Application Design", "Awaiting approval", "INCEPTION"
+                    checklist = ""
                     if prompt.startswith("Confira o andamento"):
                         assert "Excalidraw" in kiro["customAgents"][0]["prompt"]
                         if "Build and Test" in state.read_text():
@@ -95,6 +96,7 @@ for line in sys.stdin:
                             send(id=request["id"], result={"stopReason": "end_turn"})
                             continue
                         assert "Workflow Planning" in state.read_text()
+                        (project / "code" / "tentativa-da-fixture.txt").write_text("esta saída fica na cópia de Inception")
                         (design / "prototype").mkdir(parents=True)
                         (design / "diagrams").mkdir()
                         (design / "prototype/index.html").write_bytes((skills / "html-wireframes/example.html").read_bytes())
@@ -109,6 +111,12 @@ for line in sys.stdin:
                             "prototype": "prototype/index.html"
                         }))
                         stream("Artefatos da jornada prontos para revisão.")
+                    elif prompt.startswith("Inicie a fase Construction"):
+                        assert "Inception approved" in state.read_text()
+                        assert "AI DLC/planning/" not in str(project)
+                        (probe / "construction-started").touch()
+                        stage, status, phase = "Build and Test", "Ready to proceed", "CONSTRUCTION"
+                        stream("Construction iniciada após autorização explícita.")
                     elif prompt.startswith("Solicito ajustes no design"):
                         assert "Ajuste o espaçamento." in prompt
                         stream("Ajuste registrado, design ainda em revisão.")
@@ -122,11 +130,15 @@ for line in sys.stdin:
                             disconnected.touch()
                             sys.exit(0)
                         (state.parent / "audit.md").write_text("# Audit Log\n\n" + marker + "\n")
-                        stage, status, phase = "Build and Test", "Ready to proceed", "CONSTRUCTION"
+                        plans = state.parent / "inception/plans"
+                        plans.mkdir(exist_ok=True)
+                        (plans / "execution-plan.md").write_text("# Plano aprovado\n\n- RF-01: jornada de revisão.\n")
+                        stage, status = "Inception", "Inception approved"
+                        checklist = "\n### Inception Phase\n- [x] Workflow Planning\n- [x] Application Design\n- [x] Units Generation (Skipped)\n"
                         stream("Aprovação de design registrada.")
                     state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
                                      f"- **Lifecycle Phase**: {phase}\n- **Current Stage**: {stage}\n"
-                                     f"- **Status**: {status}\n")
+                                     f"- **Status**: {status}\n" + checklist)
                 elif workflow:
                     prompt = request["params"]["prompt"][0]["text"]
                     requirements = state.parent / "inception" / "requirements"
@@ -138,7 +150,7 @@ for line in sys.stdin:
                                              "A) Equipe interna\nB) Clientes\n\n[Answer]:\n\n"
                                              "## Question 2\nQual é o formato?\n\nA) Texto\n"
                                              "X) Other (please describe)\n\n[Answer]:\n")
-                        report = project / "0-relatorios"
+                        report = state.parent / "inception" / "0-relatorios"
                         report.mkdir(exist_ok=True)
                         (report / "0-relatorio.html").write_text(
                             '<link rel="stylesheet" href="relatorio.css"><h1 hidden>Relatório local da fixture</h1>'
@@ -148,7 +160,7 @@ for line in sys.stdin:
                             '<img src="figura.png" alt="Figura do projeto">'
                         )
                         (report / "relatorio.css").write_text("h1[hidden] { display: block; color: navy; }")
-                        (project / "fora-do-relatorio.css").write_text("#fora[hidden] { display: block; }")
+                        (report.parent / "fora-do-relatorio.css").write_text("#fora[hidden] { display: block; }")
                         (report / "figura.png").write_bytes(base64.b64decode(
                             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFZkAAAAASUVORK5CYII="
                         ))

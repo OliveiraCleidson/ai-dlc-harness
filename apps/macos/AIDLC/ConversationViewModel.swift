@@ -71,6 +71,14 @@ final class ConversationViewModel: ObservableObject {
         var cancel: Bool?
         var permission: String?
         var option: String?
+        var intent: StageIntent?
+    }
+
+    struct StageIntent: Encodable {
+        let id: String
+        let gate: String
+        let revision: String
+        let operation: String
     }
 
     struct Model: Decodable, Identifiable {
@@ -258,14 +266,14 @@ final class ConversationViewModel: ObservableObject {
     func updateDraft(_ value: String) { draft = value }
     func removeAttachment() { attachment = nil }
 
-    func send(_ text: String) -> UUID? {
+    func send(_ text: String, intent: StageIntent? = nil) -> UUID? {
         guard !text.isEmpty, status == .ready else { return nil }
         guard text.utf8.count <= 12_000 else {
             detail = "A mensagem é longa demais para enviar de uma vez."
             return nil
         }
 
-        guard write(Command(text: text)) else { return nil }
+        guard write(Command(text: text, intent: intent)) else { return nil }
         let id = transcript.begin(text)
         beginWork()
         detail = "Aguardando resposta…"
