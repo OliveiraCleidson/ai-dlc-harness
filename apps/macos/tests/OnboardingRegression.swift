@@ -48,7 +48,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     if let preferences = UserDefaults(suiteName: bundleID) {
         preferences.set(false, forKey: "setup.completed")
         preferences.removeObject(forKey: "setup.preferredAgent")
-        if ["workflow-fixture", "workflow-real", "workspace-shell"].contains(codexMode ?? "") {
+        if ["workflow-fixture", "workflow-real", "workspace-shell", "import-project"].contains(codexMode ?? "") {
             preferences.set("kiro", forKey: "setup.preferredAgent")
         }
         preferences.removeObject(forKey: "projects.selectedID")
@@ -66,7 +66,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     let realWorkflow = codexMode == "workflow-real"
     let identityAudit = codexMode == "agent-context"
     let workspaceShell = codexMode == "workspace-shell"
-    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell
+    let importProject = codexMode == "import-project"
+    let importFixture = probe.appendingPathComponent("AI DLC existente", isDirectory: true)
+    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || importProject
     let unavailableProjectRoot = projectRoot
     if !workflow { try Data().write(to: unavailableProjectRoot) }
     func sqlite(_ command: String) throws -> String {
@@ -101,7 +103,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
             "--env", "AIDLC_TEST_VISUAL_REVIEW=\(workspaceShell ? 1 : 0)",
-            "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)", appPath
+            "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)",
+            "--env", "AIDLC_TEST_OPEN_PANEL_DIRECTORY=\(importProject ? importFixture.path : second.path)", appPath
         ] + (onboarding ? ["--args", "-setup.completed", "NO"] : [])
         try launcher.run()
         return try wait("janela do build de teste") {
@@ -216,6 +219,126 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     func createFirstProject() throws {
         try openProjectForm("Meu primeiro projeto")
         try press("new-project-confirm", didAct: { locate("Preparar projeto") != nil })
+    }
+
+    func hasSheet() -> Bool {
+        func containsDialog(_ node: AXUIElement, depth: Int) -> Bool {
+            if attribute(node, kAXRoleAttribute) as? String == kAXSheetRole ||
+                attribute(node, kAXSubroleAttribute) as? String == kAXDialogSubrole { return true }
+            return depth > 0 && children(node).contains { containsDialog($0, depth: depth - 1) }
+        }
+        return children(element, kAXWindowsAttribute).contains { containsDialog($0, depth: 3) }
+    }
+    func chooseExistingFolder() throws {
+        _ = app.activate(options: [.activateAllWindows])
+        try press("Abrir pasta existente", didAct: hasSheet)
+        _ = try wait("seletor nativo de pasta") { hasSheet() ? true : nil }
+        try press("Selecionar pasta", didAct: { !hasSheet() || locate("project-import-folder") != nil })
+    }
+    if importProject {
+        let folder = importFixture
+        let docs = folder.appendingPathComponent("aidlc-docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let source = docs.appendingPathComponent("aidlc-state.md")
+        let audit = docs.appendingPathComponent("audit.md")
+        let oldAudit = "# Auditoria\n\nDecisão original.\n"
+        let oldState = """
+        # AI-DLC State Tracking
+
+        ## Current Status
+        - **Lifecycle Phase**: CONSTRUCTION
+        - **Current Stage**: Build and Test
+        - **Status**: Ready to proceed
+        """
+        try oldState.write(to: source, atomically: true, encoding: .utf8)
+        try oldAudit.write(to: audit, atomically: true, encoding: .utf8)
+        try "# Visão original".write(to: folder.appendingPathComponent("vision.md"), atomically: true, encoding: .utf8)
+        try "# Ambiente original".write(to: folder.appendingPathComponent("tech-env.md"), atomically: true, encoding: .utf8)
+        func git(_ arguments: String...) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-C", folder.path] + arguments
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw RegressionFailure(message: "Git da fixture falhou.") }
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        _ = try git("init", "-q", "-b", "principal")
+        _ = try git("add", ".")
+        _ = try git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Projeto inicial")
+
+        try chooseExistingFolder()
+        do {
+            _ = try wait("prévia e branch sugerida") { locate("project-import-branch") }
+        } catch {
+            let visible = ["project-import-folder", "project-import-classification", "project-import-error", "project-import-progress", "Importar e adaptar"]
+                .compactMap { label in
+                    locate(label).map { node in
+                        [label, attribute(node, kAXValueAttribute) as? String, attribute(node, kAXDescriptionAttribute) as? String]
+                            .compactMap { $0 }.joined(separator: " ")
+                    }
+                }
+            throw RegressionFailure(message: "\(error.localizedDescription) \(visible.joined(separator: " · "))")
+        }
+        guard try sqlite("SELECT count(*) FROM projects;") == "0",
+              try git("branch", "--show-current") == "principal",
+              !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".aidlc-interface").path) else {
+            throw RegressionFailure(message: "A inspeção gravou efeitos antes da confirmação.")
+        }
+        try press("Cancelar")
+        _ = try wait("prévia encerrada sem importar") { locate("project-import-branch") == nil ? true : nil }
+
+        try chooseExistingFolder()
+        let branchField = try wait("prévia reaberta") { locate("project-import-branch") }
+        guard AXUIElementSetAttributeValue(branchField, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+            throw RegressionFailure(message: "Não foi possível focar o nome da branch.")
+        }
+        for down in [true, false] {
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            key?.flags = .maskCommand
+            key?.postToPid(app.processIdentifier)
+        }
+        let confirmedBranch = "aidlc/importar-fixture"
+        for character in confirmedBranch.utf16 {
+            var unit = character
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+            key?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            key?.postToPid(app.processIdentifier)
+        }
+        _ = try wait("nome da branch editado") {
+            (attribute(branchField, kAXValueAttribute) as? String) == confirmedBranch ? true : nil
+        }
+        try press("Importar e adaptar")
+        _ = try wait("projeto adotado na etapa histórica") {
+            locate("project-import-folder") == nil ? locate("Construction · Build and Test · Ready to proceed") : nil
+        }
+        let branch = try git("branch", "--show-current")
+        guard branch == confirmedBranch,
+              try String(contentsOf: source, encoding: .utf8) == oldState,
+              try String(contentsOf: audit, encoding: .utf8) == oldAudit,
+              try sqlite("SELECT count(*) FROM projects;") == "1" else {
+            throw RegressionFailure(message: "A importação não preservou o estado e a branch confirmada (branch atual: \(branch)).")
+        }
+        let previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("etapa histórica preservada após relançar") { locate("Construction · Build and Test · Ready to proceed") }
+        try chooseExistingFolder()
+        _ = try wait("prévia reconhece projeto compatível") { locate("Projeto compatível com o AI-DLC") }
+        try press("project-import-open", didAct: { locate("project-import-folder") == nil })
+        _ = try wait("projeto compatível aberto") {
+            locate("project-import-folder") == nil ? locate("Construction · Build and Test · Ready to proceed") : nil
+        }
+        guard try sqlite("SELECT count(*) FROM projects;") == "1" else {
+            throw RegressionFailure(message: "Reabrir um projeto compatível duplicou o cadastro.")
+        }
+        print("Importação macOS: inspeção, cancelamento, branch confirmada, retomada e reabertura de pasta compatível.")
+        return
     }
 
     if workspaceShell {
@@ -1005,44 +1128,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         ["vision.md", "tech-env.md"].allSatisfy { FileManager.default.fileExists(atPath: first.appendingPathComponent($0).path) }
             ? true : nil
     }
-    func postToActiveTestApp(_ code: CGKeyCode, flags: CGEventFlags = []) {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-            event?.flags = flags
-            event?.post(tap: .cghidEventTap)
-        }
-    }
-    func hasSheet() -> Bool {
-        func containsDialog(_ node: AXUIElement, depth: Int) -> Bool {
-            if attribute(node, kAXRoleAttribute) as? String == kAXSheetRole ||
-                attribute(node, kAXSubroleAttribute) as? String == kAXDialogSubrole { return true }
-            return depth > 0 && children(node).contains { containsDialog($0, depth: depth - 1) }
-        }
-        return children(element, kAXWindowsAttribute).contains { containsDialog($0, depth: 3) }
-    }
-    _ = app.activate(options: [.activateAllWindows])
-    try press("Abrir pasta existente", didAct: hasSheet)
-    _ = try wait("seletor nativo de pasta") { hasSheet() ? true : nil }
-    _ = app.activate()
-    postToActiveTestApp(5, flags: [.maskCommand, .maskShift])
-    Thread.sleep(forTimeInterval: 0.4)
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
-        throw RegressionFailure(message: "O seletor de pasta deixou de estar no aplicativo de teste.")
-    }
-    let pathText = Array(second.path.utf16)
-    for offset in stride(from: 0, to: pathText.count, by: 12) {
-        let chunk = Array(pathText[offset..<min(offset + 12, pathText.count)])
-        chunk.withUnsafeBufferPointer { pointer in
-            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
-            key?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: pointer.baseAddress)
-            key?.post(tap: .cghidEventTap)
-        }
-    }
-    Thread.sleep(forTimeInterval: 0.9)
-    postToActiveTestApp(36)
-    Thread.sleep(forTimeInterval: 0.6)
-    postToActiveTestApp(36)
+    try chooseExistingFolder()
     _ = try wait("pasta existente registrada") { locate("Preparar projeto") }
     guard try sqlite("SELECT count(*) FROM projects") == "2" else {
         throw RegressionFailure(message: "O seletor não registrou exatamente a segunda pasta.")

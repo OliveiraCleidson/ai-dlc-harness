@@ -43,6 +43,12 @@ Em **Ajustes → Ajustes de conexão e voz**, o app mostra as CLIs instaladas e 
 
 Projetos novos recebem `code/` para código, testes e build, `docs/` para documentação de entrega e `tmp/` para arquivos temporários ignorados pelo Git. A raiz continua sendo o workspace do agente. O AI-DLC grava em `aidlc-docs/`, e a preparação usa `vision.md` e `tech-env.md` na raiz. Ao cadastrar um projeto existente, o app respeita a organização que ele já usa.
 
+### Importar um AI-DLC existente
+
+Em **Abrir pasta existente**, confira a etapa detectada, os documentos encontrados e os arquivos previstos. Em um Git limpo, **Importar e adaptar** sugere uma nova branch local e mostra a raiz Git, inclusive ao selecionar uma subpasta. A branch e os recursos do harness só são criados depois de confirmar. A pasta mantém seu código, seus documentos e suas decisões históricas.
+
+Quando o estado estiver ambíguo, você pode escolher um documento reconhecido ou usar **Analisar com agente** para pedir uma proposta ao Codex em uma cópia de leitura. A proposta volta para a mesma confirmação. Se uma aplicação parar, **Retomar importação** usa o recibo da tentativa. Projetos já em Construction abrem no andamento registrado e aguardam autorização para implementar.
+
 O aplicativo distribui as regras AWS AI-DLC v1.0.1 sob MIT-0 e skills próprias para preparação e design visual. O Kiro usa perfis nativos em uma configuração exclusiva do AI-DLC. Os outros agentes recebem as instruções do perfil em cada turno, na pasta do projeto. Se o Kiro solicitar autenticação nessa configuração, siga o comando que aparece junto ao chat e reconecte. [Proveniência dos recursos](internal/workflow/assets/aws-source.json) · [Licença das regras](internal/workflow/assets/aws/LICENSE)
 
 ### Revisar o design da aplicação
@@ -78,10 +84,13 @@ O andamento do AI-DLC continua vindo dos arquivos do projeto pelo helper Go. O S
 ```sh
 go test -race ./...
 apps/macos/tests/verify-lifecycle.sh
+apps/macos/tests/verify-import.sh
 apps/macos/tests/verify-onboarding.sh
 ```
 
 O teste de interface requer acesso de Acessibilidade para o terminal. Use `apps/macos/tests/verify-onboarding.sh --workspace-shell` para testar criação de projeto, painéis e abas. Use `--workflow-fixture` para testar a jornada do AI-DLC com uma fixture ou `--workflow-real` para exercitar o Kiro autenticado em um projeto descartável. Para conferir o microfone e o áudio da ElevenLabs, siga o roteiro de voz no app.
+
+Use `apps/macos/tests/verify-onboarding.sh --import-project` para exercitar o seletor, o cancelamento da prévia, a branch confirmada e a retomada após relançar o app.
 
 ## Rodar pelo terminal
 

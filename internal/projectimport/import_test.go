@@ -264,6 +264,31 @@ func TestSupportedAlternativeAndConcurrentConfirmations(t *testing.T) {
 	}
 }
 
+func TestStaleAssistedAnalysisDiscardsSnapshotAndProposal(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "aidlc-state.md", state)
+	plan, err := inspect(t.Context(), root, "")
+	if err != nil || plan.Kind != "ambiguous" {
+		t.Fatalf("preview: %+v %v", plan, err)
+	}
+	var staged string
+	callback := func(_ context.Context, folder, _ string) (string, error) {
+		staged = folder
+		put(t, root, "aidlc-state.md", state+"\nMudança do usuário durante a análise.\n")
+		return `{"stateSource":"aidlc-state.md","observations":[],"pending":[]}`, nil
+	}
+	result, err := Analyze(t.Context(), root, plan.Fingerprint, callback)
+	if err == nil || result.Plan != nil || staged == "" {
+		t.Fatalf("accepted a stale proposal: %+v %v", result, err)
+	}
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("analysis snapshot was left behind: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, workflow.AdoptionState)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("analysis published a canonical state: %v", err)
+	}
+}
+
 func TestOrdinaryFolderAndUnsafeEvidence(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "notes.md", "Uma pasta comum")

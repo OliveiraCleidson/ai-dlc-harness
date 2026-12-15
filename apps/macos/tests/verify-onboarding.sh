@@ -33,6 +33,7 @@ xcodebuild -project apps/macos/AIDLC.xcodeproj -scheme AIDLC -configuration Debu
     PRODUCT_BUNDLE_IDENTIFIER=dev.cleidsonoliveira.aidlc.onboarding-regression \
     INFOPLIST_KEY_CFBundleDisplayName="AI DLC Teste" ONLY_ACTIVE_ARCH=YES build -quiet
 case "${1:-}" in
+    --import-project) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" import-project ;;
     --workspace-shell) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-shell ;;
     --agent-context) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" agent-context ;;
     --workflow-fixture) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/bin" workflow-fixture ;;
@@ -43,5 +44,6 @@ case "${1:-}" in
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/codex-bin" codex-fixture
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/bin" workflow-fixture
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" agent-context
-       swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-shell ;;
+       swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-shell
+       swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" import-project ;;
 esac

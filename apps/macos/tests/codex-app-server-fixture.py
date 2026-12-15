@@ -18,6 +18,7 @@ conversation = "native-codex-fixture"
 workspace = None
 portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
+import_review = False
 
 def emit(**message):
     print(json.dumps(message), flush=True)
@@ -96,9 +97,11 @@ for line in sys.stdin:
     elif method == "thread/start":
         workspace = Path(params["cwd"])
         artifact_review = params.get("sandbox") == "read-only"
+        import_review = artifact_review and (workspace / "aidlc-state.md").is_file()
         if artifact_review:
             assert params["approvalPolicy"] == "never"
-            assert (workspace / "aidlc-docs/inception/application-design/visual-review.json").is_file()
+            if not import_review:
+                assert (workspace / "aidlc-docs/inception/application-design/visual-review.json").is_file()
             assert not (workspace / "code").exists()
         (probe / "codex-workspace").write_text(str(workspace))
         reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
@@ -114,7 +117,13 @@ for line in sys.stdin:
         prompt = params["input"][0]["text"]
         turn = str(request["id"])
         reply(request, turn={"id": turn})
-        if artifact_review:
+        if import_review:
+            assert "Adotar um projeto AI-DLC" in prompt
+            summary = {"stateSource": "aidlc-state.md", "observations": [
+                {"path": "aidlc-state.md", "text": "O estado histórico registra Construction."}
+            ], "pending": []}
+            text(turn, "final", "final_answer", json.dumps(summary))
+        elif artifact_review:
             assert "Confira os artefatos de Inception" in prompt
             text(turn, "final", "final_answer", "Conferência concluída. O protótipo cobre RF-01.")
         elif portable_workflow:
