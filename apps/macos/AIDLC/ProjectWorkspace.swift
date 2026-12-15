@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ProjectWorkspace: View {
     @ObservedObject var model: ProjectWorkspaceModel
@@ -14,7 +13,6 @@ struct ProjectWorkspace: View {
     let onConfigure: () -> Void
     let onFreeChat: () -> Void
 
-    @State private var choosingFolder = false
     @State private var creatingProjectSheet = false
     @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
     @AppStorage("workspace.artifactsSidebarWidth") private var artifactsWidth = 320.0
@@ -72,7 +70,15 @@ struct ProjectWorkspace: View {
         .sheet(isPresented: $creatingProjectSheet, onDismiss: model.clearProjectCreationError) {
             ProjectCreationSheet(model: model)
         }
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { model.register($0) }
+        .sheet(isPresented: Binding(get: { model.importFlow != nil }, set: { if !$0 { model.closeImport() } })) {
+            if let flow = model.importFlow {
+                ProjectImportSheet(flow: flow, canAnalyze: model.canAnalyzeImport, openProject: model.openInspectedProject,
+                                   selectMapping: { model.inspectImport(mapping: $0) }, analyze: model.analyzeImport,
+                                   changeBranch: model.setImportBranchCreation, renameBranch: model.setImportBranch,
+                                   confirmDirtyBranch: model.acknowledgeImportWorkingTree, recheck: model.recheckImport,
+                                   revisePending: model.reviseImport, apply: model.applyImport, close: model.closeImport)
+            }
+        }
         .alert("Não foi possível abrir o projeto", isPresented: Binding(
             get: { model.state.registrationError != nil },
             set: { if !$0 { model.clearRegistrationError() } }
@@ -84,11 +90,33 @@ struct ProjectWorkspace: View {
     }
 
     private var openFolder: some View {
-        Button { choosingFolder = true } label: {
+        Button(action: chooseFolder) {
             Label("Abrir pasta existente", systemImage: "folder")
         }
         .disabled(!canChangeProject)
         .help("Adicionar uma pasta de projeto")
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.prompt = "Selecionar pasta"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["AIDLC_TEST_OPEN_PANEL_DIRECTORY"] {
+            panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
+        let completion: @MainActor (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let folder = panel.url else { return }
+            DispatchQueue.main.async { model.chooseImport(.success(folder)) }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
     }
 
     private var newProject: some View {

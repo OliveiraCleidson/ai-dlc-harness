@@ -41,7 +41,7 @@ enum ProjectDocuments {
     static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
                                           _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
         let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
-        let cancellable = command == "render-diagram" || command == "review-inception"
+        let cancellable = ["render-diagram", "review-inception", "inspect-import", "analyze-import"].contains(command)
         let request = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             let output = Pipe()

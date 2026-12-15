@@ -9,9 +9,10 @@ final class WorkflowDecision: ObservableObject {
             let prototype: String?
             let approved: Bool?
             let files: [String: String]
+            let documents: [String]?
 
             var paths: [String] {
-                let artifacts = (diagrams ?? []) + (prototype.map { [$0] } ?? [])
+                let artifacts = (documents ?? []) + (diagrams ?? []) + (prototype.map { [$0] } ?? [])
                 return artifacts.isEmpty ? ["aidlc-docs/inception/application-design/application-design.md"] : artifacts
             }
         }
@@ -556,8 +557,10 @@ struct WorkflowDecisionCard: View {
             if gate.isDesign {
                 if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
                 ForEach(gate.visual?.paths ?? [], id: \.self) { path in
+                    let name = (path as NSString).lastPathComponent
                     Button(path == WorkspaceDocument.prototypePath ? "Abrir protótipo" :
-                           WorkspaceDocument.isDiagram(path) ? "Abrir diagrama · \((path as NSString).lastPathComponent)" : "Abrir design") {
+                           WorkspaceDocument.isDiagram(path) ? "Abrir diagrama · \(name)" :
+                           gate.visual?.documents != nil ? "Abrir \(name)" : "Abrir design") {
                         openArtifact(path)
                     }
                 }

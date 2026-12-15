@@ -149,6 +149,7 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     @Published private(set) var state: State
     @Published private(set) var projectAgent: SetupAgent?
+    @Published private(set) var importFlow: ProjectImport?
     private var availability: [SetupAgent: Bool] = [:]
 
     let fileTree = ProjectFileTree()
@@ -165,6 +166,7 @@ final class ProjectWorkspaceModel: ObservableObject {
     private var decisions: [UUID: WorkflowDecision] = [:]
     private var startSubscription: AnyCancellable?
     private var reviewTasks: [UUID: Task<Void, Never>] = [:]
+    private var importTask: Task<Void, Never>?
 
     init(session: ConversationViewModel, repository: ChatHistoryStore, preferences: UserDefaults,
          preferredAgent: SetupAgent?, legacyEntry: Bool) {
@@ -405,6 +407,148 @@ final class ProjectWorkspaceModel: ObservableObject {
         } catch {
             state.registrationError = error.localizedDescription
         }
+    }
+
+    var canAnalyzeImport: Bool { availability[.codex] == true }
+
+    func chooseImport(_ result: Result<URL, Error>) {
+        guard canChangeProject else { return }
+        if legacyEntry {
+            register(result)
+            return
+        }
+        do {
+            let folder = try result.get().standardizedFileURL.resolvingSymlinksInPath()
+            importFlow = ProjectImport(folder: folder)
+            inspectImport()
+        } catch {
+            state.registrationError = error.localizedDescription
+        }
+    }
+
+    func inspectImport(mapping: String? = nil) {
+        guard let flow = importFlow, !flow.applying else { return }
+        importTask?.cancel()
+        importFlow?.operation = .inspect
+        importFlow?.error = nil
+        importFlow?.analysis = nil
+        importTask = Task {
+            do {
+                let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
+                let preview = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import",
+                                                                 project: project, mapping.map { [$0] } ?? [])
+                guard !Task.isCancelled, importFlow?.id == flow.id else { return }
+                importFlow?.setPreview(preview)
+                importFlow?.operation = nil
+            } catch {
+                finishImportError(error, for: flow.id)
+            }
+        }
+    }
+
+    func recheckImport() { inspectImport(mapping: importFlow?.preview?.mapping) }
+
+    func analyzeImport() {
+        guard let flow = importFlow, let preview = flow.preview, flow.operation == nil, canAnalyzeImport else { return }
+        importFlow?.operation = .analyze
+        importFlow?.error = nil
+        importTask = Task {
+            do {
+                let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
+                let analysis = try await ProjectDocuments.request(ProjectImport.Analysis.self, "analyze-import",
+                                                                  project: project, [preview.fingerprint])
+                guard !Task.isCancelled, importFlow?.id == flow.id else { return }
+                if let plan = analysis.plan { importFlow?.setPreview(plan) }
+                importFlow?.analysis = analysis
+                importFlow?.operation = nil
+            } catch {
+                finishImportError(error, for: flow.id)
+            }
+        }
+    }
+
+    func setImportBranchCreation(_ enabled: Bool) { importFlow?.createBranch = enabled }
+    func setImportBranch(_ branch: String) { importFlow?.branch = branch }
+    func acknowledgeImportWorkingTree(_ acknowledged: Bool) { importFlow?.keepDirtyBranch = acknowledged }
+
+    func reviseImport() {
+        guard let flow = importFlow, flow.operation == nil else { return }
+        importFlow?.revisePending = true
+        importFlow?.error = nil
+    }
+
+    func closeImport() {
+        guard importFlow?.applying != true else { return }
+        importTask?.cancel()
+        importTask = nil
+        importFlow = nil
+    }
+
+    func openInspectedProject() {
+        guard let flow = importFlow, flow.operation == nil,
+              let preview = flow.preview, preview.kind == .plain || preview.kind == .compatible else { return }
+        importFlow?.operation = .inspect
+        importTask = Task {
+            do {
+                let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
+                let checked = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import",
+                                                                 project: project, preview.mapping.map { [$0] } ?? [])
+                guard !Task.isCancelled, importFlow?.id == flow.id else { return }
+                guard checked.fingerprint == preview.fingerprint, checked.recovery == nil else {
+                    importFlow?.setPreview(checked)
+                    importFlow?.operation = nil
+                    importFlow?.error = "A pasta mudou. Confira a nova prévia antes de abrir."
+                    return
+                }
+                finishImport(folder: flow.folder)
+            } catch {
+                finishImportError(error, for: flow.id)
+            }
+        }
+    }
+
+    func applyImport() {
+        guard let flow = importFlow, flow.operation == nil, let submission = flow.request() else { return }
+        importFlow?.operation = .apply
+        importFlow?.error = nil
+        importTask = Task {
+            let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
+            do {
+                let payload = try JSONEncoder().encode(submission)
+                let receipt = try await ProjectDocuments.request(ProjectImport.Receipt.self, "apply-import",
+                                                                 project: project, payload: payload)
+                guard !Task.isCancelled, importFlow?.id == flow.id else { return }
+                if receipt.complete {
+                    finishImport(folder: flow.folder)
+                } else {
+                    let refreshed = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import", project: project)
+                    guard !Task.isCancelled, importFlow?.id == flow.id else { return }
+                    importFlow?.setPreview(refreshed)
+                    importFlow?.operation = nil
+                }
+            } catch {
+                if !Task.isCancelled, importFlow?.id == flow.id,
+                   let refreshed = try? await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import", project: project),
+                   importFlow?.id == flow.id, refreshed.recovery != nil {
+                    importFlow?.setPreview(refreshed)
+                }
+                finishImportError(error, for: flow.id)
+            }
+        }
+    }
+
+    private func finishImport(folder: URL) {
+        let reopening = selected?.path == folder.path ? selected : nil
+        importFlow = nil
+        importTask = nil
+        register(.success(folder))
+        if let reopening { Task { await refresh(reopening, repeatIfLoading: true) } }
+    }
+
+    private func finishImportError(_ error: Error, for id: UUID) {
+        guard !Task.isCancelled, importFlow?.id == id else { return }
+        importFlow?.operation = nil
+        importFlow?.error = error.localizedDescription
     }
 
     func clearRegistrationError() { state.registrationError = nil }
