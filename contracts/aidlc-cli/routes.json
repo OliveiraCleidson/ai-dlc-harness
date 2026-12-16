@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "app": {
+    "greeting": ["discovery", "App/AIDLCApp.swift", "text"],
+    "agents discover --stream": ["discovery", "Onboarding/AgentSetupService.swift", "jsonl"],
+    "agents install": ["discovery", "Onboarding/AgentSetupService.swift", "exit"],
+    "agents metadata": ["media", "Conversations/ConversationMetadata.swift", "json"],
+    "agents stage-image": ["media", "Conversations/ConversationViewModel.swift", "json"],
+    "agents chat": ["chat", "Conversations/ConversationIdentity.swift", "jsonl"],
+    "project workflow": ["chat", "Conversations/ConversationIdentity.swift", "jsonl"],
+    "project coordinate": ["chat", "Conversations/ConversationIdentity.swift", "jsonl"],
+    "project consult": ["chat", "Conversations/ConversationIdentity.swift", "jsonl"],
+    "project init": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project prepare": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project status": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project decide": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project review-inception": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project cancel-review": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project questions": ["project", "Workflow/WorkflowDecision.swift", "json"],
+    "project answers": ["project", "Workflow/WorkflowDecision.swift", "json"],
+    "project review-construction-plan": ["project", "Workflow/ConstructionPlanReview.swift", "json"],
+    "project apply-construction-plan": ["project", "Workflow/ConstructionPlanReview.swift", "json"],
+    "project inspect-import": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project analyze-import": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project apply-import": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project files": ["files", "Artifacts/ProjectDocuments.swift", "json"],
+    "project read": ["files", "Artifacts/ProjectDocuments.swift", "json"],
+    "project preview": ["files", "Artifacts/ChatProjectArtifact.swift", "json"],
+    "project search-files": ["files", "Conversations/ChatConversationView.swift", "json"],
+    "project render-diagram": ["files", "Artifacts/ProjectDocuments.swift", "json"],
+    "voice speak": ["media", "Conversations/ElevenVoiceService.swift", "json"],
+    "voice transcribe": ["media", "Conversations/ElevenVoiceService.swift", "json"]
+  },
+  "terminal": {
+    "agents discover": "The app uses the streaming variant.",
+    "project chat": "Legacy Kiro entry point. ConversationTarget selects a workflow role.",
+    "project assistant": "Legacy assistant entry point. Current observers use project consult."
+  }
+}

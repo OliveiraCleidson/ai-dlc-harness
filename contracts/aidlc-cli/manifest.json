@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "chat.question.v1",
+      "family": "chat",
+      "fixture": "apps/macos/tests/Presentation/Contracts/question-v1.json",
+      "transport": "jsonl",
+      "directions": ["Go → Swift", "Swift → Go"],
+      "producer": "Go ChatEvent encoder and Swift ConversationViewModel",
+      "consumer": "Swift ConversationViewModel and Go readChatCommands",
+      "precondition": "Active Codex turn with native questions advertised",
+      "expectation": "Swift projects the full question, then Go reads its exact answer and emits a written receipt"
+    },
+    {
+      "id": "chat.codex-question.v1",
+      "family": "chat",
+      "fixture": "apps/macos/tests/Presentation/Contracts/codex-question-v1.json",
+      "transport": "process",
+      "directions": ["Go → Swift", "Swift → Go"],
+      "producer": "Bundled Go helper and Swift ConversationViewModel",
+      "consumer": "Swift ConversationViewModel and simulated Codex App Server",
+      "precondition": "Native questions enabled, temporary database and fixture-only Codex",
+      "expectation": "One prompt, one RPC response with exact values, then one reopened written receipt"
+    }
+  ]
+}
