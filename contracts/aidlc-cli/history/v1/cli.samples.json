@@ -1,0 +1,28 @@
+{
+  "revision": "3309893a44daec0c133238f411e9a390718a0d6b",
+  "case": "cli.local.v1",
+  "records": {
+    "discovery": {
+      "id": "codex",
+      "state": "ready",
+      "cliVersion": "1.0.0",
+      "canInstallAdapter": false,
+      "transport": "app-server"
+    },
+    "files": {
+      "path": "docs/visão.md",
+      "mimeType": "text/plain; charset=utf-8",
+      "data": "IyBWaXPDo28gaGlzdMOzcmljYQo="
+    },
+    "media": {
+      "title": "Roteiro sintético",
+      "suggestions": ["Confira o roteiro", "Aprovo"]
+    },
+    "project": {
+      "phase": "preparation",
+      "installed": true,
+      "vision": false,
+      "environment": false
+    }
+  }
+}

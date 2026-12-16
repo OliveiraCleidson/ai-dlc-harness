@@ -49,10 +49,8 @@ if "$conversation"; then
         apps/macos/AIDLC/Onboarding/AgentSetupService.swift apps/macos/AIDLC/Conversations/ChatQuestions.swift apps/macos/AIDLC/Conversations/ChatHistoryStore.swift \
         apps/macos/AIDLC/Conversations/ChatTranscript.swift apps/macos/tests/Presentation/TransportFixture.swift apps/macos/tests/ConversationRegression.swift \
         apps/macos/tests/Contracts/ChatContractRegression.swift apps/macos/tests/Contracts/ConversationHistoryRegression.swift \
-        -o "$test_root/conversation"
-    if [ -n "${AIDLC_CONTRACT_DIR:-}" ]; then
-        "$test_root/conversation" "$AIDLC_CONTRACT_CASE" "$AIDLC_CONTRACT_DIR"
-    else
+        -o "${AIDLC_CONTRACT_EXECUTABLE:-$test_root/conversation}"
+    if [ -z "${AIDLC_CONTRACT_EXECUTABLE:-}" ]; then
         "$test_root/conversation"
     fi
 fi

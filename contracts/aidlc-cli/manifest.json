@@ -13,7 +13,11 @@
       "producer": "Go ChatEvent encoder and Swift ConversationViewModel",
       "consumer": "Swift ConversationViewModel and Go readChatCommands",
       "precondition": "Active Codex turn with native questions advertised",
-      "expectation": "Swift projects the full question, then Go reads its exact answer and emits a written receipt"
+      "expectation": "Swift projects the full question, then Go reads its exact answer and emits a written receipt",
+      "functions": [
+        "FA34",
+        "FA36"
+      ]
     },
     {
       "id": "chat.codex-question.v1",
@@ -27,7 +31,11 @@
       "producer": "Bundled Go helper and Swift ConversationViewModel",
       "consumer": "Swift ConversationViewModel and simulated Codex App Server",
       "precondition": "Native questions enabled, temporary database and fixture-only Codex",
-      "expectation": "One prompt, one RPC response with exact values, then one reopened written receipt"
+      "expectation": "One prompt, one RPC response with exact values, then one reopened written receipt",
+      "functions": [
+        "FA19",
+        "FA34"
+      ]
     },
     {
       "id": "chat.acp-form.v1",
@@ -40,7 +48,115 @@
       "producer": "Go promptTurn and Swift ConversationViewModel",
       "consumer": "Swift ConversationViewModel and Go ACP result encoder",
       "precondition": "ACP elicitation enabled at initialization",
-      "expectation": "Native form projects optional text, enum and boolean. Each action writes one typed result."
+      "expectation": "Native form projects optional text, enum and boolean. Each action writes one typed result.",
+      "functions": [
+        "FA34",
+        "FA36"
+      ]
+    },
+    {
+      "id": "cli.discovery.v1",
+      "family": "discovery",
+      "transport": "process",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Product CLI and its Swift caller",
+      "consumer": "AgentSetupService and greeting",
+      "precondition": "Disposable workspace and offline fixtures",
+      "expectation": "The product decodes discovery responses and rejects mismatched requests using the real helper.",
+      "functions": [
+        "FA34",
+        "FA36"
+      ]
+    },
+    {
+      "id": "cli.files.v1",
+      "family": "files",
+      "transport": "process",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Product CLI and its Swift caller",
+      "consumer": "ProjectDocuments",
+      "precondition": "Disposable workspace and offline fixtures",
+      "expectation": "The product decodes files responses and rejects mismatched requests using the real helper.",
+      "functions": [
+        "FA34",
+        "FA36"
+      ]
+    },
+    {
+      "id": "cli.media.v1",
+      "family": "media",
+      "transport": "process",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Product CLI and its Swift caller",
+      "consumer": "ConversationMetadata, ComposerImage and ElevenVoiceService",
+      "precondition": "Disposable workspace and offline fixtures",
+      "expectation": "The product decodes media responses and rejects mismatched requests using the real helper.",
+      "functions": [
+        "FA34",
+        "FA36"
+      ]
+    },
+    {
+      "id": "cli.project.v1",
+      "family": "project",
+      "transport": "process",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Product CLI and its Swift caller",
+      "consumer": "ProjectProgress and ProjectImport",
+      "precondition": "Disposable workspace and offline fixtures",
+      "expectation": "The product decodes project responses and rejects mismatched requests using the real helper.",
+      "functions": [
+        "FA19",
+        "FA34",
+        "FA36",
+        "FA46"
+      ]
+    },
+    {
+      "id": "chat.framing.v1",
+      "family": "chat",
+      "transport": "jsonl",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Transport byte stream",
+      "consumer": "Swift ProcessACPTransport and Go readChatCommands",
+      "precondition": "Disposable byte stream",
+      "expectation": "UTF-8 and lines survive arbitrary fragmentation, EOF and the Go scanner limit.",
+      "functions": [
+        "FA30",
+        "FA34"
+      ]
+    },
+    {
+      "id": "chat.content.v1",
+      "family": "chat",
+      "transport": "jsonl",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Go ChatEvent encoder and Swift ConversationViewModel",
+      "consumer": "Swift ConversationViewModel and Go readChatCommands",
+      "precondition": "Synthetic conversation with model options and permissions",
+      "expectation": "Canonical text replaces streaming fragments, tools settle, usage and options stay correlated, and failures close the correct attempt.",
+      "functions": [
+        "FA30",
+        "FA34"
+      ]
     }
   ]
 }

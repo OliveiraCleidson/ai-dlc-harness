@@ -250,7 +250,7 @@ final class ConversationMetadataService: ObservableObject {
         return try JSONDecoder().decode(ConversationMetadata.Output.self, from: Data(content.utf8))
     }
 
-    private static func generateWithCodex(_ input: ConversationMetadata.Input) async throws -> ConversationMetadata.Output {
+    static func generateWithCodex(_ input: ConversationMetadata.Input) async throws -> ConversationMetadata.Output {
         let context = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         let request = try JSONEncoder().encode(systemPrompt + "\n\nDados da conversa:\n" + context)
         let process = try AIDLCHelper.process(["agents", "metadata"])

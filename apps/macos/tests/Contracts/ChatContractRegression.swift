@@ -17,6 +17,12 @@ enum ChatContractRegression {
         switch arguments[0] {
         case "isolated", "receipt":
             try isolated(root, checkResult: arguments[0] == "receipt")
+        case "question-limits":
+            try questionLimits(root)
+        case "content":
+            try content(root)
+        case "framing":
+            try await framing(root)
         case "forms", "form-receipts":
             try forms(root, checkResult: arguments[0] == "form-receipts")
         case "codex", "codex-disabled":
@@ -67,6 +73,123 @@ enum ChatContractRegression {
                 try transport.sent[1].write(to: root.appendingPathComponent("command.jsonl"))
             }
         }
+    }
+
+    private static func questionLimits(_ root: URL) throws {
+        struct Probe: Decodable {
+            let name: String
+            let goAccepted: Bool
+            let request: ChatQuestionRequest
+        }
+        let probes = try records(root, "question-limits.jsonl").map { try JSONDecoder().decode(Probe.self, from: $0) }
+        let allowed: Set<String> = ["one-field-one-second", "five-fields-120-seconds", "eight-options", "multibyte-at-limit"]
+        let denied: Set<String> = ["no-fields", "six-fields", "nine-options", "zero-seconds", "121-seconds",
+                                   "multibyte-over-limit", "repeated-ids", "nul-field-id"]
+        let known: Set<String> = ["nul-request-id", "unicode-equivalent-labels"]
+        try require(Set(probes.map(\.name)) == allowed.union(denied).union(known) && probes.count == 14,
+                    "FA34 question validation: incomplete boundary matrix")
+        for probe in probes {
+            let swiftAccepted = probe.request.isValid
+            if known.contains(probe.name) {
+                if probe.goAccepted != swiftAccepted {
+                    print("OBSERVATION FA34 Go → Swift question validation \(probe.name): Go=\(probe.goAccepted), Swift=\(swiftAccepted)")
+                }
+            } else {
+                let expected = allowed.contains(probe.name)
+                try require(swiftAccepted == expected && probe.goAccepted == expected,
+                            "FA34 question validation \(probe.name): expected \(expected), Go=\(probe.goAccepted), Swift=\(swiftAccepted)")
+            }
+        }
+    }
+
+    private static func content(_ root: URL) throws {
+        let frames = try records(root, "content.jsonl")
+        try require(frames.count == 29, "FA34 content: incomplete event matrix")
+        let store = ChatHistoryStore(databaseURL: root.appendingPathComponent("content.sqlite"))
+        let transport = TransportFixture()
+        let viewModel = model(store, transport)
+        defer { viewModel.close() }
+        viewModel.activate(.free(.codex), restoreLatest: false)
+        transport.emit(frames[0], from: 0)
+        try require(viewModel.canAttachImage && viewModel.skills.map(\.name) == ["revisar"], "Go → Swift $.skills or $.canAttachImage")
+        viewModel.selectModel("b")
+        transport.emit(frames[1], from: 0)
+        try require(viewModel.pendingOption != nil && viewModel.modelValue == "a", "stale model result altered the selected model")
+        let option = try JSONSerialization.jsonObject(with: transport.sent[0]) as? [String: Any]
+        guard let request = option?["optionRequest"] as? String else { throw Failure(detail: "missing model request ID") }
+        transport.emit(#"{"kind":"modelResult","request":"\#(request)","modelValue":"a","text":"Opção recusada"}"#, from: 0)
+        try require(viewModel.pendingOption == nil && viewModel.optionFeedback == "Opção recusada", "model rejection was not projected")
+        let image = ComposerImage(id: "synthetic.png", name: "Imagem", bytes: 32, path: "/fixture")
+        let editor = "Pedido sintético @docs/a.md $revisar"
+        let details = ComposerDraftDetails(images: [image], references: ["docs/a.md"], skillNames: ["revisar"])
+        let direct = viewModel.send("Pedido sintético", userInitiated: true, images: [image],
+                                    editorText: editor, payload: details)
+        guard let id = direct else { throw Failure(detail: "Swift → Go content: prompt was not sent") }
+        transport.emit(frames[2], from: 0)
+        viewModel.updateDraft("Oriente")
+        viewModel.steerDraft()
+        transport.emit(Data(#"{"kind":"truncated""#.utf8), from: 0)
+        for frame in frames[3...16] { transport.emit(frame, from: 0) }
+        guard let permission = viewModel.permissions.first, let allow = permission.options.first else {
+            throw Failure(detail: "Go → Swift $.permission: active provider permission missing")
+        }
+        viewModel.answer(permission, option: allow)
+        for frame in frames[17...22] { transport.emit(frame, from: 0) }
+        let activity = viewModel.transcript.activities[id]
+        try require(viewModel.latestAnswer == "Resposta canônica" && viewModel.completedTurn?.hasImage == true,
+                    "Go → Swift $.text and $.artifact: expected replacement and attached image")
+        try require(activity?.tools.first?.status == "completed" && activity?.tools.first?.output == "Saída",
+                    "Go → Swift $.tool: separate output must stay correlated")
+        try require(activity?.entries.contains(where: {
+            if case .comment(let note) = $0 { return note.text == "Revisado" }
+            return false
+        }) == true, "Go → Swift $.progress: replacement should keep one updated entry")
+        try require(viewModel.transcript.messages.contains(where: { $0.text == "Aviso sintético" }) &&
+                    viewModel.permissions.isEmpty && viewModel.commands.map(\.name) == ["plan"] &&
+                    viewModel.modelValue == "b" && viewModel.status == .ready,
+                    "Go → Swift notice, permission resolution, command, models or done projection differs")
+        try require(transport.sent.count == 4, "Swift → Go: unexpected outgoing command")
+        try transport.sent.reduce(into: Data()) { $0.append($1) }.write(to: root.appendingPathComponent("content-commands.jsonl"))
+        let failures = ["conexão encerrada", "sessão anterior indisponível", "proteção de escrita indisponível",
+                        "tempo limite da resposta atingido", "interrupção sem confirmação", "falha do agente"]
+        for (frame, reason) in zip(frames.dropFirst(23), failures) {
+            let transport = TransportFixture()
+            let model = model(store, transport)
+            defer { model.close() }
+            model.activate(.free(.codex), restoreLatest: false)
+            transport.emit(frames[0], from: 0)
+            transport.emit(frame, from: 0)
+            transport.end("EOF após falha", from: 0)
+            try require(model.status == .closed && model.diagnostics.failure == reason &&
+                        transport.arguments.count == 1 && transport.sent.isEmpty,
+                        "Go → Swift error/EOF: expected \(reason) with one closed attempt")
+        }
+    }
+
+    private static func framing(_ root: URL) async throws {
+        let wire = Data("{\"kind\":\"text\",\"text\":\"Olá 🌸\"}\n\n{\"kind\":\"done\"}\n{\"kind\":\"future\"}".utf8)
+        let rows = wire.split(separator: 0x0A).map { Data($0) }
+        for split in 0...wire.count {
+            var buffer = ACPLineBuffer()
+            let first = buffer.append(wire.prefix(split))
+            let second = buffer.append(wire.dropFirst(split))
+            try require(first + second == Array(rows.dropLast()) && buffer.pending == rows.last,
+                        "Go → Swift JSONL: bytes omitted or duplicated at split \(split)")
+        }
+        let message = root.appendingPathComponent("bytes")
+        try wire.write(to: message)
+        let process = ProcessACPTransport { _ in
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/cat")
+            child.arguments = [message.path]
+            return child
+        }
+        defer { process.close() }
+        var delivered: [Data] = []
+        var eofCount = 0
+        try process.start([], receive: { delivered.append($0) }, ended: { _ in eofCount += 1 })
+        try await wait(for: "Go → Swift JSONL: timed out waiting for EOF") { eofCount != 0 }
+        try require(delivered == rows && eofCount == 1, "Go → Swift JSONL: final line must be delivered once before EOF")
     }
 
     private static func forms(_ root: URL, checkResult: Bool) throws {

@@ -2,7 +2,9 @@ import AppKit
 import Foundation
 import SwiftUI
 
+#if !AIDLC_CONTRACT_TESTS
 @main
+#endif
 struct AIDLCApp: App {
     var body: some Scene {
         WindowGroup("AI DLC") {
@@ -135,6 +137,6 @@ private struct GreetingView: View {
     }
 }
 
-private func readGreeting() throws -> String {
+func readGreeting() throws -> String {
     String(decoding: try AIDLCHelper.run(), as: UTF8.self).trimmingCharacters(in: .newlines)
 }

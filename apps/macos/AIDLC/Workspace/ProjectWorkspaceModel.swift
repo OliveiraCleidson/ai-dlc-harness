@@ -96,7 +96,7 @@ struct InceptionReview: Decodable, Identifiable, Sendable {
     var active: Bool { ["reserved", "connecting", "running"].contains(status) }
 }
 
-private enum ProjectWorkspaceService {
+enum ProjectWorkspaceService {
     enum Operation: String {
         case initialize = "init"
         case prepare, status
@@ -490,7 +490,7 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     enum LifecycleAction: String { case exit, authorize, reopen }
 
-    private struct LifecycleRequest: Encodable {
+    struct LifecycleRequest: Encodable {
         let id = UUID()
         let action: String
         let revision: String
@@ -544,7 +544,7 @@ final class ProjectWorkspaceModel: ObservableObject {
         _ = conversation.send(prompt, intent: intent)
     }
 
-    private struct ReviewRequest: Encodable {
+    struct ReviewRequest: Encodable {
         let id = UUID()
         let agent = "codex"
         let category = "consistency"

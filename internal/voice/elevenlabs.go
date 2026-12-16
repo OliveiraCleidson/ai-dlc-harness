@@ -31,18 +31,22 @@ type result struct {
 }
 
 func Run(ctx context.Context, operation string, input io.Reader, output io.Writer) error {
-	var payload request
-	if err := json.NewDecoder(io.LimitReader(input, 256<<10)).Decode(&payload); err != nil {
-		return json.NewEncoder(output).Encode(result{Error: "A solicitação de voz é inválida."})
-	}
-
 	client := &http.Client{
 		Timeout: 25 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	return json.NewEncoder(output).Encode(convert(ctx, client, "https://api.elevenlabs.io", operation, payload))
+	return run(ctx, client, "https://api.elevenlabs.io", operation, input, output)
+}
+
+func run(ctx context.Context, client *http.Client, base, operation string, input io.Reader, output io.Writer) error {
+	var payload request
+	if err := json.NewDecoder(io.LimitReader(input, 256<<10)).Decode(&payload); err != nil {
+		return json.NewEncoder(output).Encode(result{Error: "A solicitação de voz é inválida."})
+	}
+
+	return json.NewEncoder(output).Encode(convert(ctx, client, base, operation, payload))
 }
 
 func convert(ctx context.Context, client *http.Client, base, operation string, payload request) result {

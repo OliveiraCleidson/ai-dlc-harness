@@ -7,13 +7,25 @@ protocol ACPTransport: AnyObject {
     func close()
 }
 
+struct ACPLineBuffer {
+    private(set) var pending = Data()
+
+    mutating func append(_ bytes: Data) -> [Data] {
+        pending.append(bytes)
+        guard let separator = pending.lastIndex(of: 0x0A) else { return [] }
+        let lines = pending[..<separator].split(separator: 0x0A).map { Data($0) }
+        pending.removeSubrange(...separator)
+        return lines
+    }
+}
+
 @MainActor
 final class ProcessACPTransport: ACPTransport {
     private struct Output {
         let handle: FileHandle
         let receive: (Data) -> Void
         let ended: (String) -> Void
-        var pending = Data()
+        var buffer = ACPLineBuffer()
     }
 
     private let makeProcess: ([String]) throws -> Process
@@ -65,17 +77,14 @@ final class ProcessACPTransport: ACPTransport {
     private func forward(_ data: Data, from handle: FileHandle) {
         guard output?.handle === handle else { return }
         if data.isEmpty {
-            if let pending = output?.pending, !pending.isEmpty { output?.receive(pending) }
+            if let pending = output?.buffer.pending, !pending.isEmpty { output?.receive(pending) }
             if output?.handle === handle { output?.ended("O agente perdeu a conexão.") }
             return
         }
-        output?.pending.append(data)
-        guard let separator = output?.pending.lastIndex(of: 0x0A),
-              let lines = output?.pending[..<separator].split(separator: 0x0A) else { return }
-        output?.pending.removeSubrange(...separator)
+        guard let lines = output?.buffer.append(data) else { return }
         for line in lines {
             guard output?.handle === handle else { return }
-            output?.receive(Data(line))
+            output?.receive(line)
         }
     }
 }
