@@ -63,7 +63,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     defer { try? FileManager.default.removeItem(at: probe) }
     let database = probe.appendingPathComponent("chat.sqlite3")
     if codexMode == "workflow-fixture" {
-        try Data(#"{"suggestions":["Liste os documentos de preparação criados."]}"#.utf8)
+        try Data(#"{"suggestions":["Liste os documentos de preparação criados.","Quais decisões ainda faltam?","Resuma as premissas da visão do projeto."]}"#.utf8)
             .write(to: probe.appendingPathComponent("metadata-fixture.json"))
     }
     let projectRoot = probe.appendingPathComponent("Projetos", isDirectory: true)
@@ -1332,7 +1332,35 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Preparar projeto")
         _ = try wait("preparação concluída") { locate("Entradas criadas em meu-primeiro-projeto.") }
         if codexMode == "workflow-fixture" {
+            try enter("Mostre um resumo detalhado da preparação.", into: "chat-composer")
+            try press("Enviar")
+            _ = try wait("fim da resposta longa de preparação") { locate("Detalhe 44 da preparação.") }
+            if locate("Ir para o fim") != nil { try press("Ir para o fim") }
             _ = try wait("sugestão auxiliar após a resposta") { locate("chat-reply-suggestion") }
+            let transcript = try wait("área de rolagem da conversa") { locate("chat-transcript") }
+            func transcriptHeight() -> CGFloat? {
+                guard let value = attribute(transcript, kAXSizeAttribute),
+                      CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+                var size = CGSize.zero
+                return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size.height : nil
+            }
+            let heightAtBottom = try wait("altura da conversa com sugestões") { transcriptHeight() }
+            let scrollBar = try wait("barra vertical da conversa no fim") {
+                guard let value = attribute(transcript, kAXVerticalScrollBarAttribute) else { return nil as AXUIElement? }
+                let bar = value as! AXUIElement
+                return (attribute(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0 > 0.9 ? bar : nil
+            }
+            guard AXUIElementSetAttributeValue(scrollBar, kAXValueAttribute as CFString, NSNumber(value: 0.3)) == .success else {
+                throw RegressionFailure(message: "Não foi possível rolar para mensagens anteriores com sugestões visíveis.")
+            }
+            _ = try wait("Ir para o fim após rolar para mensagens anteriores") { locate("Ir para o fim") }
+            guard let readingHeight = transcriptHeight(), abs(readingHeight - heightAtBottom) < 2,
+                  let readingPosition = attribute(scrollBar, kAXValueAttribute) as? NSNumber,
+                  readingPosition.doubleValue < 0.5 else {
+                throw RegressionFailure(message: "As sugestões alteraram a altura da área de rolagem ou a posição de leitura.")
+            }
+            try press("Ir para o fim")
+            _ = try wait("sugestões ao retornar ao fim da conversa") { locate("chat-reply-suggestion") }
             try enter("liste", into: "chat-composer")
             pressKey(124, modifiers: .maskCommand)
             pressKey(48)

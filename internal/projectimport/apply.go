@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"aidlc/internal/workflow"
@@ -167,7 +166,7 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 			return *saved, nil
 		}
 		receipt = *saved
-		if err := validateResume(receipt, current, folder); err != nil {
+		if err := validateResume(receipt, current, appliedPaths(folder, receipt.Plan.Changes)); err != nil {
 			return receipt, err
 		}
 	} else {
@@ -175,11 +174,8 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 		if saved != nil && !saved.Complete && !replacing {
 			return *saved, errors.New("retome a importação pendente antes de confirmar outro plano")
 		}
-		if current.Fingerprint != request.Fingerprint {
-			return Receipt{}, errors.New("a pasta mudou depois da prévia. Atualize a inspeção antes de importar")
-		}
-		if current.Kind != "adopt" && !(replacing && current.Kind == "compatible") {
-			return Receipt{}, errors.New("a pasta precisa de uma prévia de adaptação pronta para confirmação")
+		if err := validatePreview(current, request, replacing); err != nil {
+			return Receipt{}, err
 		}
 		if current.Kind == "adopt" {
 			if err := validateChoice(ctx, current, request); err != nil {
@@ -229,7 +225,7 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 	if err != nil {
 		return fail(err)
 	}
-	if err = validateResume(receipt, fresh, folder); err != nil {
+	if err = validateResume(receipt, fresh, appliedPaths(folder, receipt.Plan.Changes)); err != nil {
 		return fail(err)
 	}
 	if err = workflow.PublishAdoption(folder, fresh.Changes); err != nil {
@@ -246,7 +242,7 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 		}
 		return fail(err)
 	}
-	if err := validateResume(receipt, verified, folder); err != nil {
+	if err := validateResume(receipt, verified, appliedPaths(folder, receipt.Plan.Changes)); err != nil {
 		return fail(err)
 	}
 	receipt.Complete = true
@@ -255,40 +251,19 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 }
 
 func validateChoice(ctx context.Context, plan Plan, request Request) error {
-	if plan.Git == nil {
-		if request.Strategy != "local" || request.Branch != "" {
-			return errors.New("selecione a adaptação local para esta pasta")
-		}
+	if err := validateStrategy(plan, request); err != nil {
+		return err
+	}
+	if request.Strategy != "branch" {
 		return nil
 	}
 	git := *plan.Git
-	if git.Busy {
-		return errors.New("conclua a operação Git em andamento antes de importar")
+	canonical, err := gitText(ctx, git.Root, "check-ref-format", "--branch", request.Branch)
+	if err != nil || canonical != request.Branch {
+		return errors.New("o nome da branch não é válido")
 	}
-	switch request.Strategy {
-	case "branch":
-		if git.Head == "" || len(git.Dirty) > 0 {
-			return errors.New("a branch nova exige um commit base e um checkout limpo")
-		}
-		if request.Branch == "" || strings.HasPrefix(request.Branch, "-") || strings.HasPrefix(request.Branch, "@") {
-			return errors.New("informe um nome de branch válido")
-		}
-		canonical, err := gitText(ctx, git.Root, "check-ref-format", "--branch", request.Branch)
-		if err != nil || canonical != request.Branch {
-			return errors.New("o nome da branch não é válido")
-		}
-		if _, err := gitText(ctx, git.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+request.Branch); err == nil {
-			return errors.New("já existe uma branch com esse nome. Escolha outro")
-		}
-	case "current":
-		if git.Branch == "" || request.Branch != "" {
-			return errors.New("escolha uma branch para importar a partir do commit destacado")
-		}
-		if len(git.Conflicts) != 0 {
-			return errors.New("há alterações locais nos destinos da adaptação. Confira esses arquivos antes de continuar")
-		}
-	default:
-		return errors.New("confirme como a importação deve usar o Git")
+	if _, err := gitText(ctx, git.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+request.Branch); err == nil {
+		return errors.New("já existe uma branch com esse nome. Escolha outro")
 	}
 	return nil
 }
@@ -332,66 +307,4 @@ func appliedPaths(folder string, changes []workflow.AdoptionFile) []string {
 		}
 	}
 	return result
-}
-
-func validateResume(receipt Receipt, current Plan, folder string) error {
-	if current.Kind != "adopt" && current.Kind != "compatible" {
-		return fmt.Errorf("a pasta precisa de nova revisão: %s", current.Issue)
-	}
-	if current.Folder != receipt.Plan.Folder || current.Mapping != receipt.Plan.Mapping {
-		return errors.New("a pasta ou o mapeamento mudou e precisa de uma nova revisão")
-	}
-	before, after := receipt.Plan.Git, current.Git
-	applied := appliedPaths(folder, receipt.Plan.Changes)
-	if before == nil && after != nil || before != nil && after == nil {
-		return errors.New("o contexto Git mudou durante a importação")
-	}
-	if before != nil {
-		if after.Root != before.Root || after.Head != before.Head || after.Busy ||
-			(after.Branch != before.Branch && (receipt.Request.Strategy != "branch" || after.Branch != receipt.Request.Branch)) ||
-			(receipt.Branch != "" && after.Branch != receipt.Branch) {
-			return errors.New("a branch ou o commit base mudou durante a importação")
-		}
-		allowed := make(map[string]bool)
-		for _, name := range applied {
-			rel, _ := filepath.Rel(after.Root, filepath.Join(folder, filepath.FromSlash(name)))
-			allowed[filepath.ToSlash(rel)] = true
-		}
-		dirty := dirtyPaths(after.Dirty)
-		dirty = slices.DeleteFunc(dirty, func(name string) bool { return allowed[name] })
-		if !slices.Equal(dirty, dirtyPaths(before.Dirty)) {
-			return errors.New("as alterações locais do Git mudaram durante a importação")
-		}
-	}
-	snapshot := make(map[string]string)
-	for _, item := range receipt.Plan.Evidence {
-		snapshot[item.Path] = item.Digest
-	}
-	for _, change := range receipt.Plan.Changes {
-		if change.Path == workflow.AdoptionState && slices.Contains(applied, change.Path) {
-			snapshot[change.Path] = change.After
-		}
-	}
-	if len(snapshot) != len(current.Evidence) {
-		return errors.New("as evidências do projeto mudaram durante a importação")
-	}
-	for _, item := range current.Evidence {
-		if snapshot[item.Path] != item.Digest {
-			return fmt.Errorf("o documento %s mudou durante a importação", item.Path)
-		}
-	}
-	approved := make(map[string]workflow.AdoptionFile, len(receipt.Plan.Changes))
-	for _, change := range receipt.Plan.Changes {
-		approved[change.Path] = change
-	}
-	for _, change := range current.Changes {
-		expected, ok := approved[change.Path]
-		if !ok || expected.Before != change.Before || expected.After != change.After {
-			return fmt.Errorf("a adaptação de %s mudou após a confirmação", change.Path)
-		}
-	}
-	if len(applied)+len(current.Changes) != len(receipt.Plan.Changes) {
-		return errors.New("um destino confirmado mudou durante a adaptação")
-	}
-	return nil
 }

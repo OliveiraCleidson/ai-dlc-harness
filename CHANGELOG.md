@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Organize the macOS app by feature, with separate areas for onboarding, projects, conversations, workflow, artifacts, and workspace navigation.
+- Separate conversation recovery, AI-DLC turn and approval decisions, import validation, and artifact link resolution from their process, storage, and filesystem adapters. Add regression tests for these policies, including stale approvals and concurrent authorization.
+
+### Fixed
+
+- Keep the conversation viewport stable while scrolling past contextual reply suggestions. Suggestions appear at the end of the transcript, with Tab still available to complete a draft.
+
 ## [0.4.1] - 2026-12-16
 
 ### Added

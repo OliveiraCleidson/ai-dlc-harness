@@ -79,6 +79,10 @@ for line in sys.stdin:
         if project:
             if mode == "aidlc-preparacao-v1":
                 assert (project / ".aidlc-interface/skills/working-backwards/SKILL.md").is_file()
+                if workflow and request["params"]["prompt"][0]["text"] == "Mostre um resumo detalhado da preparação.":
+                    stream("\n\n".join(f"Detalhe {index} da preparação." for index in range(1, 45)))
+                    send(id=request["id"], result={"stopReason": "end_turn"})
+                    continue
                 if visual_review and request["params"]["prompt"][0]["text"] == "Confira a organização da pasta":
                     stream("Conferindo a pasta do projeto.")
                     deadline = time.monotonic() + 25

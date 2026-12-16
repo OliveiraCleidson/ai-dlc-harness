@@ -225,7 +225,7 @@ final class WorkflowDecision: ObservableObject {
             }
         }
         do {
-            let current = try await ProjectDocuments.request(Batch.self, "questions", project: project)
+            let current = try await AIDLCHelper.projectRequest(Batch.self, "questions", workspace: project.path)
             guard !Task.isCancelled, !busy, questionLoad == request else { return }
             guard current.document == document else {
                 throw ProjectDocuments.Failure(message: "A etapa de perguntas mudou. Atualize o andamento para ler o documento atual.")
@@ -370,7 +370,7 @@ final class WorkflowDecision: ObservableObject {
             Self.answerWrites.insert(key)
             ownsWrite = true
             let payload = try JSONEncoder().encode(Submission(document: questionDocument, revision: draft.revision, answers: draft.answers))
-            let saved = try await ProjectDocuments.request(Batch.self, "answers", project: project, payload: payload)
+            let saved = try await AIDLCHelper.projectRequest(Batch.self, "answers", workspace: project.path, payload: payload)
             draft = written(draft, revision: saved.revision)
             try persist(draft)
             batch = saved
@@ -379,7 +379,7 @@ final class WorkflowDecision: ObservableObject {
             let message = error.localizedDescription
             // A crash or a lost helper response may have happened after the file write.
             if ownsWrite, self.draft?.delivery == .writing,
-               let current = try? await ProjectDocuments.request(Batch.self, "questions", project: project),
+               let current = try? await AIDLCHelper.projectRequest(Batch.self, "questions", workspace: project.path),
                current.document == questionDocument {
                 batch = current
                 if matches(current, draft.answers) {
@@ -411,13 +411,13 @@ final class WorkflowDecision: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            let current = try await ProjectDocuments.request(Batch.self, "questions", project: project)
+            let current = try await AIDLCHelper.projectRequest(Batch.self, "questions", workspace: project.path)
             guard current.document == questionDocument, current.revision == draft.savedRevision,
                   matches(current, draft.answers) else {
                 throw ProjectDocuments.Failure(message: "O arquivo de respostas mudou. Confira o documento antes de avisar o agente.")
             }
             try await verifyGate("questions", revision: current.revision, document: current.document)
-            if let audit = try? await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, ["aidlc-docs/audit.md"]),
+            if let audit = try? await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "read", workspace: project.path, ["aidlc-docs/audit.md"]),
                String(decoding: audit.data, as: UTF8.self).contains(notice(for: draft)) {
                 draft.delivery = .submitted
                 try persist(draft)
@@ -588,7 +588,7 @@ final class WorkflowDecision: ObservableObject {
     }
 
     @discardableResult private func verifyGate(_ gate: String, revision: String, document: String? = nil) async throws -> ProjectStatus {
-        let state = try await ProjectDocuments.request(ProjectStatus.self, "status", project: project)
+        let state = try await AIDLCHelper.projectRequest(ProjectStatus.self, "status", workspace: project.path)
         guard state.gate == gate, state.gateRevision == revision, document == nil || state.gateDocument == document else {
             throw ProjectDocuments.Failure(message: "O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
         }

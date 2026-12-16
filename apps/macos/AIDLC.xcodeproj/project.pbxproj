@@ -44,6 +44,9 @@
 		C71D1C000000000000000024 /* WorkspaceTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000014 /* WorkspaceTabBar.swift */; };
 		C71D1C000000000000000025 /* WorkspaceButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */; };
 		C71D1C000000000000000026 /* ConstructionPlanReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000016 /* ConstructionPlanReview.swift */; };
+		D81D1C00000000000000000B /* ConversationRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000001 /* ConversationRecovery.swift */; };
+		D81D1C00000000000000000C /* ProjectDocumentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000002 /* ProjectDocumentLink.swift */; };
+		D81D1C00000000000000000D /* ProjectDocumentLinkFilesystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -85,6 +88,9 @@
 		C71D1C000000000000000013 /* WorkspaceDivider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDivider.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000014 /* WorkspaceTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBar.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceButtonStyle.swift; sourceTree = "<group>"; };
+		D81D1C000000000000000001 /* ConversationRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationRecovery.swift; sourceTree = "<group>"; };
+		D81D1C000000000000000002 /* ProjectDocumentLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLink.swift; sourceTree = "<group>"; };
+		D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLinkFilesystem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -99,43 +105,13 @@
 		A1D1C0000000000000000005 /* AIDLC */ = {
 			isa = PBXGroup;
 			children = (
-				A1D1C0000000000000000002 /* AIDLCApp.swift */,
-				A1D1C0000000000000000014 /* PetalaMotion.swift */,
-				A1D1C0000000000000000015 /* PetalaView.swift */,
-				A1D1C0000000000000000016 /* Assets.xcassets */,
-				A1D1C0000000000000000019 /* WelcomeView.swift */,
-				A1D1C0000000000000000021 /* AgentSetupView.swift */,
-				A1D1C0000000000000000023 /* AgentSetupService.swift */,
-				A1D1C0000000000000000025 /* ACPDebugView.swift */,
-				A1D1C0000000000000000027 /* ConversationSetupView.swift */,
-				A1D1C0000000000000000029 /* ElevenVoiceService.swift */,
-				A1D1C0000000000000000031 /* VoiceTurn.swift */,
-				A1D1C0000000000000000033 /* ConversationViewModel.swift */,
-				A1D1C0000000000000000035 /* ChatTranscript.swift */,
-				A1D1C0000000000000000037 /* ChatConversationView.swift */,
-				A1D1C0000000000000000039 /* ChatComposer.swift */,
-				A1D1C0000000000000000041 /* ChatScrollObserver.swift */,
-				A1D1C0000000000000000043 /* ChatMarkdown.swift */,
-				A1D1C0000000000000000045 /* ChatHistoryStore.swift */,
-				A1D1C0000000000000000047 /* ProjectWorkspace.swift */,
-				A1D1C0000000000000000049 /* AppTypography.swift */,
-				B61D1C000000000000000010 /* ConversationIdentity.swift */,
-				B61D1C000000000000000011 /* ConversationTransport.swift */,
-				B61D1C000000000000000017 /* ConversationMetadata.swift */,
-				B61D1C000000000000000012 /* JourneyModel.swift */,
-				B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */,
-				B61D1C000000000000000040 /* ProjectImport.swift */,
-				B61D1C000000000000000014 /* AIDLCHelper.swift */,
-				B61D1C000000000000000015 /* JourneyState.swift */,
-				C71D1C000000000000000010 /* ProjectCreation.swift */,
-				C71D1C000000000000000011 /* WorkspaceTabs.swift */,
-				C71D1C000000000000000012 /* WorkspaceBrowser.swift */,
-				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
-				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
-				C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */,
-				A1D1C0000000000000000053 /* WorkflowDecision.swift */,
-				C71D1C000000000000000016 /* ConstructionPlanReview.swift */,
-				A1D1C0000000000000000051 /* ProjectDocuments.swift */,
+				D81D1C00000000000000001E /* App */,
+				D81D1C00000000000000001F /* Onboarding */,
+				D81D1C000000000000000020 /* Projects */,
+				D81D1C000000000000000021 /* Conversations */,
+				D81D1C000000000000000022 /* Workflow */,
+				D81D1C000000000000000023 /* Artifacts */,
+				D81D1C000000000000000024 /* Workspace */,
 			);
 			path = AIDLC;
 			sourceTree = "<group>";
@@ -146,6 +122,95 @@
 				A1D1C0000000000000000003 /* AIDLC.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D81D1C00000000000000001E /* App */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000002 /* AIDLCApp.swift */,
+				B61D1C000000000000000014 /* AIDLCHelper.swift */,
+				A1D1C0000000000000000049 /* AppTypography.swift */,
+				A1D1C0000000000000000016 /* Assets.xcassets */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		D81D1C00000000000000001F /* Onboarding */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000025 /* ACPDebugView.swift */,
+				A1D1C0000000000000000023 /* AgentSetupService.swift */,
+				A1D1C0000000000000000021 /* AgentSetupView.swift */,
+				A1D1C0000000000000000027 /* ConversationSetupView.swift */,
+				B61D1C000000000000000012 /* JourneyModel.swift */,
+				B61D1C000000000000000015 /* JourneyState.swift */,
+				A1D1C0000000000000000014 /* PetalaMotion.swift */,
+				A1D1C0000000000000000015 /* PetalaView.swift */,
+				A1D1C0000000000000000019 /* WelcomeView.swift */,
+			);
+			path = Onboarding;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000020 /* Projects */ = {
+			isa = PBXGroup;
+			children = (
+				C71D1C000000000000000010 /* ProjectCreation.swift */,
+				B61D1C000000000000000040 /* ProjectImport.swift */,
+			);
+			path = Projects;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000021 /* Conversations */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000039 /* ChatComposer.swift */,
+				A1D1C0000000000000000037 /* ChatConversationView.swift */,
+				A1D1C0000000000000000045 /* ChatHistoryStore.swift */,
+				A1D1C0000000000000000043 /* ChatMarkdown.swift */,
+				A1D1C0000000000000000041 /* ChatScrollObserver.swift */,
+				A1D1C0000000000000000035 /* ChatTranscript.swift */,
+				B61D1C000000000000000010 /* ConversationIdentity.swift */,
+				B61D1C000000000000000017 /* ConversationMetadata.swift */,
+				D81D1C000000000000000001 /* ConversationRecovery.swift */,
+				B61D1C000000000000000011 /* ConversationTransport.swift */,
+				A1D1C0000000000000000033 /* ConversationViewModel.swift */,
+				A1D1C0000000000000000029 /* ElevenVoiceService.swift */,
+				A1D1C0000000000000000031 /* VoiceTurn.swift */,
+			);
+			path = Conversations;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000022 /* Workflow */ = {
+			isa = PBXGroup;
+			children = (
+				C71D1C000000000000000016 /* ConstructionPlanReview.swift */,
+				A1D1C0000000000000000053 /* WorkflowDecision.swift */,
+			);
+			path = Workflow;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000023 /* Artifacts */ = {
+			isa = PBXGroup;
+			children = (
+				D81D1C000000000000000002 /* ProjectDocumentLink.swift */,
+				D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */,
+				A1D1C0000000000000000051 /* ProjectDocuments.swift */,
+			);
+			path = Artifacts;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000024 /* Workspace */ = {
+			isa = PBXGroup;
+			children = (
+				A1D1C0000000000000000047 /* ProjectWorkspace.swift */,
+				B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */,
+				C71D1C000000000000000012 /* WorkspaceBrowser.swift */,
+				C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */,
+				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
+				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
+				C71D1C000000000000000011 /* WorkspaceTabs.swift */,
+			);
+			path = Workspace;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -257,6 +322,9 @@
 				A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */,
 				C71D1C000000000000000026 /* ConstructionPlanReview.swift in Sources */,
 				A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */,
+				D81D1C00000000000000000B /* ConversationRecovery.swift in Sources */,
+				D81D1C00000000000000000C /* ProjectDocumentLink.swift in Sources */,
+				D81D1C00000000000000000D /* ProjectDocumentLinkFilesystem.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,7 +3,6 @@ package projectimport
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,34 +74,7 @@ func inspect(ctx context.Context, folder, mapping string) (Plan, error) {
 	if err != nil {
 		return plan, err
 	}
-	plan.State, plan.Candidates, plan.Issue = adoption.State, adoption.Candidates, adoption.Issue
-	if adoption.Candidates == nil {
-		plan.Candidates = []workflow.StateCandidate{}
-	}
-	recognized := false
-	for _, file := range evidence {
-		if file.Path == workflow.AdoptionState || strings.HasPrefix(file.Path, "aidlc-docs/") ||
-			strings.HasPrefix(file.Path, ".aidlc/") || file.Path == "aidlc-state.md" {
-			recognized = true
-			break
-		}
-	}
-	switch {
-	case adoption.Issue != "":
-		plan.Kind = "ambiguous"
-	case !recognized && adoption.State.Installed:
-		plan.Kind = "compatible"
-	case !recognized:
-		plan.Kind = "plain"
-	case adoption.State.Stale || adoption.State.Phase == "preparation" && !adoption.State.Installed:
-		plan.Kind = "ambiguous"
-		plan.Issue = "O andamento precisa de um documento de estado AI-DLC reconhecido."
-	case len(adoption.Changes) == 0:
-		plan.Kind = "compatible"
-	default:
-		plan.Kind = "adopt"
-		plan.Changes = adoption.Changes
-	}
+	plan = classifyPlan(plan, adoption)
 	plan.Git, err = inspectGit(ctx, folder)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -116,12 +88,8 @@ func inspect(ctx context.Context, folder, mapping string) (Plan, error) {
 	if plan.Git != nil && plan.Kind == "adopt" {
 		plan.Git.Conflicts = dirtyTargets(folder, *plan.Git, changePaths(plan.Changes))
 	}
-	signature, err := json.Marshal(plan)
-	if err != nil {
-		return plan, err
-	}
-	plan.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(signature))
-	return plan, nil
+	plan.Fingerprint, err = planFingerprint(plan)
+	return plan, err
 }
 
 func collectEvidence(ctx context.Context, root *os.Root) ([]Evidence, error) {

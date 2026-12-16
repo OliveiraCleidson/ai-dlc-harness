@@ -503,7 +503,7 @@ final class ProjectWorkspaceModel: ObservableObject {
         defer { state.loading.remove(project.id) }
         do {
             let payload = try JSONEncoder().encode(LifecycleRequest(action: action.rawValue, revision: boundary.revision))
-            let item = try await ProjectDocuments.request(ProjectProgress.self, "decide", project: project, payload: payload)
+            let item = try await AIDLCHelper.projectRequest(ProjectProgress.self, "decide", workspace: project.path, payload: payload)
             state.progress[project.id] = item
             state.documentRevisions[project.id, default: 0] += 1
             state.errors[project.id] = nil
@@ -565,7 +565,7 @@ final class ProjectWorkspaceModel: ObservableObject {
             defer { poll.cancel(); reviewTasks[project.id] = nil }
             do {
                 let payload = try JSONEncoder().encode(ReviewRequest(revision: revision, retryOf: retryOf))
-                _ = try await ProjectDocuments.request(InceptionReview.self, "review-inception", project: project, payload: payload)
+                _ = try await AIDLCHelper.projectRequest(InceptionReview.self, "review-inception", workspace: project.path, payload: payload)
                 await refresh(project, repeatIfLoading: true)
             } catch {
                 if !Task.isCancelled { state.errors[project.id] = error.localizedDescription }
@@ -575,7 +575,7 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     func cancelReview(_ review: InceptionReview, project: ChatHistoryStore.Project) async {
         do {
-            _ = try await ProjectDocuments.request(InceptionReview.self, "cancel-review", project: project, [review.id, review.attempt])
+            _ = try await AIDLCHelper.projectRequest(InceptionReview.self, "cancel-review", workspace: project.path, [review.id, review.attempt])
             reviewTasks[project.id]?.cancel()
             await refresh(project, repeatIfLoading: true)
         } catch {
@@ -624,8 +624,8 @@ final class ProjectWorkspaceModel: ObservableObject {
         importTask = Task {
             do {
                 let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
-                let preview = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import",
-                                                                 project: project, mapping.map { [$0] } ?? [])
+                let preview = try await AIDLCHelper.projectRequest(ProjectImport.Preview.self, "inspect-import",
+                                                                 workspace: project.path, mapping.map { [$0] } ?? [])
                 guard !Task.isCancelled, importFlow?.id == flow.id else { return }
                 importFlow?.setPreview(preview)
                 importFlow?.operation = nil
@@ -644,8 +644,8 @@ final class ProjectWorkspaceModel: ObservableObject {
         importTask = Task {
             do {
                 let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
-                let analysis = try await ProjectDocuments.request(ProjectImport.Analysis.self, "analyze-import",
-                                                                  project: project, [preview.fingerprint])
+                let analysis = try await AIDLCHelper.projectRequest(ProjectImport.Analysis.self, "analyze-import",
+                                                                  workspace: project.path, [preview.fingerprint])
                 guard !Task.isCancelled, importFlow?.id == flow.id else { return }
                 if let plan = analysis.plan { importFlow?.setPreview(plan) }
                 importFlow?.analysis = analysis
@@ -680,8 +680,8 @@ final class ProjectWorkspaceModel: ObservableObject {
         importTask = Task {
             do {
                 let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
-                let checked = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import",
-                                                                 project: project, preview.mapping.map { [$0] } ?? [])
+                let checked = try await AIDLCHelper.projectRequest(ProjectImport.Preview.self, "inspect-import",
+                                                                 workspace: project.path, preview.mapping.map { [$0] } ?? [])
                 guard !Task.isCancelled, importFlow?.id == flow.id else { return }
                 guard checked.fingerprint == preview.fingerprint, checked.recovery == nil else {
                     importFlow?.setPreview(checked)
@@ -704,20 +704,20 @@ final class ProjectWorkspaceModel: ObservableObject {
             let project = ChatHistoryStore.Project(id: flow.id, path: flow.folder.path)
             do {
                 let payload = try JSONEncoder().encode(submission)
-                let receipt = try await ProjectDocuments.request(ProjectImport.Receipt.self, "apply-import",
-                                                                 project: project, payload: payload)
+                let receipt = try await AIDLCHelper.projectRequest(ProjectImport.Receipt.self, "apply-import",
+                                                                 workspace: project.path, payload: payload)
                 guard !Task.isCancelled, importFlow?.id == flow.id else { return }
                 if receipt.complete {
                     finishImport(folder: flow.folder)
                 } else {
-                    let refreshed = try await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import", project: project)
+                    let refreshed = try await AIDLCHelper.projectRequest(ProjectImport.Preview.self, "inspect-import", workspace: project.path)
                     guard !Task.isCancelled, importFlow?.id == flow.id else { return }
                     importFlow?.setPreview(refreshed)
                     importFlow?.operation = nil
                 }
             } catch {
                 if !Task.isCancelled, importFlow?.id == flow.id,
-                   let refreshed = try? await ProjectDocuments.request(ProjectImport.Preview.self, "inspect-import", project: project),
+                   let refreshed = try? await AIDLCHelper.projectRequest(ProjectImport.Preview.self, "inspect-import", workspace: project.path),
                    importFlow?.id == flow.id, refreshed.recovery != nil {
                     importFlow?.setPreview(refreshed)
                 }

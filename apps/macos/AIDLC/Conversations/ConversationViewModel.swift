@@ -134,8 +134,9 @@ final class ConversationViewModel: ObservableObject {
     private var drafts: [UUID: String] = [:]
     @Published private(set) var showingSavedConversation = false
     @Published private(set) var projectConnectionAllowed = true
-    @Published private(set) var isRecovering = false
-    @Published private(set) var resumeUnavailable = false
+    @Published private var recovery: ConversationRecovery
+    var isRecovering: Bool { recovery.pendingAttempt != nil }
+    var resumeUnavailable: Bool { recovery.sessionRejected }
     private var pendingProjectOpen = false
     private var projectFocused = false
     private var checkpoint: Task<Void, Never>?
@@ -145,36 +146,33 @@ final class ConversationViewModel: ObservableObject {
 
     private var historyKey: String? { historyKeyOverride ?? target?.historyKey }
     var usesCurrentHistoryKey: Bool { historyKey == target?.historyKey }
-    var canReconnect: Bool {
-        projectConnectionAllowed && !resumeUnavailable &&
-            (canResumeSession || (!showingSavedConversation && transcript.resumeID == nil))
-    }
+    var canReconnect: Bool { recovery.canReconnect(recoveryAccess) }
     var offersNewConversation: Bool {
         status == .closed && !isRecovering &&
             (showingSavedConversation || resumeUnavailable || diagnostics.failure != nil)
     }
-    private var canResumeSession: Bool {
-        transcript.resumeID != nil && (target?.project == nil || transcript.profileRevision != nil)
+    private var recoveryAccess: ConversationRecovery.Access {
+        .init(isProject: target?.project != nil, sessionID: transcript.resumeID,
+              profileRevision: transcript.profileRevision, showingHistory: showingSavedConversation,
+              connectionAllowed: projectConnectionAllowed)
     }
 
     private let transportClient: any ACPTransport
-    private let recoveryDelays: [Duration]
-    private let stableConnectionInterval: TimeInterval
+    private let recoveryClock: () -> Date
     private var recoveryTask: Task<Void, Never>?
-    private var recoveryAttempts = 0
-    private var readyAt: Date?
     private var heldQueue = false
 
     init(history: ChatHistoryStore? = nil, historyKeyOverride: String? = nil,
          transport: any ACPTransport = ProcessACPTransport(),
          recoveryDelays: [Duration] = [.milliseconds(250), .seconds(1), .seconds(3)],
          stableConnectionInterval: TimeInterval = 30,
+         recoveryClock: @escaping () -> Date = { .now },
          metadataGenerator: MetadataGenerator? = nil) {
         historyStore = history
         self.historyKeyOverride = historyKeyOverride
         transportClient = transport
-        self.recoveryDelays = recoveryDelays
-        self.stableConnectionInterval = stableConnectionInterval
+        recovery = .init(delays: recoveryDelays, stableInterval: stableConnectionInterval)
+        self.recoveryClock = recoveryClock
         self.metadataGenerator = metadataGenerator
         if metadataGenerator == nil, history != nil {
             metadataPreference = ConversationMetadataService.shared.$enabled.dropFirst().sink { [weak self] enabled in
@@ -324,10 +322,10 @@ final class ConversationViewModel: ObservableObject {
         }
         if start && pendingProjectOpen {
             pendingProjectOpen = false
-            if canResumeSession && canReconnect {
+            if recoveryAccess.canResume && canReconnect {
                 reconnect()
             } else if !transcript.messages.isEmpty || transcript.resumeID != nil {
-                resumeUnavailable = true
+                applyRecovery(.sessionRejected)
                 detail = "Histórico local. Continue em uma nova conversa."
             } else {
                 showingSavedConversation = false
@@ -366,7 +364,7 @@ final class ConversationViewModel: ObservableObject {
     func reconnect() {
         guard status == .closed, canReconnect else { return }
         cancelRecovery()
-        recoveryAttempts = 0
+        applyRecovery(.resetBudget)
         resumeConversation()
     }
 
@@ -439,7 +437,7 @@ final class ConversationViewModel: ObservableObject {
                 self.connectionLost(message)
             })
         } catch {
-            if recoveryAttempts > 0 && resumeID != nil {
+            if recovery.hasRetried && resumeID != nil {
                 connectionLost("Não foi possível iniciar o agente.")
             } else {
                 fail("Não foi possível iniciar o agente.")
@@ -779,7 +777,7 @@ final class ConversationViewModel: ObservableObject {
                 return
             }
             if let expectedResumeID, event.resumeId != expectedResumeID {
-                resumeUnavailable = true
+                applyRecovery(.sessionRejected)
                 fail("O agente não confirmou a sessão anterior.")
                 return
             }
@@ -806,7 +804,7 @@ final class ConversationViewModel: ObservableObject {
                                          models: event.models ?? [], controls: event.controls ?? [],
                                          commands: commands)
             if event.kind == "ready" {
-                readyAt = .now
+                applyRecovery(.ready(at: recoveryClock()))
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
                 if target?.project != nil { saveHistoryIfNeeded(force: true) }
@@ -858,7 +856,7 @@ final class ConversationViewModel: ObservableObject {
             } else {
                 detail = "Conversa pronta"
             }
-            recoveryAttempts = 0
+            applyRecovery(.resetBudget)
             Self.logger.notice("Fim do turno \(attempt, privacy: .public)")
             transition(.finishWork(attempt))
             completedTurn = turn
@@ -873,10 +871,10 @@ final class ConversationViewModel: ObservableObject {
             }
             let message = event.text ?? "O agente retornou um erro."
             if event.detail == "resume_unavailable" {
-                resumeUnavailable = true
+                applyRecovery(.sessionRejected)
                 fail(message, reason: "sessão anterior indisponível")
             } else if event.detail == "turn_timeout" || event.detail == "stop_unconfirmed" ||
-                        (recoveryAttempts > 0 && status == .opening) {
+                        (recovery.hasRetried && status == .opening) {
                 connectionLost(message, reason: reason)
             } else {
                 fail(message, reason: reason)
@@ -921,32 +919,38 @@ final class ConversationViewModel: ObservableObject {
     private func cancelRecovery() {
         recoveryTask?.cancel()
         recoveryTask = nil
-        isRecovering = false
+        applyRecovery(.cancel)
     }
 
     private func resetRecovery() {
         cancelRecovery()
-        recoveryAttempts = 0
-        readyAt = nil
-        resumeUnavailable = false
+        applyRecovery(.reset)
     }
 
     private func connectionLost(_ message: String, reason: String = "conexão encerrada") {
-        if status != .opening, let readyAt, Date.now.timeIntervalSince(readyAt) >= stableConnectionInterval {
-            recoveryAttempts = 0
-        }
-        readyAt = nil
+        guard let attempt = connection?.attempt else { return }
+        let wasOpening = status == .opening
+        let now = recoveryClock()
         fail(message, reason: reason)
-        guard canResumeSession, canReconnect, recoveryAttempts < recoveryDelays.count else { return }
-        let delay = recoveryDelays[recoveryAttempts]
-        recoveryAttempts += 1
-        isRecovering = true
-        recoveryTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
-            self.recoveryTask = nil
-            self.isRecovering = false
-            self.resumeConversation()
+        applyRecovery(.disconnected(attempt: attempt, at: now, wasOpening: wasOpening, access: recoveryAccess))
+    }
+
+    private func applyRecovery(_ action: ConversationRecovery.Action) {
+        var next = recovery
+        let effect = next.reduce(action)
+        if next != recovery { recovery = next }
+        switch effect {
+        case .wait(let attempt, let delay):
+            recoveryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, self.recovery.pendingAttempt == attempt else { return }
+                self.recoveryTask = nil
+                self.applyRecovery(.delayElapsed(attempt))
+            }
+        case .resume:
+            resumeConversation()
+        case nil:
+            break
         }
     }
 }

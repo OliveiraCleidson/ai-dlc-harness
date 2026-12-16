@@ -17,14 +17,21 @@ cp apps/macos/tests/excalidraw-fixture.py "$test_root/context-bin/excalidraw"
 printf '#!/bin/sh\nexit 1\n' > "$test_root/context-bin/agy"
 chmod u+x "$test_root/context-bin/agy" "$test_root/context-bin/excalidraw"
 
-swiftc apps/macos/AIDLC/ChatTranscript.swift apps/macos/AIDLC/ChatMarkdown.swift \
-    apps/macos/AIDLC/ChatHistoryStore.swift apps/macos/tests/ChatTranscriptRegression.swift -o "$test_root/chat-transcript-regression"
+swiftc apps/macos/AIDLC/Conversations/ChatTranscript.swift apps/macos/AIDLC/Conversations/ChatMarkdown.swift \
+    apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/AIDLC/Artifacts/ProjectDocumentLinkFilesystem.swift \
+    apps/macos/AIDLC/Conversations/ChatHistoryStore.swift apps/macos/tests/ChatTranscriptRegression.swift -o "$test_root/chat-transcript-regression"
 "$test_root/chat-transcript-regression"
 
-swiftc -swift-version 6 apps/macos/AIDLC/JourneyState.swift apps/macos/AIDLC/ConversationIdentity.swift \
-    apps/macos/AIDLC/ConversationViewModel.swift apps/macos/AIDLC/ConversationTransport.swift apps/macos/AIDLC/ConversationMetadata.swift \
-    apps/macos/AIDLC/AIDLCHelper.swift apps/macos/AIDLC/AgentSetupService.swift \
-    apps/macos/AIDLC/ChatHistoryStore.swift apps/macos/AIDLC/ChatTranscript.swift \
+swiftc -swift-version 6 apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
+    apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/tests/ArchitectureCoreRegression.swift \
+    -o "$test_root/architecture-core-regression"
+"$test_root/architecture-core-regression"
+
+swiftc -swift-version 6 apps/macos/AIDLC/Onboarding/JourneyState.swift apps/macos/AIDLC/Conversations/ConversationIdentity.swift \
+    apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
+    apps/macos/AIDLC/Conversations/ConversationViewModel.swift apps/macos/AIDLC/Conversations/ConversationTransport.swift apps/macos/AIDLC/Conversations/ConversationMetadata.swift \
+    apps/macos/AIDLC/App/AIDLCHelper.swift apps/macos/AIDLC/Onboarding/AgentSetupService.swift \
+    apps/macos/AIDLC/Conversations/ChatHistoryStore.swift apps/macos/AIDLC/Conversations/ChatTranscript.swift \
     apps/macos/tests/ConversationRegression.swift -o "$test_root/conversation-regression"
 "$test_root/conversation-regression"
 

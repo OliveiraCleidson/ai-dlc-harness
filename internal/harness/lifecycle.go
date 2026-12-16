@@ -165,28 +165,18 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 	var mode, revision, snapshot string
 	var started bool
 	err = store.db.QueryRow("SELECT mode, revision, snapshot, started FROM lifecycle WHERE singleton=1").Scan(&mode, &revision, &snapshot, &started)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		progress.Boundary = current
-	case err != nil:
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return progress, err
-	case mode == "closed":
+	}
+	var closed *Boundary
+	if mode == "closed" {
 		var record Boundary
 		if err := json.Unmarshal([]byte(snapshot), &record); err != nil {
 			return progress, err
 		}
-		record.Mode = mode
-		progress.Boundary = &record
-	case mode == "authorized" && current != nil && current.Revision == revision &&
-		(state.Gate == "" || state.Gate == workflow.ConstructionPlanGate):
-		current.Mode = "authorized"
-		if started {
-			current.Mode = "construction"
-		}
-		progress.Boundary = current
-	default:
-		progress.Boundary = current
+		closed = &record
 	}
+	progress.Boundary = projectBoundary(state, current, closed, mode, revision, started)
 	if progress.Boundary != nil && progress.Boundary.Mode == "closed" {
 		progress.Artifacts = append(progress.Artifacts, workflow.Artifact{Path: HandoffPath, Title: "Handoff do AI-DLC", Group: "Entrega"})
 	}
@@ -216,30 +206,14 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 // Candidate snapshots the approved planning inputs without hashing the live
 // status or audit, both of which legitimately change during Construction.
 func candidate(root string, state workflow.State) (*Boundary, error) {
-	if !state.Vision || !state.Environment || state.Stale || (state.Gate != "" && state.Gate != workflow.ConstructionPlanGate) {
-		return nil, nil
-	}
-	continuing := state.Phase == "construction" || state.Phase == "operations"
-	status := strings.ToLower(strings.TrimSpace(state.Status))
-	if !continuing && (state.Phase != "inception" || state.PhaseOutcomes["inception"] != "complete" ||
-		(status != "ready for handoff" && status != "inception approved")) {
+	if !boundaryEligible(state) {
 		return nil, nil
 	}
 	files, err := collectArtifacts(root)
 	if err != nil {
 		return nil, err
 	}
-	if _, hasPlan := files[planPath]; !hasPlan && !continuing {
-		return nil, nil
-	}
-	if state.VisualReview != nil && !state.VisualReview.Approved && !continuing {
-		return nil, nil
-	}
-	revision, err := fileRevision(files)
-	if err != nil {
-		return nil, err
-	}
-	return &Boundary{Mode: "ready", Stage: state.Stage, Revision: revision, Files: artifactList(files)}, nil
+	return buildBoundary(state, files)
 }
 
 func fileRevision(files map[string][]byte) (string, error) {
@@ -295,42 +269,32 @@ func (store *Store) decide(ctx context.Context, decision Decision) error {
 	}
 	var recorded string
 	err = tx.QueryRowContext(ctx, "SELECT payload FROM decisions WHERE id=?", decision.ID).Scan(&recorded)
-	if err == nil {
-		if recorded != string(payload) {
-			return errors.New("este pedido já foi usado para outra decisão")
-		}
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	boundary := progress.Boundary
-	if boundary == nil || boundary.Revision != decision.Revision {
-		return errors.New("o pacote de Inception mudou. Revise o andamento antes de decidir")
+	var previous *string
+	if err == nil {
+		previous = &recorded
 	}
-	mode := ""
-	switch {
-	case decision.Action == "exit" && (boundary.Mode == "ready" || boundary.Mode == "authorized" || boundary.Mode == "construction"):
-		mode = "closed"
+	boundary := progress.Boundary
+	change, err := planLifecycleDecision(boundary, decision, string(payload), previous)
+	if err != nil || change == lifecycleUnchanged {
+		return err
+	}
+	if change == lifecycleExit {
 		if err := store.writeHandoff(boundary, state); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE reviews SET status='cancelled' WHERE status IN ('reserved','connecting','running')"); err != nil {
 			return err
 		}
-	case decision.Action == "authorize" && boundary.Mode == "ready":
-		mode = "authorized"
-	case decision.Action == "reopen" && boundary.Mode == "closed":
-		mode = "reopened"
-	default:
-		return errors.New("a decisão não está disponível para o estado atual do AI-DLC")
 	}
 	snapshot, err := json.Marshal(boundary)
 	if err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO lifecycle(singleton,mode,revision,snapshot,started) VALUES(1,?,?,?,0)
-ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,snapshot=excluded.snapshot,started=0`, mode, boundary.Revision, string(snapshot)); err != nil {
+ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,snapshot=excluded.snapshot,started=0`, change, boundary.Revision, string(snapshot)); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO decisions VALUES(?,?,?,?,?)", decision.ID, decision.Action, decision.Revision, string(payload), "accepted"); err != nil {
@@ -340,20 +304,7 @@ ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,revision=excluded.revisi
 }
 
 func (store *Store) writeHandoff(boundary *Boundary, state workflow.State) error {
-	var report strings.Builder
-	report.WriteString("# Handoff do AI-DLC\n\n")
-	fmt.Fprintf(&report, "- Situação: execução encerrada pela pessoa\n- Fase: %s\n- Última etapa registrada: %s\n- Revisão: `%s`\n- Registro: %s\n\n",
-		state.Phase, state.Stage, boundary.Revision, time.Now().UTC().Format(time.RFC3339))
-	report.WriteString("## Artefatos da entrega\n\n")
-	for _, item := range boundary.Files {
-		link := strings.TrimPrefix(item.Path, "aidlc-docs/")
-		if link == item.Path {
-			link = "../" + link
-		}
-		fmt.Fprintf(&report, "- [%s](%s)\n", item.Title, (&url.URL{Path: link}).EscapedPath())
-	}
-	report.WriteString("\n## Decisões e continuidade\n\n- Consulte o [registro de andamento](aidlc-state.md) e a [auditoria](audit.md) para ver decisões e pendências.\n")
-	report.WriteString("- Para continuar, reabra a execução no app, confira os artefatos e autorize Construction.\n")
+	report := renderHandoff(*boundary, state, time.Now())
 	root, err := os.OpenRoot(store.root)
 	if err != nil {
 		return err
@@ -362,7 +313,7 @@ func (store *Store) writeHandoff(boundary *Boundary, state workflow.State) error
 	if err := root.MkdirAll("aidlc-docs", 0o755); err != nil {
 		return err
 	}
-	return writeFile(root, HandoffPath, []byte(report.String()))
+	return writeFile(root, HandoffPath, report)
 }
 
 // Mode is checked at every turn and again immediately before its writes are

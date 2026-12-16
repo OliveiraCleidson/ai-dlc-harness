@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"aidlc/internal/workflow"
 )
@@ -49,63 +48,9 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	if err != nil {
 		return err
 	}
-	if boundary := progress.Boundary; boundary != nil {
-		switch boundary.Mode {
-		case "closed":
-			return errors.New("o AI-DLC foi encerrado. Reabra o fluxo para executar outro turno")
-		case "ready":
-			return errors.New("Inception está concluída. Encerre com artefatos ou autorize Construction")
-		case "authorized", "construction":
-			if !construction {
-				return errors.New("abra a sessão de Construction autorizada na interface")
-			}
-		}
-	} else if construction {
-		return errors.New("a autorização de Construction perdeu a validade. Revise os artefatos")
-	}
-	if intent != nil && intent.Operation == resumeConstructionOperation {
-		if !construction || intent.Gate != "construction" || intent.ID == "" || progress.Boundary == nil ||
-			intent.Revision != progress.Boundary.Revision || state.Gate != "" || state.GateIssue != "" {
-			return errors.New("o andamento de Construction mudou. Confira a decisão atual antes de retomar")
-		}
-		return nil
-	}
-	if intent != nil && intent.Operation == PrepareQuestionsOperation {
-		if construction || intent.Gate != "questions" || state.Gate != "questions" || intent.ID == "" ||
-			state.QuestionRecoveryRevision == "" || intent.Revision != state.QuestionRecoveryRevision {
-			return errors.New("a etapa de perguntas mudou. Atualize o andamento para conferir o documento atual")
-		}
-		return nil
-	}
-	if state.Gate == "" && intent == nil {
-		return nil
-	}
-	if intent == nil || intent.ID == "" || intent.Gate != state.Gate || intent.Revision == "" || intent.Revision != state.GateRevision {
-		return errors.New("use a ação do cartão para decidir sobre a revisão atual do AI-DLC")
-	}
-	switch intent.Operation {
-	case "answer":
-		if intent.Gate != "questions" {
-			return errors.New("o gate atual exige revisão dos artefatos")
-		}
-	case "approve", "adjust":
-		if intent.Gate == "questions" {
-			return errors.New("o gate atual exige respostas")
-		}
-		if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "adjust" {
-			return errors.New("ajuste o plano antes de autorizar sua execução")
-		}
-	default:
-		return errors.New("decisão de etapa desconhecida")
-	}
-	record := struct {
-		Intent   *Intent
-		Text     string
-		Document string `json:",omitempty"`
-		Unit     string `json:",omitempty"`
-	}{Intent: intent, Text: text}
-	if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "approve" {
-		record.Document, record.Unit = state.GateDocument, state.GateUnit
+	record, err := planTurn(state, progress.Boundary, construction, intent, text)
+	if err != nil || record == nil {
+		return err
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
@@ -118,30 +63,24 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	defer tx.Rollback()
 	var stored, status string
 	err = tx.QueryRowContext(ctx, "SELECT payload,state FROM decisions WHERE id=?", intent.ID).Scan(&stored, &status)
+	var existing *turnReceiptStatus
 	if err == nil {
-		if stored != string(payload) {
-			return errors.New("o pedido já foi utilizado para outro conteúdo")
-		}
-		if status == "accepted" {
-			return errors.New("a decisão já foi confirmada")
-		}
-		if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "approve" {
-			return errors.New("o envio da aprovação deste plano já foi iniciado. Confira a auditoria e o andamento")
-		}
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+		existing = &turnReceiptStatus{payload: stored, state: status}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if intent.Operation == "approve" {
+	approvalExists := false
+	if existing == nil && intent.Operation == "approve" {
 		err = tx.QueryRowContext(ctx, "SELECT id FROM decisions WHERE kind=? AND revision=? AND state IN ('pending','accepted')",
 			"approve-"+intent.Gate, intent.Revision).Scan(&stored)
-		if err == nil {
-			return errors.New("há uma aprovação registrada para esta revisão. Retome a entrega original")
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		approvalExists = err == nil
+	}
+	reserve, err := reserveTurnReceipt(*record, string(payload), existing, approvalExists)
+	if err != nil || !reserve {
+		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO decisions VALUES(?,?,?,?,?)", intent.ID,
 		intent.Operation+"-"+intent.Gate, intent.Revision, string(payload), "pending"); err != nil {
@@ -158,9 +97,8 @@ func (store *Store) ConfirmTurn(intent *Intent) error {
 	if err != nil {
 		return err
 	}
-	if intent.Operation == "approve" && state.Gate == intent.Gate && state.GateRevision == intent.Revision &&
-		(intent.Gate != "design" || state.VisualReview == nil || !state.VisualReview.Approved) {
-		return fmt.Errorf("a aprovação foi enviada. A etapa %s ainda aguarda confirmação", state.Stage)
+	if err := confirmTurnReceipt(state, *intent); err != nil {
+		return err
 	}
 	_, err = store.db.Exec("UPDATE decisions SET state='accepted' WHERE id=? AND state='pending'", intent.ID)
 	return err

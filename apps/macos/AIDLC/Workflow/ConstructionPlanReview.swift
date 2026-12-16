@@ -123,7 +123,7 @@ final class ConstructionPlanReviewModel: ObservableObject {
                 }
             }
             do {
-                let reply = try await ProjectDocuments.request(Reply.self, "review-construction-plan", project: project,
+                let reply = try await AIDLCHelper.projectRequest(Reply.self, "review-construction-plan", workspace: project.path,
                                                                payload: JSONEncoder().encode(input))
                 guard !Task.isCancelled, self.scope == scope else { return }
                 turns.append(Turn(question: message, answer: reply.answer))
@@ -159,7 +159,7 @@ final class ConstructionPlanReviewModel: ObservableObject {
         error = nil
         defer { applying = false }
         do {
-            let receipt = try await ProjectDocuments.request(Receipt.self, "apply-construction-plan", project: project,
+            let receipt = try await AIDLCHelper.projectRequest(Receipt.self, "apply-construction-plan", workspace: project.path,
                                                              payload: JSONEncoder().encode(proposal))
             if self.proposal == proposal {
                 discard()

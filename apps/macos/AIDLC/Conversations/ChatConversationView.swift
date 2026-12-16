@@ -137,10 +137,6 @@ struct ChatConversationView: View {
             if !session.queue.isEmpty { queuedMessages }
             if !matchingCommands.isEmpty {
                 commandSuggestions
-            } else {
-                ForEach(replySuggestions, id: \.text) { suggestion in
-                    suggestedReply(suggestion.text)
-                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -317,6 +313,7 @@ struct ChatConversationView: View {
         if let selectedCommand {
             return .init(text: "/\(selectedCommand.name) ", acceptsReturn: true)
         }
+        guard followsLatest else { return nil }
         return replySuggestions.first?.completion.map { .init(text: $0, acceptsReturn: false) }
     }
 
@@ -331,7 +328,7 @@ struct ChatConversationView: View {
     }
 
     private var replySuggestions: [(id: UUID, text: String, completion: String?)] {
-        guard gate == nil, followsLatest, session.status == .ready, session.attachment == nil,
+        guard showsComposer, gate == nil, session.status == .ready, session.attachment == nil,
               session.queue.isEmpty, session.permissions.isEmpty, voiceTurn.phase == .idle,
               let target = session.target?.project, !target.observer,
               let turn = session.completedTurn, turn.id != dismissedReply, !turn.cancelled, !turn.failed,
@@ -350,7 +347,7 @@ struct ChatConversationView: View {
             dismissedCommandDraft = session.draft
             return true
         }
-        guard let replySuggestion = replySuggestions.first else { return false }
+        guard followsLatest, let replySuggestion = replySuggestions.first else { return false }
         dismissedReply = replySuggestion.id
         return true
     }
@@ -364,7 +361,9 @@ struct ChatConversationView: View {
                 Label(text, systemImage: "arrow.turn.down.right")
                     .lineLimit(2)
                 Spacer(minLength: 4)
-                Text(replySuggestions.first?.text == text && replySuggestions.first?.completion != nil ? "Tab" : "Inserir")
+                let completesWithTab = followsLatest && replySuggestions.first?.text == text &&
+                    replySuggestions.first?.completion != nil
+                Text(completesWithTab ? "Tab" : "Inserir")
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     .accessibilityHidden(true)
@@ -561,7 +560,8 @@ struct ChatConversationView: View {
     }
 
     private var transcript: some View {
-        GeometryReader { geometry in
+        let replies = matchingCommands.isEmpty ? replySuggestions : []
+        return GeometryReader { geometry in
             ScrollViewReader { scroll in
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 18) {
@@ -575,6 +575,13 @@ struct ChatConversationView: View {
                                                     compact: session.connection?.transport == .codexAppServer,
                                                     images: session.transcript.activeImages(for: message.id),
                                                     onPreview: imageViewer.show)
+                                }
+                            }
+                        }
+                        if !replies.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(replies, id: \.text) { suggestion in
+                                    suggestedReply(suggestion.text)
                                 }
                             }
                         }
@@ -605,6 +612,9 @@ struct ChatConversationView: View {
                     if followsLatest { scroll.scrollTo(endID, anchor: .bottom) }
                 }
                 .onChange(of: session.transcript.revision) { _ in
+                    if followsLatest { scroll.scrollTo(endID, anchor: .bottom) }
+                }
+                .onChange(of: replies.map(\.text)) { _ in
                     if followsLatest { scroll.scrollTo(endID, anchor: .bottom) }
                 }
                 .overlay(alignment: .bottom) {

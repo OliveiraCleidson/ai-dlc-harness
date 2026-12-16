@@ -37,43 +37,6 @@ enum ProjectDocuments {
         let message: String
         var errorDescription: String? { message }
     }
-
-    static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
-                                          _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
-        let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
-        let cancellable = ["render-diagram", "review-inception", "inspect-import", "analyze-import",
-                           "review-construction-plan"].contains(command)
-        let request = Task.detached(priority: .utility) {
-            try Task.checkCancellation()
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = output
-            let input = payload.map { _ in Pipe() }
-            if let input { process.standardInput = input }
-            try process.run()
-            if Task.isCancelled && cancellable && process.isRunning { process.terminate() }
-            if let input, let payload {
-                defer { try? input.fileHandleForWriting.close() }
-                try input.fileHandleForWriting.write(contentsOf: payload)
-            }
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                throw Failure(message: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-            return data
-        }
-        let data = try await withTaskCancellationHandler {
-            try await request.value
-        } onCancel: {
-            if cancellable {
-                request.cancel()
-                if process.isRunning { process.terminate() }
-            }
-        }
-        try Task.checkCancellation()
-        return try JSONDecoder().decode(type, from: data)
-    }
 }
 
 @MainActor
@@ -124,7 +87,7 @@ private final class ProjectFilesModel: ObservableObject {
         let request = generation
         defer { if generation == request { state.loading.remove(path) } }
         do {
-            let page = try await ProjectDocuments.request(ProjectDocuments.Page.self, "files", project: project,
+            let page = try await AIDLCHelper.projectRequest(ProjectDocuments.Page.self, "files", workspace: project.path,
                                                           [path, String(next ?? 0)])
             guard !Task.isCancelled, generation == request else { return }
             let old = next == nil ? [] : state.pages[path]?.entries ?? []
@@ -166,7 +129,7 @@ private final class ProjectPreviewModel: ObservableObject {
         if !refreshing { state = .loading }
         defer { if requestID == request { refreshing = false } }
         do {
-            let loaded = try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
+            let loaded = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "read", workspace: project.path, [path])
             guard !Task.isCancelled, requestID == request else { return }
             if let expected, loaded.checksum != expected {
                 throw ProjectDocuments.Failure(message: "O arquivo mudou. Atualize o andamento e abra a revisão atual.")
@@ -631,7 +594,7 @@ private struct DiagramPreview: View {
             image = nil
             message = nil
             do {
-                let preview = try await ProjectDocuments.request(ProjectDocuments.File.self, "render-diagram", project: project,
+                let preview = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "render-diagram", workspace: project.path,
                                                                   [source.path, source.checksum])
                 guard !Task.isCancelled else { return }
                 guard let rendered = NSImage(data: preview.data) else {
@@ -736,7 +699,7 @@ private struct LocalReportView: NSViewRepresentable {
                         }
                     }
                     let result = path == currentFile.path ? currentFile :
-                        try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
+                        try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "read", workspace: project.path, [path])
                     if let artifacts, artifacts[path] != result.checksum { throw URLError(.resourceUnavailable) }
                     guard !Task.isCancelled else { return }
                     var headers = ["Content-Type": result.mimeType, "Content-Security-Policy": LocalReportView.policy]
