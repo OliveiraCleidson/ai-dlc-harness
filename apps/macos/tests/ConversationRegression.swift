@@ -5,7 +5,12 @@ struct ConversationRegression {
     @MainActor
     static func main() async throws {
         if CommandLine.arguments.count > 1 {
-            try await ChatContractRegression.run(arguments: Array(CommandLine.arguments.dropFirst()))
+            do {
+                try await ChatContractRegression.run(arguments: Array(CommandLine.arguments.dropFirst()))
+            } catch {
+                FileHandle.standardError.write(Data("FA34 \(error.localizedDescription)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
             return
         }
         try verifyHistoricalConversation()

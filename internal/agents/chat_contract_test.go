@@ -69,6 +69,14 @@ func TestChatContractExchange(t *testing.T) {
 		if err := turn.answerQuestion(*command.QuestionResponse); err != nil || rpc.Len() == 0 {
 			t.Fatalf("FA34 chat.question.v1 Swift → Go: expected provider response: %v", err)
 		}
+		var providerResponse rpcMessage
+		if err := json.Unmarshal(rpc.Bytes(), &providerResponse); err != nil {
+			t.Fatalf("FA34 chat.question.v1 Go → provider: expected exactly one RPC response: %v", err)
+		}
+		if providerResponse.Error != nil || len(providerResponse.Result) == 0 {
+			t.Fatalf("FA34 chat.question.v1 Swift → Go $.questionResponse.turn: expected turn %q, received %q, 0 accepted provider responses",
+				fixture.Request.Turn, command.QuestionResponse.Turn)
+		}
 		if err := json.NewEncoder(&events).Encode(ChatEvent{Kind: "done", Text: "end_turn"}); err != nil {
 			t.Fatal(err)
 		}
