@@ -521,7 +521,9 @@ struct ProjectWorkspace: View {
                     ProjectDocumentReader(project: selected, document: WorkspaceDocument(path: path), inBrowser: true,
                                           revision: model.state.documentRevisions[selected.id, default: 0],
                                           onMode: { _ in }, onOpenReport: {}, onOpenSource: {
-                        tabs.openFile(path, in: .project(selected.id))
+                        let scope = WorkspaceTabs.Scope.project(selected.id)
+                        tabs.openFile(path, in: scope)
+                        tabs.setFileMode(.source, path: path, in: scope)
                     }, onLink: { tabs.openLinkedFile($0, in: .project(selected.id)) },
                                           onPresented: reviewPresentation(path, project: selected),
                                           artifacts: reviewArtifacts(path, project: selected))

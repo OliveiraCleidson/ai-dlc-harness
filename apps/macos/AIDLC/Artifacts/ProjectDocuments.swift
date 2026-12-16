@@ -430,8 +430,10 @@ struct ProjectDocumentReader: View {
     private var failure: String? { preview.failure }
     @State private var retry = 0
     @State private var linkError: String?
+    @State private var reportNotice: String?
 
     private var ext: String { URL(fileURLWithPath: document.path).pathExtension.lowercased() }
+    private var isHTML: Bool { WorkspaceDocument.isReport(document.path) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -446,12 +448,14 @@ struct ProjectDocumentReader: View {
                         onMode(document.mode == .source ? .preview : .source)
                     }
                 }
-                if file != nil && WorkspaceDocument.isReport(document.path) {
+                if file != nil && isHTML {
                     if inBrowser {
                         Button("Ver fonte", action: onOpenSource)
                     } else {
-                        Button("Visualizar relatório", action: onOpenReport)
-                            .help("Abrir relatório no navegador")
+                        Button(document.mode == .source ? "Visualizar relatório" : "Ver fonte") {
+                            onMode(document.mode == .source ? .preview : .source)
+                        }
+                        Button("Abrir no navegador", action: onOpenReport)
                     }
                 }
                 Button("Revelar no Finder", systemImage: "folder") { reveal() }
@@ -492,9 +496,20 @@ struct ProjectDocumentReader: View {
     }
 
     @ViewBuilder private func reader(_ file: ProjectDocuments.File) -> some View {
-        if inBrowser, WorkspaceDocument.isReport(document.path) {
-            LocalReportView(project: project, file: file, onPresented: onPresented, artifacts: artifacts)
-                .accessibilityIdentifier("project-html-preview")
+        if isHTML && (inBrowser || document.mode == .preview) {
+            VStack(spacing: 0) {
+                if let reportNotice {
+                    Label(reportNotice, systemImage: "info.circle")
+                        .font(AppTypography.detail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .accessibilityIdentifier("project-html-notice")
+                }
+                LocalReportView(project: project, file: file, onPresented: onPresented, artifacts: artifacts,
+                                onNotice: { reportNotice = $0 })
+                    .accessibilityIdentifier("project-html-preview")
+            }
+            .onDisappear { reportNotice = nil }
         } else if WorkspaceDocument.isDiagram(document.path), document.mode == .preview {
             DiagramPreview(project: project, source: file, onPresented: onPresented)
         } else if ext == "pdf", let pdf = PDFDocument(data: file.data) {
@@ -627,6 +642,7 @@ private struct LocalReportView: NSViewRepresentable {
     let file: ProjectDocuments.File
     let onPresented: (() -> Void)?
     let artifacts: [String: String]?
+    let onNotice: (String?) -> Void
 
     func makeCoordinator() -> Loader { Loader(project: project, file: file, artifacts: artifacts) }
     func makeNSView(context: Context) -> WKWebView {
@@ -641,6 +657,7 @@ private struct LocalReportView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let loader = context.coordinator
         loader.onPresented = onPresented
+        loader.onNotice = onNotice
         guard loader.loaded != file.data else { return }
         loader.file = file
         loader.loaded = file.data
@@ -659,6 +676,7 @@ private struct LocalReportView: NSViewRepresentable {
         var file: ProjectDocuments.File
         var loaded: Data?
         var onPresented: (() -> Void)?
+        var onNotice: ((String?) -> Void)?
         private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
         init(project: ChatHistoryStore.Project, file: ProjectDocuments.File, artifacts: [String: String]?) {
@@ -674,7 +692,33 @@ private struct LocalReportView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if webView.url?.path == "/" + file.path { onPresented?() }
+            guard webView.url?.path == "/" + file.path else { return }
+            onPresented?()
+            let displayed = file
+            // WebKit may remove disabled script tags before exposing the document to the preview.
+            guard let source = String(data: displayed.data, encoding: .utf8),
+                  source.range(of: #"(?i)<script(?=\s|>)"#, options: .regularExpression) != nil else {
+                onNotice?(nil)
+                return
+            }
+            // Inspect the rendered document from an isolated world while page scripts stay disabled.
+            webView.evaluateJavaScript("""
+                !document.body?.innerText.trim() &&
+                !document.body?.querySelector('img, svg, canvas, video, audio, input, button, select, textarea')
+                """, in: nil, in: .defaultClient) { [weak self] result in
+                    guard let self, self.file.path == displayed.path, self.file.data == displayed.data else { return }
+                    let needsServer = (try? result.get()) as? Bool == true
+                    self.onNotice?(needsServer ?
+                        "Este HTML usa JavaScript para montar a interface. Abra a URL do servidor do projeto no navegador do workspace." : nil)
+                }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            onNotice?("Não foi possível carregar a prévia HTML. \(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            self.webView(webView, didFail: navigation, withError: error)
         }
 
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {

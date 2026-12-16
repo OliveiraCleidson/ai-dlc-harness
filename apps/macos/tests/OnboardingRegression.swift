@@ -657,6 +657,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let html = "<!doctype html><meta charset=utf-8><h1>Relatório do shell</h1>"
         let shellConversation = "Conversa com Kiro CLI: Confira a organização da pasta"
         try html.write(to: custom.appendingPathComponent("relatorio.html"), atomically: true, encoding: .utf8)
+        try """
+        <!doctype html><html><body><div id="app"></div><script type="module" src="/src/main.tsx"></script></body></html>
+        """.write(to: custom.appendingPathComponent("entrada.html"), atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
         try press("Arquivos")
         try press("Atualizar arquivos")
@@ -674,8 +677,22 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("workspace-active-session", didAct: { locate("chat-composer") != nil })
         _ = try wait("turno conclui sem sair do projeto") { locate("Conferência da pasta concluída.") }
         try press("project-document-relatorio.html", didAct: { locate("workspace-tab-file-relatorio.html") != nil })
-        try press("Visualizar relatório", didAct: { locate("workspace-tab-report-relatorio.html") != nil })
+        _ = try wait("HTML renderizado ao selecionar o arquivo", seconds: 6) { locate("Relatório do shell") }
+        try press("Ver fonte")
+        _ = try wait("fonte HTML na mesma aba") { locate("project-document-preview") }
+        try press("Visualizar relatório")
+        _ = try wait("retorno à prévia na mesma aba") { locate("Relatório do shell") }
+        try press("Abrir no navegador", didAct: { locate("workspace-tab-report-relatorio.html") != nil })
         _ = try wait("HTML local na aba de navegador") { locate("Relatório do shell") }
+        try press("Ver fonte")
+        _ = try wait("navegador abre o código-fonte do relatório") { locate("project-document-preview") }
+        try press("project-document-entrada.html")
+        _ = try wait("HTML sem interface estática orienta a abrir o servidor") {
+            locate("Este HTML usa JavaScript para montar a interface. Abra a URL do servidor do projeto no navegador do workspace.")
+        }
+        try press("workspace-tab-file-entrada.html-close")
+        try press("workspace-tab-report-relatorio.html")
+        _ = try wait("relatório volta à aba de navegador") { locate("Relatório do shell") }
         func selectedControl(_ id: String) -> AXUIElement? {
             locate(id).flatMap { attribute($0, kAXSelectedAttribute) as? Bool == true ? $0 : nil }
         }
@@ -1550,8 +1567,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("project-folder-aidlc-docs")
         try press("project-folder-aidlc-docs/inception")
         try press("project-folder-aidlc-docs/inception/0-relatorios", didAct: { locate("Recolher 0-relatorios") != nil })
-        try press("project-document-aidlc-docs/inception/0-relatorios/0-relatorio.html", didAct: { locate("Visualizar relatório") != nil })
-        try press("Visualizar relatório", didAct: { locate("Relatório local da fixture") != nil })
+        try press("project-document-aidlc-docs/inception/0-relatorios/0-relatorio.html", didAct: { locate("Relatório local da fixture") != nil })
         _ = try wait("HTML local renderizado") { locate("Relatório local da fixture") }
         guard locate("SCRIPT EXECUTADO") == nil, locate("CSS FORA DO RELATÓRIO") == nil else {
             throw RegressionFailure(message: "O relatório executou script ou carregou CSS acima da pasta do relatório.")
