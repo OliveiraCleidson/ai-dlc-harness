@@ -214,6 +214,8 @@ func runChat(chat func(context.Context) error) {
 		switch {
 		case errors.Is(err, agents.ErrAgentDisconnected):
 			event.Kind = "disconnected"
+		case errors.Is(err, agents.ErrResumeUnavailable):
+			event.Detail = "resume_unavailable"
 		case errors.Is(err, agents.ErrTurnTimeout):
 			event.Detail = "turn_timeout"
 		case errors.Is(err, agents.ErrStopUnconfirmed):

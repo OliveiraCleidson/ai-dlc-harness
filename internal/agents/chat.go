@@ -38,6 +38,16 @@ type ChatEvent struct {
 	Detail          string          `json:"detail,omitempty"`
 }
 
+var ErrResumeUnavailable = errors.New("a sessão anterior não está disponível")
+
+func resumeError(err error) error {
+	var response *rpcError
+	if errors.As(err, &response) && (response.Code == -32601 || response.Code == -32602) {
+		return fmt.Errorf("%w: %w", ErrResumeUnavailable, err)
+	}
+	return err
+}
+
 func Chat(ctx context.Context, id, resumeID string, input io.Reader, output io.Writer) error {
 	return chatWithDirectory(ctx, id, resumeID, "", input, output, nil)
 }
@@ -142,7 +152,7 @@ func ProjectWorkflow(ctx context.Context, workspace, profileID, provider, resume
 		return err
 	}
 	if resumeID != "" && savedRevision != "" && savedRevision != profile.Revision {
-		return errors.New("os recursos ou as instruções do perfil mudaram. Abra uma nova sessão para continuar neste projeto")
+		return fmt.Errorf("%w: os recursos ou as instruções do perfil mudaram", ErrResumeUnavailable)
 	}
 	profile = coordinatorProfile(ctx, profile)
 	if provider != "kiro" {
@@ -208,7 +218,7 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 		case agent.Capabilities.LoadSession:
 			method = "session/load"
 		default:
-			return errors.New("o agente não oferece retomada desta sessão")
+			return fmt.Errorf("%w: o agente não oferece retomada desta sessão", ErrResumeUnavailable)
 		}
 		params["sessionId"] = resumeID
 	}
@@ -228,6 +238,9 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 		}
 		return nil
 	}); err != nil {
+		if resumeID != "" {
+			err = resumeError(err)
+		}
 		return fmt.Errorf("abrir sessão ACP: %w", err)
 	}
 	cancel()

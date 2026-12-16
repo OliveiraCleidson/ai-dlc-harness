@@ -134,6 +134,8 @@ final class ConversationViewModel: ObservableObject {
     private var drafts: [UUID: String] = [:]
     @Published private(set) var showingSavedConversation = false
     @Published private(set) var projectConnectionAllowed = true
+    @Published private(set) var isRecovering = false
+    @Published private(set) var resumeUnavailable = false
     private var pendingProjectOpen = false
     private var projectFocused = false
     private var checkpoint: Task<Void, Never>?
@@ -144,19 +146,35 @@ final class ConversationViewModel: ObservableObject {
     private var historyKey: String? { historyKeyOverride ?? target?.historyKey }
     var usesCurrentHistoryKey: Bool { historyKey == target?.historyKey }
     var canReconnect: Bool {
-        projectConnectionAllowed && (!showingSavedConversation ||
-            (transcript.resumeID != nil && transcript.profileRevision != nil))
+        projectConnectionAllowed && !resumeUnavailable &&
+            (canResumeSession || (!showingSavedConversation && transcript.resumeID == nil))
+    }
+    var offersNewConversation: Bool {
+        status == .closed && !isRecovering &&
+            (showingSavedConversation || resumeUnavailable || diagnostics.failure != nil)
+    }
+    private var canResumeSession: Bool {
+        transcript.resumeID != nil && (target?.project == nil || transcript.profileRevision != nil)
     }
 
     private let transportClient: any ACPTransport
-    private var attemptedIdleResume = false
+    private let recoveryDelays: [Duration]
+    private let stableConnectionInterval: TimeInterval
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryAttempts = 0
+    private var readyAt: Date?
+    private var heldQueue = false
 
     init(history: ChatHistoryStore? = nil, historyKeyOverride: String? = nil,
          transport: any ACPTransport = ProcessACPTransport(),
+         recoveryDelays: [Duration] = [.milliseconds(250), .seconds(1), .seconds(3)],
+         stableConnectionInterval: TimeInterval = 30,
          metadataGenerator: MetadataGenerator? = nil) {
         historyStore = history
         self.historyKeyOverride = historyKeyOverride
         transportClient = transport
+        self.recoveryDelays = recoveryDelays
+        self.stableConnectionInterval = stableConnectionInterval
         self.metadataGenerator = metadataGenerator
         if metadataGenerator == nil, history != nil {
             metadataPreference = ConversationMetadataService.shared.$enabled.dropFirst().sink { [weak self] enabled in
@@ -225,6 +243,8 @@ final class ConversationViewModel: ObservableObject {
     }
 
     var activityLabel: String? {
+        if isRecovering { return "Retomando conversa…" }
+        if resumeUnavailable && status == .closed { return "A sessão anterior está indisponível." }
         if stopping { return "Interrompendo resposta…" }
         if !permissions.isEmpty { return "Sua aprovação é necessária" }
         return switch status {
@@ -257,7 +277,7 @@ final class ConversationViewModel: ObservableObject {
         guard self.target != target else { return }
         saveHistoryIfNeeded()
         stopConnection()
-        attemptedIdleResume = false
+        resetRecovery()
         diagnostics = Diagnostics()
         resetMetadata()
         conversationID = UUID()
@@ -265,6 +285,7 @@ final class ConversationViewModel: ObservableObject {
         draft = ""
         attachment = nil
         queue.removeAll()
+        heldQueue = false
         history = []
         historyError = nil
         resetCapabilities()
@@ -292,6 +313,8 @@ final class ConversationViewModel: ObservableObject {
         guard target?.project != nil else { return }
         if projectConnectionAllowed != allowed { projectConnectionAllowed = allowed }
         if !allowed {
+            if isRecovering { pendingProjectOpen = true }
+            cancelRecovery()
             if connection != nil && status != .waiting {
                 stopConnection()
                 pendingProjectOpen = true
@@ -301,12 +324,11 @@ final class ConversationViewModel: ObservableObject {
         }
         if start && pendingProjectOpen {
             pendingProjectOpen = false
-            if showingSavedConversation && (!transcript.messages.isEmpty || transcript.resumeID != nil) {
-                if canReconnect {
-                    reconnect()
-                } else if !transcript.messages.isEmpty {
-                    detail = "Histórico local. Continue em uma nova conversa."
-                }
+            if canResumeSession && canReconnect {
+                reconnect()
+            } else if !transcript.messages.isEmpty || transcript.resumeID != nil {
+                resumeUnavailable = true
+                detail = "Histórico local. Continue em uma nova conversa."
             } else {
                 showingSavedConversation = false
                 open()
@@ -342,7 +364,9 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func reconnect() {
-        attemptedIdleResume = false
+        guard status == .closed, canReconnect else { return }
+        cancelRecovery()
+        recoveryAttempts = 0
         resumeConversation()
     }
 
@@ -361,7 +385,7 @@ final class ConversationViewModel: ObservableObject {
 
     func reconnectWithoutContext() {
         guard status == .closed, target != nil, projectConnectionAllowed else { return }
-        if showingSavedConversation {
+        if showingSavedConversation || resumeUnavailable {
             newConversation()
             return
         }
@@ -415,7 +439,11 @@ final class ConversationViewModel: ObservableObject {
                 self.connectionLost(message)
             })
         } catch {
-            fail("Não foi possível iniciar o agente.")
+            if recoveryAttempts > 0 && resumeID != nil {
+                connectionLost("Não foi possível iniciar o agente.")
+            } else {
+                fail("Não foi possível iniciar o agente.")
+            }
         }
     }
 
@@ -503,11 +531,13 @@ final class ConversationViewModel: ObservableObject {
 
     func removeQueued(_ id: UUID) {
         queue.removeAll { $0.id == id }
+        if queue.isEmpty { heldQueue = false }
     }
 
     func sendNextQueued() {
         guard let next = queue.first, send(next.text, userInitiated: true) != nil else { return }
         queue.removeFirst()
+        if queue.isEmpty { heldQueue = false }
     }
 
     func appendVoiceDraft(_ text: String) {
@@ -545,6 +575,7 @@ final class ConversationViewModel: ObservableObject {
     func newConversation() {
         guard status != .waiting, target != nil, projectConnectionAllowed else { return }
         saveHistoryIfNeeded()
+        resetRecovery()
         conversationID = UUID()
         resetMetadata()
         transcript.clear()
@@ -552,6 +583,7 @@ final class ConversationViewModel: ObservableObject {
         draft = ""
         attachment = nil
         queue.removeAll()
+        heldQueue = false
         saveProjectFocus()
         open()
     }
@@ -578,6 +610,7 @@ final class ConversationViewModel: ObservableObject {
             if let requested { activate(requested, restoreLatest: false, startConnection: false) }
             saveHistoryIfNeeded()
             stopConnection()
+            resetRecovery()
             diagnostics = Diagnostics()
             resetMetadata()
             conversationID = id
@@ -590,6 +623,7 @@ final class ConversationViewModel: ObservableObject {
             showingSavedConversation = target?.project != nil
             attachment = nil
             queue.removeAll()
+            heldQueue = false
             resetCapabilities()
             detail = saved.resumeID == nil ? "Histórico local. Reconecte para abrir uma nova sessão." :
                 "Histórico local. Retome para carregar o contexto do agente."
@@ -704,6 +738,7 @@ final class ConversationViewModel: ObservableObject {
     }
 
     private func stopConnection() {
+        cancelRecovery()
         checkpoint?.cancel()
         checkpoint = nil
         connection = nil
@@ -723,7 +758,7 @@ final class ConversationViewModel: ObservableObject {
             try transportClient.send(frame)
             return true
         } catch {
-            fail("Não foi possível enviar a solicitação ao agente.")
+            connectionLost("Não foi possível enviar a solicitação ao agente.")
             return false
         }
     }
@@ -744,6 +779,7 @@ final class ConversationViewModel: ObservableObject {
                 return
             }
             if let expectedResumeID, event.resumeId != expectedResumeID {
+                resumeUnavailable = true
                 fail("O agente não confirmou a sessão anterior.")
                 return
             }
@@ -770,6 +806,7 @@ final class ConversationViewModel: ObservableObject {
                                          models: event.models ?? [], controls: event.controls ?? [],
                                          commands: commands)
             if event.kind == "ready" {
+                readyAt = .now
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
                 if target?.project != nil { saveHistoryIfNeeded(force: true) }
@@ -821,20 +858,29 @@ final class ConversationViewModel: ObservableObject {
             } else {
                 detail = "Conversa pronta"
             }
-            attemptedIdleResume = false
+            recoveryAttempts = 0
             Self.logger.notice("Fim do turno \(attempt, privacy: .public)")
             transition(.finishWork(attempt))
             completedTurn = turn
             saveHistoryIfNeeded()
             requestMetadata()
-            if !turn.cancelled && !turn.failed && !wasStopping && !requiresExplicitSend { sendNextQueued() }
+            if !turn.cancelled && !turn.failed && !wasStopping && !requiresExplicitSend && !heldQueue { sendNextQueued() }
         case "error":
             let reason = switch event.detail {
             case "turn_timeout": "tempo limite da resposta atingido"
             case "stop_unconfirmed": "interrupção sem confirmação"
             default: "falha do agente"
             }
-            fail(event.text ?? "O agente retornou um erro.", reason: reason)
+            let message = event.text ?? "O agente retornou um erro."
+            if event.detail == "resume_unavailable" {
+                resumeUnavailable = true
+                fail(message, reason: "sessão anterior indisponível")
+            } else if event.detail == "turn_timeout" || event.detail == "stop_unconfirmed" ||
+                        (recoveryAttempts > 0 && status == .opening) {
+                connectionLost(message, reason: reason)
+            } else {
+                fail(message, reason: reason)
+            }
         case "disconnected":
             connectionLost(event.text ?? "O agente perdeu a conexão.")
         default:
@@ -854,6 +900,7 @@ final class ConversationViewModel: ObservableObject {
         let interrupted = transcript.hasActiveTurn
         let receivedActivity = diagnostics.firstActivityDuration != nil
         if interrupted {
+            heldQueue = !queue.isEmpty
             transcript.notice(receivedActivity
                 ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar."
                 : "Não foi possível confirmar o resultado da mensagem. Confira a conversa antes de reenviar.")
@@ -871,13 +918,35 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
-    private func connectionLost(_ message: String) {
-        let canResume = status == .ready && transcript.resumeID != nil && !attemptedIdleResume &&
-            (target?.project == nil || transcript.profileRevision != nil)
-        fail(message, reason: "conexão encerrada")
-        if canResume {
-            attemptedIdleResume = true
-            resumeConversation()
+    private func cancelRecovery() {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        isRecovering = false
+    }
+
+    private func resetRecovery() {
+        cancelRecovery()
+        recoveryAttempts = 0
+        readyAt = nil
+        resumeUnavailable = false
+    }
+
+    private func connectionLost(_ message: String, reason: String = "conexão encerrada") {
+        if status != .opening, let readyAt, Date.now.timeIntervalSince(readyAt) >= stableConnectionInterval {
+            recoveryAttempts = 0
+        }
+        readyAt = nil
+        fail(message, reason: reason)
+        guard canResumeSession, canReconnect, recoveryAttempts < recoveryDelays.count else { return }
+        let delay = recoveryDelays[recoveryAttempts]
+        recoveryAttempts += 1
+        isRecovering = true
+        recoveryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.recoveryTask = nil
+            self.isRecovering = false
+            self.resumeConversation()
         }
     }
 }

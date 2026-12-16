@@ -185,6 +185,7 @@ struct ConstructionPlanStage<Lifecycle: View>: View {
     let onConfigure: () -> Void
     let openArtifact: (String) -> Void
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
+    let continueInNewConversation: (() -> Void)?
     let onApplied: () async -> Void
     @ViewBuilder var lifecycle: () -> Lifecycle
     @State private var showingExecution = false
@@ -197,9 +198,18 @@ struct ConstructionPlanStage<Lifecycle: View>: View {
             lifecycle()
             HStack(spacing: 8) {
                 Spacer()
-                if session.target?.project?.construction == true, session.status == .closed {
-                    Button(session.transcript.resumeID == nil ? "Reconectar" : "Retomar") { session.reconnect() }
-                        .buttonStyle(.link)
+                if session.target?.project?.construction == true && !showingExecution {
+                    if session.isRecovering || session.status == .opening {
+                        ProgressView(session.activityLabel ?? "Retomando conversa…").controlSize(.small)
+                    } else if session.status == .closed {
+                        if session.canReconnect {
+                            Button(session.transcript.resumeID == nil ? "Reconectar" : "Retomar") { session.reconnect() }
+                                .buttonStyle(.link)
+                        }
+                        if session.offersNewConversation, let continueInNewConversation {
+                            Button("Continuar em nova conversa", action: continueInNewConversation).buttonStyle(.link)
+                        }
+                    }
                 }
                 if session.target?.project?.construction == true && !working {
                     Button(showingExecution ? "Voltar ao chat de revisão" : "Ver conversa de execução") { showingExecution.toggle() }
@@ -212,7 +222,7 @@ struct ConstructionPlanStage<Lifecycle: View>: View {
                 ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
                                       waitingForAgents: waitingForAgents, decision: decision, gate: gate,
                                       openArtifact: openArtifact, openDocumentLink: openDocumentLink, showsNewConversation: false,
-                                      approvalBlocked: approvalBlocked,
+                                      approvalBlocked: approvalBlocked, continueInNewConversation: continueInNewConversation,
                                       onConfigure: onConfigure)
             } else {
                 WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact,

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -120,7 +121,7 @@ func (connection *acpConnection) disconnected() error {
 		return fmt.Errorf("o evento do agente excedeu o limite de %d MiB do transporte", maxAgentFrame/(1024*1024))
 	}
 	if connection.readErr != nil {
-		return fmt.Errorf("ler eventos do agente: %w", connection.readErr)
+		return fmt.Errorf("%w ao ler eventos: %w", ErrAgentDisconnected, connection.readErr)
 	}
 	return ErrAgentDisconnected
 }
@@ -155,7 +156,11 @@ func (connection *acpConnection) send(message rpcMessage) error {
 	if !connection.native {
 		message.JSONRPC = "2.0"
 	}
-	return json.NewEncoder(connection.stdin).Encode(message)
+	err := json.NewEncoder(connection.stdin).Encode(message)
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, os.ErrClosed) {
+		return fmt.Errorf("%w ao enviar solicitação: %w", ErrAgentDisconnected, err)
+	}
+	return err
 }
 
 func (connection *acpConnection) replyUnhandled(message rpcMessage) error {

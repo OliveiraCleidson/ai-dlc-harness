@@ -549,7 +549,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Abrir auditoria")
         _ = try wait("auditoria abre no shell") { locate("project-document-preview") }
         try press("workspace-tab-main")
-        try press("Retomar")
+        _ = try wait("execução reconectada sem reenviar a aprovação") {
+            if locate("Retomando conversa…") != nil || locate("Retomar") != nil { return nil as AXUIElement? }
+            return locate("Ver conversa de execução")
+        }
         try "# Plano ajustado da U3\n".write(to: plans.appendingPathComponent("u3-pedidos-code-generation-plan.md"),
                                              atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
@@ -1010,12 +1013,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = AXUIElementPerformAction(approve, kAXPressAction as CFString)
         _ = AXUIElementPerformAction(approve, kAXPressAction as CFString)
         let sends = probe.appendingPathComponent("design-sends")
-        _ = try wait("queda de ACP após a aprovação") { locate("Retomar") }
+        _ = try wait("reconexão após a queda de ACP") {
+            locate("Confirmar envio da aprovação").flatMap {
+                attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil
+            }
+        }
         let delivered = try String(contentsOf: sends, encoding: .utf8).split(separator: "\n")
         guard delivered.count == 1, !FileManager.default.fileExists(atPath: aidlc.appendingPathComponent("audit.md").path) else {
             throw RegressionFailure(message: "A aprovação incerta foi duplicada ou confirmada sem auditoria.")
         }
-        try press("Retomar")
         try press("Confirmar envio da aprovação")
         _ = try wait("decisão de saída após a aprovação") { locate("Encerrar com artefatos") }
         let audit = try String(contentsOf: aidlc.appendingPathComponent("audit.md"), encoding: .utf8)
@@ -1478,12 +1484,11 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Enviar respostas")
         _ = try wait("queda do ACP depois da gravação") {
             FileManager.default.fileExists(atPath: probe.appendingPathComponent("notice-disconnected").path)
-                ? locate("Retomar") : nil
+                ? locate("Confirmar envio") : nil
         }
         guard try String(contentsOf: questions, encoding: .utf8).contains("[Answer]: X - CSV diário") else {
             throw RegressionFailure(message: "A queda do ACP descartou respostas já gravadas.")
         }
-        try press("Retomar")
         _ = try wait("sessão original pronta para reenviar") {
             guard let confirm = locate("Confirmar envio"), attribute(confirm, kAXEnabledAttribute) as? Bool == true else { return nil as AXUIElement? }
             return confirm

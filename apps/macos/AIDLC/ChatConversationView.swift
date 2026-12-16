@@ -56,7 +56,7 @@ struct ChatConversationView: View {
             }
             if showsComposer {
                 composerSurface
-            } else if session.showingSavedConversation && session.status == .closed {
+            } else if session.offersNewConversation || session.isRecovering {
                 connectionFeedback.padding(.horizontal, 18).padding(.vertical, 8)
             }
             if centersDecision { Spacer(minLength: 0) }
@@ -224,7 +224,8 @@ struct ChatConversationView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if !session.permissions.isEmpty && !session.stopping {
                     Image(systemName: "shield").accessibilityHidden(true)
-                } else if session.status == .opening || (session.status == .waiting && !session.stopping) || decision?.busy == true {
+                } else if session.isRecovering || session.status == .opening ||
+                            (session.status == .waiting && !session.stopping) || decision?.busy == true {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityHidden(true)
@@ -247,7 +248,7 @@ struct ChatConversationView: View {
             .font(AppTypography.detail)
             .foregroundStyle(AppTypography.secondaryText)
         }
-        if session.status == .closed {
+        if session.status == .closed && !session.isRecovering {
             if session.canReconnect {
                 let failedToOpen = session.diagnostics.failure != nil && session.diagnostics.openingDuration == nil
                 let retryLabel = if session.showingSavedConversation && failedToOpen { "Tentar novamente" }
@@ -257,11 +258,11 @@ struct ChatConversationView: View {
                     .buttonStyle(.link)
                     .font(AppTypography.detail)
             }
-            if let continueInNewConversation, session.showingSavedConversation {
+            if let continueInNewConversation, session.offersNewConversation {
                 Button("Continuar em nova conversa", action: continueInNewConversation)
                     .buttonStyle(.link)
                     .font(AppTypography.detail)
-            } else if session.target?.project == nil, session.transcript.resumeID != nil && gate == nil {
+            } else if session.target?.project == nil, session.offersNewConversation, gate == nil {
                 Button("Abrir nova sessão") { session.reconnectWithoutContext() }
                     .buttonStyle(.link)
                     .font(AppTypography.detail)

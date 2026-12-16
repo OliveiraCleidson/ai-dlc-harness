@@ -76,9 +76,15 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		params["cwd"] = workspace
 	}
 	if err := connection.call(startup, method, params, &thread, nil); err != nil {
+		if resumeID != "" {
+			err = resumeError(err)
+		}
 		return fmt.Errorf("abrir conversa do Codex: %w", err)
 	}
-	if thread.Thread.ID == "" || resumeID != "" && thread.Thread.ID != resumeID {
+	if resumeID != "" && thread.Thread.ID != resumeID {
+		return fmt.Errorf("%w: o Codex não confirmou a conversa solicitada", ErrResumeUnavailable)
+	}
+	if thread.Thread.ID == "" {
 		return errors.New("o Codex não confirmou a conversa solicitada")
 	}
 	if resumeID != "" && workspace != "" {
@@ -88,7 +94,7 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		}
 		resolved, err := filepath.EvalSymlinks(directory)
 		if err != nil || resolved != workspace {
-			return errors.New("a conversa do Codex pertence a outra pasta")
+			return fmt.Errorf("%w: a conversa do Codex pertence a outra pasta", ErrResumeUnavailable)
 		}
 	}
 	for _, directory := range []string{thread.CWD, thread.Thread.CWD, workspace} {

@@ -29,26 +29,31 @@ struct ConversationRegression {
         try verifyConnectionIsolation()
         try verifyContextHistory()
         try verifyProjectFocusAndResume()
-        try verifyIdleRecovery()
+        try await verifyConnectionRecovery()
         try await verifyMetadata()
         try await verifyLateMetadata()
     }
 
     @MainActor
-    static func verifyIdleRecovery() throws {
+    static func verifyConnectionRecovery() async throws {
         let fixture = TransportFixture()
-        let model = ConversationViewModel(transport: fixture)
+        let model = ConversationViewModel(transport: fixture, recoveryDelays: [.zero, .zero, .zero])
+        func waitForAttempt(_ attempts: Int) async {
+            for _ in 0..<200 where fixture.arguments.count < attempts { await Task.yield() }
+            precondition(fixture.arguments.count == attempts && model.status == .opening)
+        }
         model.activate(.free(.claude))
         let ready = #"{"kind":"ready","provider":"claude","transport":"acp","resumeId":"existing"}"#
         fixture.emit(ready, from: 0)
         model.updateDraft("rascunho")
         fixture.end("queda em repouso", from: 0)
+        precondition(model.isRecovering)
+        await waitForAttempt(2)
         precondition(fixture.arguments.count == 2 && fixture.arguments.last?.last == "existing")
         precondition(model.draft == "rascunho" && fixture.sent.isEmpty)
         fixture.emit(ready, from: 1)
         fixture.end("nova queda", from: 1)
-        precondition(model.status == .closed && fixture.arguments.count == 2)
-        model.reconnect()
+        await waitForAttempt(3)
         fixture.emit(ready, from: 2)
         precondition(model.sendDraft() != nil)
         fixture.emit(#"{"kind":"text","text":"Resposta parcial"}"#, from: 2)
@@ -58,7 +63,45 @@ struct ConversationRegression {
         precondition(model.status == .closed && model.latestAnswer == "Resposta parcial")
         precondition(model.queue.first?.text == "mensagem em fila" && fixture.sent.count == 1)
         precondition(model.detail.contains("interrompida"))
-        print("Sessão: retoma ociosidade uma vez, preserva a saída parcial e nunca reenvia na retomada.")
+        await waitForAttempt(4)
+        fixture.emit(ready, from: 3)
+        precondition(model.status == .ready && fixture.sent.count == 1 && model.queue.count == 1)
+        precondition(model.send("Pergunta independente", userInitiated: true) != nil)
+        fixture.emit(#"{"kind":"text","text":"Nova resposta"}"#, from: 3)
+        fixture.emit(#"{"kind":"done","text":"end_turn"}"#, from: 3)
+        precondition(fixture.sent.count == 2 && model.queue.count == 1)
+        model.sendNextQueued()
+        precondition(fixture.sent.count == 3 && model.queue.isEmpty)
+        fixture.end("queda após rearmar tentativas", from: 3)
+        await waitForAttempt(5)
+        fixture.emit(#"{"kind":"error","detail":"resume_unavailable","text":"Sessão expirada"}"#, from: 4)
+        precondition(model.status == .closed && model.resumeUnavailable && model.offersNewConversation && !model.canReconnect)
+        model.reconnectWithoutContext()
+        precondition(fixture.arguments.count == 6 && fixture.arguments.last == ["agents", "chat", "claude"])
+        precondition(fixture.sent.count == 3)
+
+        let budget = TransportFixture()
+        let limited = ConversationViewModel(transport: budget, recoveryDelays: [.zero, .zero])
+        limited.activate(.free(.claude))
+        budget.emit(ready, from: 0)
+        for attempt in 0..<2 {
+            budget.end("queda transitória", from: attempt)
+            for _ in 0..<200 where budget.arguments.count < attempt + 2 { await Task.yield() }
+            precondition(budget.arguments.count == attempt + 2)
+        }
+        budget.end("tentativas esgotadas", from: 2)
+        precondition(limited.status == .closed && !limited.isRecovering && limited.canReconnect)
+
+        let stableFixture = TransportFixture()
+        let stable = ConversationViewModel(transport: stableFixture, recoveryDelays: [.zero], stableConnectionInterval: 0)
+        stable.activate(.free(.claude))
+        for attempt in 0..<2 {
+            stableFixture.emit(ready, from: attempt)
+            stableFixture.end("queda depois de estabilizar", from: attempt)
+            for _ in 0..<200 where stableFixture.arguments.count < attempt + 2 { await Task.yield() }
+            precondition(stableFixture.arguments.count == attempt + 2)
+        }
+        print("Sessão: recupera em repouso e durante o turno, limita tentativas, preserva a fila e oferece nova sessão após expiração.")
     }
 
     @MainActor
@@ -319,14 +362,16 @@ struct ConversationRegression {
         restored.configureProjectConnection(allowed: true, start: true)
         restored.configureProjectConnection(allowed: true, start: true)
         precondition(next.arguments == [target.arguments + ["codex-app-server:older", "rev1"]] && next.sent.isEmpty)
-        next.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"wrong","profileRevision":"rev1"}"#, from: 0)
-        precondition(restored.status == .closed && restored.latestAnswer == "Histórico anterior")
-        restored.reconnect()
-        next.emit(ready, from: 1)
+        next.emit(ready, from: 0)
         precondition(restored.status == .ready && restored.conversationID == id && next.sent.isEmpty)
         let reconnected = try store.projectConversations(project.id)
         precondition(reconnected.map(\.id) == entries.map(\.id))
         precondition(reconnected.map(\.entry.modified) == entries.map(\.entry.modified))
+        next.end("queda após restaurar", from: 0)
+        restored.reconnect()
+        next.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"wrong","profileRevision":"rev1"}"#, from: 1)
+        precondition(restored.status == .closed && restored.latestAnswer == "Histórico anterior")
+        precondition(restored.resumeUnavailable && restored.offersNewConversation && !restored.canReconnect)
 
         try store.setProjectFocus(project.id, conversation: nil)
         let closedFocus = try store.projectFocus(project.id)

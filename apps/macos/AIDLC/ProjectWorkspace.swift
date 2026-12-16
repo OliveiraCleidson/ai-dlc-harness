@@ -564,9 +564,7 @@ struct ProjectWorkspace: View {
 
     @ViewBuilder private func projectFlow(_ project: ChatHistoryStore.Project, agent: SetupAgent,
                                           conversation: ConversationViewModel) -> some View {
-        let replacement: (() -> Void)? = model.canStartReplacement ? {
-            if !model.continueInNewConversation(conversation) { onConfigure() }
-        } : nil
+        let replacement = replaceConversationAction(for: conversation)
         if let item = progress[project.id], item.installed, item.boundary?.mode != .closed,
            let profile = ProjectProfile(rawValue: selectedProfile),
            profile != .execution || (item.vision && item.environment) {
@@ -582,6 +580,7 @@ struct ProjectWorkspace: View {
                                           showsComposer: false, continueInNewConversation: replacement, onConfigure: onConfigure)
                 }
             } else if !legacyEntry, !conversation.showingSavedConversation,
+                      !conversation.offersNewConversation, !conversation.isRecovering,
                       let status = availability[agent]?.state, status != .ready {
                 VStack(spacing: 12) {
                     Text("\(agent.name) indisponível").font(AppTypography.sectionTitle)
@@ -645,6 +644,11 @@ struct ProjectWorkspace: View {
         }
     }
 
+    private func replaceConversationAction(for conversation: ConversationViewModel) -> (() -> Void)? {
+        guard model.canStartReplacement else { return nil }
+        return { if !model.continueInNewConversation(conversation) { onConfigure() } }
+    }
+
     private func constructionPlanStage(_ project: ChatHistoryStore.Project, item: ProjectProgress, gate: WorkflowDecision.Gate,
                                        scope: ConstructionPlanReviewModel.Scope, decision: WorkflowDecision) -> some View {
         let codex = availability[.codex]
@@ -654,6 +658,7 @@ struct ProjectWorkspace: View {
             readReplies: readReplies, voice: voice, waitingForAgents: waitingForAgents,
             onConfigure: onConfigure, openArtifact: { path in tabs.openFile(path, in: .project(project.id)) },
             openDocumentLink: { tabs.openLinkedFile($0, in: .project(project.id)) },
+            continueInNewConversation: replaceConversationAction(for: session),
             onApplied: { await model.refresh(project, repeatIfLoading: true) }
         ) {
             if item.boundary?.mode == .ready {

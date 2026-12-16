@@ -29,6 +29,16 @@ func TestIdleACPReportsDisconnect(t *testing.T) {
 	}
 }
 
+func TestACPWriteToClosedPipeReportsDisconnect(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	reader.Close()
+	connection := &acpConnection{stdin: writer}
+	if err := connection.send(rpcMessage{Method: "fixture"}); !errors.Is(err, ErrAgentDisconnected) {
+		t.Fatalf("expected disconnect, got %v", err)
+	}
+}
+
 func TestProjectAssistantUsesProjectDirectoryWithoutWorkflowProfile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX shell")
