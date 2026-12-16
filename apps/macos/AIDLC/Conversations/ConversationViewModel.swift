@@ -37,6 +37,8 @@ final class ConversationViewModel: ObservableObject {
         let turnId: String?
         let skills: [SlashCommand]?
         let deliveryRejected: Bool?
+        let nativeQuestions: Bool?
+        let question: ChatQuestionRequest?
     }
 
     struct PermissionRequest: Decodable, Identifiable {
@@ -84,6 +86,7 @@ final class ConversationViewModel: ObservableObject {
         var deliveryRequest: String?
         var references: [String]?
         var skills: [String]?
+        var questionResponse: ChatQuestionResponse?
     }
 
     struct StageIntent: Encodable {
@@ -105,6 +108,15 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var completedTurn: CompletedTurn?
     @Published private(set) var transcript = ChatTranscript()
     @Published private(set) var permissions: [PermissionRequest] = []
+    @Published private(set) var question: ChatQuestionRequest?
+    @Published private(set) var questionReceipts: [ChatQuestionReceipt] = []
+    private var unsavedQuestionReceipts: [UUID: [String: ChatQuestionReceipt]] = [:]
+    @Published private(set) var questionError: String?
+    private(set) var questionExpiresAt: Date?
+    private var questionDeadline: ContinuousClock.Instant?
+    private var pendingQuestionID: String?
+    private var closedQuestionIDs: Set<String> = []
+    private var acceptsNativeQuestions = false
     @Published private(set) var stopping = false
     @Published private(set) var draft = ""
     @Published private(set) var draftDetails = ComposerDraftDetails()
@@ -256,7 +268,7 @@ final class ConversationViewModel: ObservableObject {
     var status: Status { Self.status(of: connection) }
     var canSend: Bool { status == .ready && pendingOption == nil }
     var canSteer: Bool {
-        acceptsSteering && remoteTurn != nil && status == .waiting && !stopping && permissions.isEmpty &&
+        acceptsSteering && remoteTurn != nil && status == .waiting && !stopping && permissions.isEmpty && question == nil && pendingQuestionID == nil &&
             steering == nil && workflow?.awaitingDecision != true && draftDetails.images.isEmpty
     }
     var canSteerQueueHead: Bool {
@@ -279,6 +291,7 @@ final class ConversationViewModel: ObservableObject {
                 (item.state == .submitting && item.id != queueInFlight && item.id != steering?.item)
         }) { return "Entrega sem confirmação. Confira a conversa antes de reenviar." }
         if workflow?.awaitingDecision == true { return "Fila retida pela revisão do AI-DLC." }
+        if question != nil || pendingQuestionID != nil { return "Fila aguardando as respostas." }
         if !permissions.isEmpty { return "Fila aguardando uma permissão." }
         if status == .closed || status == .opening { return "Fila aguardando a conexão." }
         if heldQueue || requiresExplicitSend { return "Fila aguardando envio explícito." }
@@ -316,7 +329,7 @@ final class ConversationViewModel: ObservableObject {
         if !permissions.isEmpty { return "Sua aprovação é necessária" }
         return switch status {
         case .opening: detail
-        case .waiting: transcript.activeToolTitle ?? detail
+        case .waiting: nil
         case .closed: diagnostics.failure == nil ? detail :
             detail.hasPrefix("Envio sem confirmação") || detail.hasPrefix("A resposta foi interrompida") ? detail :
             diagnostics.failure == "conexão encerrada" ? "O agente perdeu a conexão." : "Não foi possível continuar a conversa."
@@ -349,6 +362,7 @@ final class ConversationViewModel: ObservableObject {
         resetMetadata()
         conversationID = UUID()
         transcript.clear()
+        questionReceipts = []
         draft = ""
         draftDetails = ComposerDraftDetails()
         composerFeedback = nil
@@ -817,6 +831,93 @@ final class ConversationViewModel: ObservableObject {
         permissions.removeAll { $0.id == request.id }
     }
 
+    func answerQuestion(_ id: String, values: [String: String], action: String? = nil) {
+        guard acceptsNativeQuestions, let question, question.id == id, pendingQuestionID == nil,
+              !stopping, permissions.isEmpty, let deadline = questionDeadline, .now < deadline,
+              let response = question.response(values, turn: remoteTurn, action: action),
+              let historyStore, let historyKey, let message = transcript.activeMessageID else { return }
+        do {
+            try ensureLocalConversation(in: historyStore, key: historyKey)
+            guard try historyStore.reserveQuestion(id, conversation: conversationID, agent: historyKey, message: message) else {
+                questionError = "Esta pergunta já tem um envio registrado."
+                return
+            }
+        } catch {
+            questionError = "Não foi possível registrar o envio no histórico local."
+            return
+        }
+        pendingQuestionID = id
+        closedQuestionIDs.insert(id)
+        self.question = nil
+        questionDeadline = nil
+        questionExpiresAt = nil
+        questionError = nil
+        questionReceipts.append(.init(id: id, state: .reserved, messageID: message))
+        if !write(Command(questionResponse: response)) { closeQuestions() }
+    }
+
+    private func closeQuestions() {
+        if let id = question?.id { closedQuestionIDs.insert(id) }
+        question = nil
+        questionDeadline = nil
+        questionExpiresAt = nil
+        questionError = nil
+        if let id = pendingQuestionID { finishQuestion(id, state: .uncertain) }
+    }
+
+    private func finishQuestion(_ id: String, state: ChatQuestionReceipt.State) {
+        guard pendingQuestionID == id else { return }
+        pendingQuestionID = nil
+        guard let reserved = questionReceipts.first(where: { $0.id == id }), let historyStore else { return }
+        let conversation = conversationID
+        var receipt = ChatQuestionReceipt(id: id, state: state, messageID: reserved.messageID)
+        do {
+            try historyStore.completeQuestion(id, conversation: conversation, state: state)
+            receipt.persistence = .saved
+            updateQuestionReceipt(receipt, for: conversation)
+        } catch {
+            saveQuestionReceipt(receipt, for: conversation, delays: [100, 500, 2_000])
+        }
+    }
+
+    func retryQuestionReceipt(_ id: String) {
+        guard let receipt = unsavedQuestionReceipts[conversationID]?[id], receipt.persistence == .failed else { return }
+        saveQuestionReceipt(receipt, for: conversationID, delays: [0])
+    }
+
+    private func saveQuestionReceipt(_ receipt: ChatQuestionReceipt, for conversation: UUID, delays: [Int]) {
+        guard let historyStore else { return }
+        var saving = receipt
+        saving.persistence = .saving
+        updateQuestionReceipt(saving, for: conversation)
+        let write = Task.detached(priority: .utility) {
+            for delay in delays {
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                if (try? historyStore.completeQuestion(receipt.id, conversation: conversation, state: receipt.state)) != nil {
+                    return true
+                }
+            }
+            return false
+        }
+        Task { [weak self] in
+            var result = receipt
+            result.persistence = await write.value ? .saved : .failed
+            self?.updateQuestionReceipt(result, for: conversation)
+        }
+    }
+
+    private func updateQuestionReceipt(_ receipt: ChatQuestionReceipt, for conversation: UUID) {
+        if receipt.persistence == .saved {
+            unsavedQuestionReceipts[conversation]?.removeValue(forKey: receipt.id)
+            if unsavedQuestionReceipts[conversation]?.isEmpty == true { unsavedQuestionReceipts[conversation] = nil }
+        } else {
+            unsavedQuestionReceipts[conversation, default: [:]][receipt.id] = receipt
+        }
+        if conversationID == conversation, let index = questionReceipts.firstIndex(where: { $0.id == receipt.id }) {
+            questionReceipts[index] = receipt
+        }
+    }
+
     func newConversation() {
         guard status != .waiting, target != nil, projectConnectionAllowed else { return }
         saveHistoryIfNeeded()
@@ -824,6 +925,7 @@ final class ConversationViewModel: ObservableObject {
         conversationID = UUID()
         resetMetadata()
         transcript.clear()
+        questionReceipts = []
         showingSavedConversation = false
         draft = ""
         draftDetails = ComposerDraftDetails()
@@ -863,6 +965,11 @@ final class ConversationViewModel: ObservableObject {
             resetMetadata()
             conversationID = id
             transcript.restore(saved)
+            let savedReceipts = (try? historyStore.questionReceipts(conversation: id, agent: key)) ?? []
+            let unsaved = unsavedQuestionReceipts[id] ?? [:]
+            let savedIDs = Set(savedReceipts.map(\.id))
+            questionReceipts = savedReceipts.map { unsaved[$0.id] ?? $0 } +
+                unsaved.values.filter { !savedIDs.contains($0.id) }.sorted { $0.id < $1.id }
             persistedConversationID = id
             persistedTranscriptRevision = transcript.revision
             titleOverride = savedTitle
@@ -988,6 +1095,9 @@ final class ConversationViewModel: ObservableObject {
     }
 
     private func stopConnection() {
+        closeQuestions()
+        closedQuestionIDs.removeAll()
+        acceptsNativeQuestions = false
         finishQueuedDelivery(success: false)
         if let steering {
             composerFeedback = "Orientação sem confirmação. Confira a conversa antes de reenviar."
@@ -1082,6 +1192,7 @@ final class ConversationViewModel: ObservableObject {
             if let capability = event.canAttachImage { canAttachImage = capability }
             if event.kind == "ready" {
                 acceptsSteering = event.canSteer == true
+                acceptsNativeQuestions = confirmed?.transport != nil && event.nativeQuestions == true && historyStore != nil
                 skills = event.skills ?? []
                 applyRecovery(.ready(at: recoveryClock()))
                 transcript.resumeID = event.resumeId
@@ -1152,11 +1263,34 @@ final class ConversationViewModel: ObservableObject {
             }
         case "permissionResolved":
             permissions.removeAll { $0.id == event.request }
+        case "question":
+            guard acceptsNativeQuestions, status == .waiting, !stopping, permissions.isEmpty,
+                  let request = event.question, request.isValid, request.turn == remoteTurn,
+                  question == nil, pendingQuestionID == nil, !closedQuestionIDs.contains(request.id) else { return }
+            guard request.form == true ? current.transport == .acp : current.transport == .codexAppServer else { return }
+            questionDeadline = .now + .seconds(request.timeout)
+            questionExpiresAt = Date.now.addingTimeInterval(Double(request.timeout))
+            question = request
+        case "questionResult":
+            guard acceptsNativeQuestions, let id = event.request,
+                  let state = event.text.flatMap(ChatQuestionReceipt.State.init(rawValue:)),
+                  [.written, .withdrawn, .expired, .decline, .cancel].contains(state) else { return }
+            if pendingQuestionID == id {
+                finishQuestion(id, state: state)
+            } else if question?.id == id, state != .written, let message = transcript.activeMessageID {
+                closedQuestionIDs.insert(id)
+                question = nil
+                questionDeadline = nil
+                questionExpiresAt = nil
+                questionError = nil
+                questionReceipts.append(.init(id: id, state: state, messageID: message))
+            }
         case "done":
             guard let turn = transcript.finish(cancelled: event.text == "cancelled", failed: event.text == "failed") else { return }
             let wasStopping = stopping
             let nextAfterStop = sendAfterStop
-            let pendingPermission = !permissions.isEmpty
+            let pendingPermission = !permissions.isEmpty || question != nil || pendingQuestionID != nil
+            closeQuestions()
             remoteTurn = nil
             sendAfterStop = nil
             stopping = false

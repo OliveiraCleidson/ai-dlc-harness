@@ -3,6 +3,21 @@ import Foundation
 @main
 struct ChatTranscriptRegression {
     static func main() {
+        let groups = Set(CommandLine.arguments.dropFirst())
+        precondition(groups.isSubset(of: ["transcript", "documents", "storage"]), "Unknown regression group")
+        if groups.isEmpty || groups.contains("transcript") {
+            verifyTranscript()
+            verifyMarkdown()
+            try! verifyCodexTurn()
+        }
+        if groups.isEmpty || groups.contains("documents") { try! verifyDocumentReferences() }
+        if groups.isEmpty || groups.contains("storage") {
+            try! verifyActivityAndHistory()
+            try! verifyProjectLibrary()
+        }
+    }
+
+    private static func verifyTranscript() {
         var chat = ChatTranscript()
         let first = chat.begin("Primeira pergunta")!
         precondition(chat.begin("Envio concorrente") == nil)
@@ -36,11 +51,6 @@ struct ChatTranscriptRegression {
             "Resposta parcial", "Outro envio após reconectar", "Nova sessão"
         ])
         print("Transcript: streaming, avisos, finalização única, turnos e falha parcial")
-        verifyMarkdown()
-        try! verifyDocumentReferences()
-        try! verifyActivityAndHistory()
-        try! verifyProjectLibrary()
-        try! verifyCodexTurn()
     }
 
     static func verifyCodexTurn() throws {

@@ -632,25 +632,12 @@ struct WorkflowDecisionCard: View {
     var body: some View {
         let trigger = LoadTrigger(gate: gate, waitingForPreviousWrite: gate.kind == "questions" && decision.busy
                                   && gate.document != decision.batch?.document)
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text(gate.title)
-                    .font(AppTypography.itemTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(collapsed ? "Expandir" : "Recolher") { collapsed.toggle() }
-                    .buttonStyle(.link)
-            }
-            if !collapsed {
-                if gate.kind == "questions" { questions } else { review }
-                if let error = decision.error, gate.questionRecoveryRevision == nil {
-                    Label(error, systemImage: "exclamationmark.circle")
-                }
+        ChatDecisionFrame(title: gate.title, collapsed: $collapsed) {
+            if gate.kind == "questions" { questions } else { review }
+            if let error = decision.error, gate.questionRecoveryRevision == nil {
+                Label(error, systemImage: "exclamationmark.circle")
             }
         }
-        .font(AppTypography.detail)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
         .task(id: trigger) {
             if gate.kind == "questions" {
                 if gate.questionRecoveryRevision == nil, !trigger.waitingForPreviousWrite, let document = gate.document {

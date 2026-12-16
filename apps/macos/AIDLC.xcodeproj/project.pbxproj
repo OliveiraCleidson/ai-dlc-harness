@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E91D1C000000000000000061 /* codex-question-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000062 /* codex-question-v1.json */; };
 		A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000002 /* AIDLCApp.swift */; };
 		A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000014 /* PetalaMotion.swift */; };
 		A1D1C0000000000000000012 /* PetalaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000015 /* PetalaView.swift */; };
@@ -49,9 +50,42 @@
 		D81D1C00000000000000000B /* ConversationRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000001 /* ConversationRecovery.swift */; };
 		D81D1C00000000000000000C /* ProjectDocumentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000002 /* ProjectDocumentLink.swift */; };
 		D81D1C00000000000000000D /* ProjectDocumentLinkFilesystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */; };
+		E91D1C000000000000000029 /* ChatMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000028 /* ChatMarkdownView.swift */; };
+		E91D1C00000000000000002A /* ChatMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000028 /* ChatMarkdownView.swift */; };
+		E91D1C00000000000000002C /* ChatPresentationRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000002B /* ChatPresentationRows.swift */; };
+		E91D1C00000000000000002D /* ChatPresentationRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000002B /* ChatPresentationRows.swift */; };
+		E91D1C00000000000000002F /* PresentationScenarios.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000002E /* PresentationScenarios.swift */; };
+		E91D1C000000000000000032 /* PresentationLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000031 /* PresentationLab.swift */; };
+		E91D1C000000000000000035 /* PresentationExecution.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000034 /* PresentationExecution.swift */; };
+		E91D1C000000000000000038 /* PresentationReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000037 /* PresentationReplay.swift */; };
+		E91D1C00000000000000004C /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000043 /* ChatMarkdown.swift */; };
+		E91D1C00000000000000004D /* ProjectDocumentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000002 /* ProjectDocumentLink.swift */; };
+		E91D1C00000000000000004E /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
+		E91D1C00000000000000004F /* ChatTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000035 /* ChatTranscript.swift */; };
+		E91D1C000000000000000050 /* ComposerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000057 /* ComposerPolicy.swift */; };
+		E91D1C000000000000000051 /* ChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000039 /* ChatComposer.swift */; };
+		E91D1C000000000000000052 /* JourneyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000015 /* JourneyState.swift */; };
+		E91D1C000000000000000053 /* ConversationIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000010 /* ConversationIdentity.swift */; };
+		E91D1C000000000000000054 /* ConversationRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000001 /* ConversationRecovery.swift */; };
+		E91D1C000000000000000055 /* ConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000033 /* ConversationViewModel.swift */; };
+		E91D1C000000000000000056 /* ConversationTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000011 /* ConversationTransport.swift */; };
+		E91D1C000000000000000057 /* ConversationMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000017 /* ConversationMetadata.swift */; };
+		E91D1C000000000000000058 /* AIDLCHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000014 /* AIDLCHelper.swift */; };
+		E91D1C000000000000000059 /* AgentSetupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000023 /* AgentSetupService.swift */; };
+		E91D1C00000000000000005A /* ChatHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000045 /* ChatHistoryStore.swift */; };
+		E91D1C00000000000000003B /* TransportFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000003A /* TransportFixture.swift */; };
+		E91D1C00000000000000003C /* WorkspaceButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */; };
+		E91D1C0000000000000000B5 /* ChatQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000B4 /* ChatQuestions.swift */; };
+		E91D1C0000000000000000B6 /* ChatQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000B4 /* ChatQuestions.swift */; };
+		E91D1C0000000000000000B8 /* ChatQuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000B7 /* ChatQuestionCard.swift */; };
+		E91D1C0000000000000000B9 /* ChatQuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000B7 /* ChatQuestionCard.swift */; };
+		E91D1C0000000000000000BB /* ChatProjectArtifact.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000BA /* ChatProjectArtifact.swift */; };
+		E91D1C0000000000000000BD /* ChatToolAppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000BC /* ChatToolAppHost.swift */; };
+		E91D1C0000000000000000BE /* ChatToolAppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C0000000000000000BC /* ChatToolAppHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		E91D1C000000000000000062 /* codex-question-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = tests/Presentation/Contracts/codex-question-v1.json; sourceTree = SOURCE_ROOT; };
 		A1D1C0000000000000000002 /* AIDLCApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLCApp.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000003 /* AIDLC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = AIDLC.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1D1C0000000000000000014 /* PetalaMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalaMotion.swift; sourceTree = "<group>"; };
@@ -95,6 +129,18 @@
 		D81D1C000000000000000001 /* ConversationRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationRecovery.swift; sourceTree = "<group>"; };
 		D81D1C000000000000000002 /* ProjectDocumentLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLink.swift; sourceTree = "<group>"; };
 		D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLinkFilesystem.swift; sourceTree = "<group>"; };
+		E91D1C000000000000000028 /* ChatMarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatMarkdownView.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C00000000000000002B /* ChatPresentationRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatPresentationRows.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C00000000000000002E /* PresentationScenarios.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/Presentation/PresentationScenarios.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C000000000000000031 /* PresentationLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationLab/PresentationLab.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C000000000000000034 /* PresentationExecution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationLab/PresentationExecution.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C000000000000000037 /* PresentationReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationLab/PresentationReplay.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C000000000000000001 /* PresentationLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = PresentationLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E91D1C00000000000000003A /* TransportFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/Presentation/TransportFixture.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C0000000000000000B4 /* ChatQuestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/ChatQuestions.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C0000000000000000B7 /* ChatQuestionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatQuestionCard.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C0000000000000000BA /* ChatProjectArtifact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Artifacts/ChatProjectArtifact.swift; sourceTree = SOURCE_ROOT; };
+		E91D1C0000000000000000BC /* ChatToolAppHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatToolAppHost.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -102,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				A1D1C0000000000000000005 /* AIDLC */,
+				E91D1C000000000000000005 /* PresentationLab */,
 				A1D1C0000000000000000006 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -123,6 +170,7 @@
 		A1D1C0000000000000000006 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				E91D1C000000000000000001 /* PresentationLab.app */,
 				A1D1C0000000000000000003 /* AIDLC.app */,
 			);
 			name = Products;
@@ -168,6 +216,11 @@
 			isa = PBXGroup;
 			children = (
 				A1D1C0000000000000000039 /* ChatComposer.swift */,
+				E91D1C000000000000000028 /* ChatMarkdownView.swift */,
+				E91D1C00000000000000002B /* ChatPresentationRows.swift */,
+				E91D1C0000000000000000B4 /* ChatQuestions.swift */,
+				E91D1C0000000000000000B7 /* ChatQuestionCard.swift */,
+				E91D1C0000000000000000BC /* ChatToolAppHost.swift */,
 				A1D1C0000000000000000037 /* ChatConversationView.swift */,
 				A1D1C0000000000000000055 /* ConversationOptionsControls.swift */,
 				A1D1C0000000000000000057 /* ComposerPolicy.swift */,
@@ -198,6 +251,7 @@
 		D81D1C000000000000000023 /* Artifacts */ = {
 			isa = PBXGroup;
 			children = (
+				E91D1C0000000000000000BA /* ChatProjectArtifact.swift */,
 				D81D1C000000000000000002 /* ProjectDocumentLink.swift */,
 				D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */,
 				A1D1C0000000000000000051 /* ProjectDocuments.swift */,
@@ -217,6 +271,20 @@
 				C71D1C000000000000000011 /* WorkspaceTabs.swift */,
 			);
 			path = Workspace;
+			sourceTree = "<group>";
+		};
+
+		E91D1C000000000000000005 /* PresentationLab */ = {
+			isa = PBXGroup;
+			children = (
+				E91D1C00000000000000002E /* PresentationScenarios.swift */,
+				E91D1C000000000000000031 /* PresentationLab.swift */,
+				E91D1C000000000000000034 /* PresentationExecution.swift */,
+				E91D1C00000000000000003A /* TransportFixture.swift */,
+				E91D1C000000000000000037 /* PresentationReplay.swift */,
+				E91D1C000000000000000062 /* codex-question-v1.json */,
+			);
+			name = PresentationLab;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -239,6 +307,18 @@
 			productReference = A1D1C0000000000000000003 /* AIDLC.app */;
 			productType = "com.apple.product-type.application";
 		};
+
+		E91D1C000000000000000002 /* PresentationLab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E91D1C000000000000000003 /* Build configuration list for PBXNativeTarget PresentationLab */;
+			buildPhases = (E91D1C000000000000000004 /* Sources */, E91D1C000000000000000063 /* Resources */,);
+			buildRules = ();
+			dependencies = ();
+			name = PresentationLab;
+			productName = PresentationLab;
+			productReference = E91D1C000000000000000001 /* PresentationLab.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -254,12 +334,19 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				E91D1C000000000000000002 /* PresentationLab */,
 				A1D1C0000000000000000007 /* AIDLC */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		E91D1C000000000000000063 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (E91D1C000000000000000061 /* codex-question-v1.json in Resources */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A1D1C0000000000000000017 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -318,6 +405,11 @@
 				A1D1C0000000000000000030 /* VoiceTurn.swift in Sources */,
 				A1D1C0000000000000000032 /* ConversationViewModel.swift in Sources */,
 				A1D1C0000000000000000034 /* ChatTranscript.swift in Sources */,
+				E91D1C0000000000000000B5 /* ChatQuestions.swift in Sources */,
+				E91D1C0000000000000000B8 /* ChatQuestionCard.swift in Sources */,
+				E91D1C0000000000000000BD /* ChatToolAppHost.swift in Sources */,
+				E91D1C00000000000000002A /* ChatMarkdownView.swift in Sources */,
+				E91D1C00000000000000002D /* ChatPresentationRows.swift in Sources */,
 				A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */,
 				A1D1C0000000000000000054 /* ConversationOptionsControls.swift in Sources */,
 				A1D1C0000000000000000056 /* ComposerPolicy.swift in Sources */,
@@ -331,8 +423,43 @@
 				C71D1C000000000000000026 /* ConstructionPlanReview.swift in Sources */,
 				A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */,
 				D81D1C00000000000000000B /* ConversationRecovery.swift in Sources */,
+				E91D1C0000000000000000BB /* ChatProjectArtifact.swift in Sources */,
 				D81D1C00000000000000000C /* ProjectDocumentLink.swift in Sources */,
 				D81D1C00000000000000000D /* ProjectDocumentLinkFilesystem.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		E91D1C000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E91D1C0000000000000000B6 /* ChatQuestions.swift in Sources */,
+				E91D1C0000000000000000B9 /* ChatQuestionCard.swift in Sources */,
+				E91D1C0000000000000000BE /* ChatToolAppHost.swift in Sources */,
+				E91D1C000000000000000029 /* ChatMarkdownView.swift in Sources */,
+				E91D1C00000000000000002C /* ChatPresentationRows.swift in Sources */,
+				E91D1C00000000000000002F /* PresentationScenarios.swift in Sources */,
+				E91D1C000000000000000032 /* PresentationLab.swift in Sources */,
+				E91D1C000000000000000035 /* PresentationExecution.swift in Sources */,
+				E91D1C00000000000000003B /* TransportFixture.swift in Sources */,
+				E91D1C00000000000000003C /* WorkspaceButtonStyle.swift in Sources */,
+				E91D1C000000000000000038 /* PresentationReplay.swift in Sources */,
+				E91D1C00000000000000004C /* ChatMarkdown.swift in Sources */,
+				E91D1C00000000000000004D /* ProjectDocumentLink.swift in Sources */,
+				E91D1C00000000000000004E /* AppTypography.swift in Sources */,
+				E91D1C00000000000000004F /* ChatTranscript.swift in Sources */,
+				E91D1C000000000000000050 /* ComposerPolicy.swift in Sources */,
+				E91D1C000000000000000051 /* ChatComposer.swift in Sources */,
+				E91D1C000000000000000052 /* JourneyState.swift in Sources */,
+				E91D1C000000000000000053 /* ConversationIdentity.swift in Sources */,
+				E91D1C000000000000000054 /* ConversationRecovery.swift in Sources */,
+				E91D1C000000000000000055 /* ConversationViewModel.swift in Sources */,
+				E91D1C000000000000000056 /* ConversationTransport.swift in Sources */,
+				E91D1C000000000000000057 /* ConversationMetadata.swift in Sources */,
+				E91D1C000000000000000058 /* AIDLCHelper.swift in Sources */,
+				E91D1C000000000000000059 /* AgentSetupService.swift in Sources */,
+				E91D1C00000000000000005A /* ChatHistoryStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -396,6 +523,28 @@
 			};
 			name = Release;
 		};
+
+		E91D1C000000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cleidsonoliveira.aidlc.presentationlab;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+
+		E91D1C000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cleidsonoliveira.aidlc.presentationlab;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -416,6 +565,13 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+
+		E91D1C000000000000000003 /* Build configuration list for PBXNativeTarget PresentationLab */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (E91D1C000000000000000006 /* Debug */, E91D1C000000000000000007 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
 

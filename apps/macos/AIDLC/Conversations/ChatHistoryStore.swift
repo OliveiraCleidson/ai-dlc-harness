@@ -527,6 +527,63 @@ struct ChatHistoryStore: Sendable {
         }
     }
 
+    func reserveQuestion(_ question: String, conversation: UUID, agent: String, message: UUID) throws -> Bool {
+        try withDatabase { database in
+            try statement(database, """
+                INSERT OR IGNORE INTO native_question_receipts (id, message, conversation, state)
+                SELECT ?, ?, id, 'reserved' FROM chats WHERE id=? AND agent=?
+                """) { query in
+                try bind(question, at: 1, to: query)
+                try bind(message.uuidString, at: 2, to: query)
+                try bind(conversation.uuidString, at: 3, to: query)
+                try bind(agent, at: 4, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) == 1
+            }
+        }
+    }
+
+    func completeQuestion(_ question: String, conversation: UUID, state: ChatQuestionReceipt.State) throws {
+        try withDatabase { database in
+            try statement(database, """
+                UPDATE native_question_receipts SET state=? WHERE id=? AND conversation=? AND state IN ('reserved', ?)
+                """) { query in
+                try bind(state.rawValue, at: 1, to: query)
+                try bind(question, at: 2, to: query)
+                try bind(conversation.uuidString, at: 3, to: query)
+                try bind(state.rawValue, at: 4, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                guard sqlite3_changes(database) == 1 else { throw StoreError() }
+            }
+        }
+    }
+
+    func questionReceipts(conversation: UUID, agent: String) throws -> [ChatQuestionReceipt] {
+        try withDatabase { database in
+            try statement(database, """
+                SELECT native_question_receipts.id, state, message FROM native_question_receipts
+                JOIN chats ON chats.id=conversation WHERE conversation=? AND chats.agent=?
+                ORDER BY native_question_receipts.rowid DESC LIMIT 20
+                """) { query in
+                try bind(conversation.uuidString, at: 1, to: query)
+                try bind(agent, at: 2, to: query)
+                var receipts: [ChatQuestionReceipt] = []
+                var code = sqlite3_step(query)
+                while code == SQLITE_ROW {
+                    if let id = sqlite3_column_text(query, 0), let raw = sqlite3_column_text(query, 1),
+                       let state = ChatQuestionReceipt.State(rawValue: String(cString: raw)),
+                       let message = sqlite3_column_text(query, 2), let messageID = UUID(uuidString: String(cString: message)) {
+                        receipts.append(.init(id: String(cString: id), state: state == .reserved ? .uncertain : state,
+                                              messageID: messageID, persistence: .saved))
+                    }
+                    code = sqlite3_step(query)
+                }
+                try check(code, equals: SQLITE_DONE)
+                return receipts.reversed()
+            }
+        }
+    }
+
     func load(_ id: UUID, agent: String) throws -> ChatTranscript {
         try withDatabase { database in
             try statement(database, "SELECT transcript FROM chats WHERE id=? AND agent=?") { query in
@@ -575,6 +632,9 @@ struct ChatHistoryStore: Sendable {
             ;CREATE TABLE IF NOT EXISTS composer_details (id TEXT PRIMARY KEY, payload TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS composer_outbox (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL)
             ;CREATE INDEX IF NOT EXISTS composer_outbox_conversation ON composer_outbox(conversation)
+            ;CREATE TABLE IF NOT EXISTS native_question_receipts (
+                id TEXT NOT NULL, message TEXT NOT NULL, conversation TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (id, conversation)
+            )
             """, nil, nil, nil), equals: SQLITE_OK)
         return try action(handle)
     }

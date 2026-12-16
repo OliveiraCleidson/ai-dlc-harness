@@ -2,13 +2,15 @@
 set -eu
 
 cd "$(dirname "$0")/../../.."
-mkdir -p .build
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/aidlc-lifecycle-regression.XXXXXX")"
+trap 'rm -rf "$test_root"' EXIT
 mkdir "$test_root/bin" "$test_root/workspace" "$test_root/probe"
 cp apps/macos/tests/kiro-fixture.py "$test_root/bin/kiro-cli"
 cp apps/macos/tests/codex-app-server-fixture.py "$test_root/bin/codex"
 chmod u+x "$test_root/bin/kiro-cli" "$test_root/bin/codex"
-go build -o "$test_root/aidlc" ./cmd/aidlc
+if [ -z "${AIDLC_TEST_HELPER:-}" ]; then
+    go build -o "$test_root/aidlc" ./cmd/aidlc
+fi
 python3 - "$test_root" <<'PY'
 import json
 import os
@@ -19,7 +21,7 @@ import sys
 base = Path(sys.argv[1])
 root = (base / "workspace").resolve()
 probe = base / "probe"
-helper = base / "aidlc"
+helper = Path(os.environ.get("AIDLC_TEST_HELPER", base / "aidlc")).resolve()
 env = {**os.environ, "PATH": str(base / "bin") + ":/usr/bin:/bin",
        "AIDLC_TEST_DISCOVERY_DIR": str(probe), "AIDLC_TEST_VISUAL_REVIEW": "1"}
 

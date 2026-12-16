@@ -45,6 +45,8 @@ type ChatEvent struct {
 	CanSteer         bool              `json:"canSteer,omitempty"`
 	TurnID           string            `json:"turnId,omitempty"`
 	Skills           []slashCommand    `json:"skills,omitempty"`
+	NativeQuestions  bool              `json:"nativeQuestions,omitempty"`
+	Question         *questionRequest  `json:"question,omitempty"`
 	DeliveryRejected bool              `json:"deliveryRejected,omitempty"`
 }
 
@@ -278,6 +280,7 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 	ready := settings.event("ready", "")
 	ready.Provider = provider
 	ready.Transport = "acp"
+	ready.NativeQuestions = connection.nativeForms
 	ready.SessionID = session.ID
 	if agent.Capabilities.Prompt.Image {
 		ready.CanAttachImage = &agent.Capabilities.Prompt.Image
@@ -320,7 +323,7 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 			}
 			continue
 		}
-		if prompt.Cancel || prompt.Permission != "" {
+		if prompt.Cancel || prompt.Permission != "" || prompt.QuestionResponse != nil {
 			continue
 		}
 		if prompt.SteerTurn != "" {
@@ -374,21 +377,29 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 }
 
 type chatCommand struct {
-	Intent          *harness.Intent `json:"intent,omitempty"`
-	Text            string          `json:"text"`
-	Model           string          `json:"model"`
-	Control         string          `json:"control"`
-	Value           string          `json:"value"`
-	Cancel          bool            `json:"cancel"`
-	Permission      string          `json:"permission"`
-	Option          string          `json:"option"`
-	OptionRequest   string          `json:"optionRequest,omitempty"`
-	Images          []string        `json:"images,omitempty"`
-	SteerTurn       string          `json:"steerTurn,omitempty"`
-	DeliveryRequest string          `json:"deliveryRequest,omitempty"`
-	References      []string        `json:"references,omitempty"`
-	Skills          []string        `json:"skills,omitempty"`
-	err             error
+	QuestionResponse *questionResponse `json:"questionResponse,omitempty"`
+	Intent           *harness.Intent   `json:"intent,omitempty"`
+	Text             string            `json:"text"`
+	Model            string            `json:"model"`
+	Control          string            `json:"control"`
+	Value            string            `json:"value"`
+	Cancel           bool              `json:"cancel"`
+	Permission       string            `json:"permission"`
+	Option           string            `json:"option"`
+	OptionRequest    string            `json:"optionRequest,omitempty"`
+	Images           []string          `json:"images,omitempty"`
+	SteerTurn        string            `json:"steerTurn,omitempty"`
+	DeliveryRequest  string            `json:"deliveryRequest,omitempty"`
+	References       []string          `json:"references,omitempty"`
+	Skills           []string          `json:"skills,omitempty"`
+	err              error
+}
+
+func (command chatCommand) mixesQuestionResponse() bool {
+	return command.QuestionResponse != nil && (command.Intent != nil || command.Text != "" || command.Model != "" ||
+		command.Control != "" || command.Value != "" || command.Cancel || command.Permission != "" || command.Option != "" ||
+		command.OptionRequest != "" || command.SteerTurn != "" || command.DeliveryRequest != "" || len(command.Images) != 0 ||
+		len(command.References) != 0 || len(command.Skills) != 0)
 }
 
 func composerRejected(err error) ChatEvent {
@@ -455,6 +466,9 @@ func readChatCommands(ctx context.Context, input io.Reader) <-chan chatCommand {
 			if json.Unmarshal(scanner.Bytes(), &command) != nil {
 				send(chatCommand{err: errors.New("mensagem ACP inválida")})
 				return
+			}
+			if command.mixesQuestionResponse() {
+				continue
 			}
 			if !send(command) {
 				return

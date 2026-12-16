@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ConversationOptionsControls: View {
@@ -40,9 +41,11 @@ struct ConversationOptionsControls: View {
             trigger(compact: true)
         }
         .popover(isPresented: $showingOptions, arrowEdge: .bottom) {
+            let screen = NSApp.keyWindow?.screen ?? NSScreen.main
             ConversationOptionsPopover(model: title, selected: selected, models: models, effort: effort, advanced: advanced,
                                        canEdit: canEdit, pending: pending, feedback: feedback, nextTurn: nextTurn,
-                                       usage: usage, pickModel: pickModel, pickOption: pickOption)
+                                       usage: usage, available: screen?.visibleFrame.size ?? CGSize(width: 720, height: 560),
+                                       pickModel: pickModel, pickOption: pickOption)
         }
         .onChange(of: usage == nil) { unavailable in
             if unavailable { showingContext = false }
@@ -53,7 +56,7 @@ struct ConversationOptionsControls: View {
         Button { showingOptions.toggle() } label: {
             HStack(spacing: 5) {
                 if let agent {
-                    Image("agent-\(agent.rawValue)").resizable().scaledToFit().frame(width: 14, height: 14)
+                    AgentBrandMark(agent: agent, size: 14)
                 } else {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 12))
                 }
@@ -118,6 +121,7 @@ private struct ConversationOptionsPopover: View {
     let feedback: String?
     let nextTurn: Bool
     let usage: ConversationContextUsage?
+    let available: CGSize
     let pickModel: (String) -> Void
     let pickOption: (ConversationViewModel.Control, String) -> Void
 
@@ -131,7 +135,28 @@ private struct ConversationOptionsPopover: View {
         return models.filter { $0.name.localizedStandardContains(term) || $0.value.localizedStandardContains(term) }
     }
 
+    private var panelWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 13)
+        let longestName = ([model] + models.map(\.name)).map {
+            ($0 as NSString).size(withAttributes: [.font: font]).width
+        }.max() ?? 0
+        let maximum = min(460, max(240, available.width - 48))
+        return min(maximum, max(320, ceil(longestName) + 76))
+    }
+
+    private var panelHeight: CGFloat { min(490, max(180, available.height - 90)) }
+
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            options.fixedSize(horizontal: false, vertical: true)
+            ScrollView { options }
+        }
+        .frame(width: panelWidth)
+        .frame(maxHeight: panelHeight)
+        .onAppear { searchFocused = models.count > 6 }
+    }
+
+    private var options: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Modelo da conversa").font(AppTypography.itemTitle)
             if models.count > 1 {
@@ -159,26 +184,24 @@ private struct ConversationOptionsPopover: View {
                     Text("Nenhum modelo encontrado.").font(AppTypography.detail).foregroundStyle(.secondary)
                 } else {
                     ScrollViewReader { scroll in
-                        ScrollView {
-                            VStack(spacing: 2) {
-                                ForEach(matches) { item in modelRow(item).id(item.value) }
-                            }
+                        ViewThatFits(in: .vertical) {
+                            modelRows.fixedSize(horizontal: false, vertical: true)
+                            ScrollView { modelRows }
                         }
-                        .frame(height: CGFloat(min(matches.count, 6)) * 27)
+                        .frame(maxHeight: min(192, panelHeight * 0.40))
                         .onChange(of: cursor) { item in
                             if let item { scroll.scrollTo(item, anchor: .center) }
                         }
                     }
                 }
             } else {
-                Text(model).font(AppTypography.detail)
+                Text(model).font(AppTypography.detail).fixedSize(horizontal: false, vertical: true)
             }
             if let effort {
-                Picker("Esforço", selection: Binding(get: { effort.currentValue }, set: { pickOption(effort, $0) })) {
-                    if !effort.choices.contains(where: { $0.value == effort.currentValue }) { Text("Padrão").tag(effort.currentValue) }
-                    ForEach(effort.choices) { choice in Text(effortLabel(choice.name)).tag(choice.value) }
+                ViewThatFits(in: .horizontal) {
+                    effortPicker(effort).pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    effortPicker(effort).pickerStyle(.menu)
                 }
-                .pickerStyle(.segmented)
                 .accessibilityIdentifier("chat-reasoning-effort")
                 .disabled(!canEdit && !pending)
             }
@@ -206,8 +229,20 @@ private struct ConversationOptionsPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 300)
-        .onAppear { searchFocused = models.count > 6 }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var modelRows: some View {
+        VStack(spacing: 2) {
+            ForEach(matches) { item in modelRow(item).id(item.value) }
+        }
+    }
+
+    private func effortPicker(_ effort: ConversationViewModel.Control) -> some View {
+        Picker("Esforço", selection: Binding(get: { effort.currentValue }, set: { pickOption(effort, $0) })) {
+            if !effort.choices.contains(where: { $0.value == effort.currentValue }) { Text("Padrão").tag(effort.currentValue) }
+            ForEach(effort.choices) { choice in Text(effortLabel(choice.name)).tag(choice.value) }
+        }
     }
 
     private func modelRow(_ item: ConversationViewModel.Model) -> some View {
@@ -216,15 +251,17 @@ private struct ConversationOptionsPopover: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "checkmark").opacity(item.value == selected ? 1 : 0).frame(width: 13)
-                Text(item.name).lineLimit(1)
+                Text(item.name).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .padding(.horizontal, 7)
-            .frame(height: 25)
+            .padding(.vertical, 4)
+            .frame(minHeight: 27)
             .background(item.value == cursor ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-model-\(item.value)")
         .help(item.name)
         .accessibilityValue(item.value == selected ? "Selecionado" : "")
     }

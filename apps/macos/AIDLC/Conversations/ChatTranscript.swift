@@ -42,9 +42,11 @@ struct ChatTranscript: Codable {
     private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor, contextUsage }
 
     var hasActiveTurn: Bool { turn != nil }
-    var activeToolTitle: String? {
-        guard let id = turn?.id else { return nil }
-        return activities[id]?.tools.last(where: { $0.isRunning })?.title
+    var activeMessageID: UUID? { turn?.id }
+
+    func isStreaming(_ id: UUID) -> Bool {
+        guard let index = turn?.answerIndex else { return false }
+        return messages[index].id == id
     }
     var title: String {
         guard let text = (messages.first { $0.id == titleAnchor } ?? messages.first { $0.role == .user })?.text else {

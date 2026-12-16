@@ -74,6 +74,9 @@ type promptTurn struct {
 	cancelled  bool
 	readOnly   bool
 	provider   string
+	promptID   string
+	form       *pendingNativeQuestion
+	formIDs    map[string]struct{}
 }
 
 func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Encoder, settings *chatSettings,
@@ -89,7 +92,13 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 	}
 
 	turn := promptTurn{connection: connection, output: output, settings: settings, sessionID: sessionID,
-		pending: make(map[string]pendingPermission)}
+		pending: make(map[string]pendingPermission), promptID: rand.Text()}
+	defer turn.takeForm()
+	if connection.nativeForms {
+		if err := output.Encode(ChatEvent{Kind: "accepted", TurnID: turn.promptID}); err != nil {
+			return err
+		}
+	}
 	session, _ := ctx.Value(turnScopeKey{}).(*coordinatorSession)
 	if session != nil {
 		turn.readOnly = session.role == consultation
@@ -103,7 +112,15 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 		}
 	}()
 	for {
+		var formDeadline <-chan time.Time
+		if turn.form != nil {
+			formDeadline = turn.form.timer.C
+		}
 		select {
+		case <-formDeadline:
+			if err := turn.closeForm("expired", true); err != nil {
+				return err
+			}
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return ErrTurnTimeout
@@ -115,11 +132,18 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 			switch {
 			case !ok:
 				commands.input = nil
+				if err := turn.closeForm("withdrawn", true); err != nil {
+					return err
+				}
 				if err := turn.dismissPermissions(); err != nil {
 					return err
 				}
 			case command.err != nil:
 				return command.err
+			case command.QuestionResponse != nil:
+				if err := turn.answerForm(*command.QuestionResponse); err != nil {
+					return err
+				}
 			case command.Cancel:
 				if !turn.cancelled {
 					if err := turn.stop(); err != nil {
@@ -157,6 +181,9 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 			if err := turn.dismissPermissions(); err != nil {
 				return err
 			}
+			if err := turn.closeForm("withdrawn", false); err != nil {
+				return err
+			}
 			if message.Error != nil {
 				return message.Error
 			}
@@ -173,6 +200,9 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 
 func (turn *promptTurn) stop() error {
 	turn.cancelled = true
+	if err := turn.closeForm("withdrawn", true); err != nil {
+		return err
+	}
 	params, err := json.Marshal(map[string]string{"sessionId": turn.sessionID})
 	if err != nil {
 		return err
@@ -239,6 +269,17 @@ func availableCommands(message rpcMessage, sessionID string) (ChatEvent, bool) {
 }
 
 func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
+	if message.Method == "elicitation/create" {
+		return turn.openForm(message, interactive)
+	}
+	if message.Method == "$/cancel_request" && turn.form != nil {
+		var cancel struct {
+			ID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(message.Params, &cancel) == nil && bytes.Equal(cancel.ID, turn.form.rpcID) {
+			return turn.closeForm("withdrawn", false)
+		}
+	}
 	if message.Method == "session/request_permission" {
 		var request struct {
 			SessionID string `json:"sessionId"`

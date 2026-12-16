@@ -1,0 +1,16 @@
+{
+  "architecture": "arm64",
+  "inputSHA256": "c55a1b54b9edbf299c2f072362ab85aa5096ec31b10c047767e8fd507dc4fc52",
+  "os": "Version 27.2 (Build 26B123)",
+  "pngSHA256": "bf4bf803a444a6b32a76e684342b3821850b272d4ab4d8cac7e42864a1299ae8",
+  "profile": {
+    "scenario": "markdown.code-long",
+    "theme": "light",
+    "width": 680
+  },
+  "reviewedBy": "Cleidson Oliveira",
+  "reviewedOn": "2026-12-16",
+  "scale": 2,
+  "sourceRun": "07a8ac30-3b3a-4a23-be44-03547d7646c8",
+  "xcode": "Xcode 27.2 Build version 27B52"
+}

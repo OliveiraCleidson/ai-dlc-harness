@@ -48,23 +48,40 @@ Follow the [renderer setup instructions](docs/referencias-externas.md#diagram-re
 
 ## Run the checks
 
-Run the Go and CLI checks from the repository root.
+Run the selector from the repository root. By default, it includes staged, unstaged, and untracked paths. Use `--base` to compare committed work against the merge base of a branch, or `--staged` to preview the paths in the Git index.
 
 ```sh
-go test -race ./...
-go vet ./...
-apps/macos/tests/verify-lifecycle.sh
-apps/macos/tests/verify-import.sh
+python3 scripts/check.py --explain
+python3 scripts/check.py --base origin/main --explain
+python3 scripts/check.py --layer go --layer swift --layer cli
+python3 scripts/check.py --layer gui
 ```
 
-The macOS GUI regression runs in a logged-in graphical session. Enable Accessibility for the terminal that launches the tests under **System Settings → Privacy & Security → Accessibility**.
+The selector reports the changed paths behind each suite. Use `--paths PATH ...` to preview specific changes. Documentation in `docs/` can skip regression tests. Embedded workflow assets under `internal/workflow/` affect the helper and its consumers. The Go selection includes reverse dependencies for source changes and the owning package for test-only changes. A path without a classification selects the full verification.
+
+| Layer | Coverage |
+| --- | --- |
+| `selector` | Suite selection, dependencies, and Git path handling |
+| `go` | Affected Go packages with the race detector and `go vet` |
+| `swift` | Policies, transcript and Markdown, file links, temporary SQLite, and conversation effects with a fake transport |
+| `cli` | Lifecycle and import through the actual Go helper with simulated agents. Both can share one helper build. |
+| `build` | Compile the macOS app with its bundled helper |
+| `gui` | Selected Accessibility scenarios through the app, sharing one build and harness per invocation |
+
+The [PR workflow](.github/workflows/checks.yml) reports all selected layers and runs the headless checks on macOS when needed. Run the GUI layer locally in a logged-in, unlocked macOS session with Accessibility enabled for the terminal under **System Settings → Privacy & Security → Accessibility**. Run GUI scenarios sequentially because they share the desktop.
+
+Individual layers and scenarios can also run directly.
 
 ```sh
-apps/macos/tests/verify-onboarding.sh
+apps/macos/tests/verify-headless.sh policies
+apps/macos/tests/verify-headless.sh storage conversation
+apps/macos/tests/verify-onboarding.sh --build-only
+apps/macos/tests/verify-onboarding.sh --workspace-shell --workspace-restore
 ```
 
 | Option | Coverage |
 | --- | --- |
+| `--onboarding` | Agent selection, text chat, keyboard shortcuts, and entry into the first project |
 | `--import-project` | Folder selection, import preview, editable branch, and reopening the imported project |
 | `--workspace-shell` | Project creation, workspace panels, tabs, artifacts, and design review |
 | `--workspace-restore` | Per-project chat focus and draft restoration, provider reconnection, closed tabs, and explicit recovery |
@@ -73,6 +90,12 @@ apps/macos/tests/verify-onboarding.sh
 | `--codex-fixture` | Codex streaming, image preview, and session resume with a simulated App Server |
 
 The suite also offers `--workflow-real` and `--codex-real`. See the [agent connection catalog](docs/referencias-externas.md#agent-connections) for their authenticated providers. Use these modes to verify a live integration separately from the fixture checks.
+
+Use `python3 scripts/check.py --all` for the full fixture regression. For a future pre-commit hook, use the Git index for file-based checks and `--staged --explain` to preview suite selection. For pre-push, pass the target branch with `--base` and select the headless layers. The selector runs tests against the working tree, so validate from a clean checkout when the pushed commit differs from local edits.
+
+## Inspect chat presentation
+
+Use [Presentation Lab](apps/macos/PresentationLab/README.md) to reproduce a synthetic chat scenario, capture its layout, or replay an interrupted turn. Run `scripts/aidlc-ui list` to see the scenario IDs.
 
 ## Package for macOS
 

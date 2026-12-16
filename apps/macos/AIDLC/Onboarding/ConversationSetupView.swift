@@ -65,12 +65,7 @@ struct ConversationSetupView: View {
             }
 
             HStack(spacing: 12) {
-                Image("agent-\(agent.rawValue)")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
-                    .foregroundStyle(.primary)
+                AgentBrandMark(agent: agent, size: 22)
                     .frame(width: 42, height: 42)
                     .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 11))
                     .accessibilityHidden(true)

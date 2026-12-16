@@ -7,7 +7,9 @@ trap 'rm -rf "$test_root"' EXIT
 mkdir "$test_root/bin" "$test_root/probe"
 cp apps/macos/tests/codex-app-server-fixture.py "$test_root/bin/codex"
 chmod u+x "$test_root/bin/codex"
-go build -o "$test_root/aidlc" ./cmd/aidlc
+if [ -z "${AIDLC_TEST_HELPER:-}" ]; then
+    go build -o "$test_root/aidlc" ./cmd/aidlc
+fi
 python3 - "$test_root" <<'PY'
 import json
 import os
@@ -16,11 +18,12 @@ import subprocess
 import sys
 
 base = Path(sys.argv[1])
+helper = Path(os.environ.get("AIDLC_TEST_HELPER", base / "aidlc")).resolve()
 env = {**os.environ, "PATH": str(base / "bin") + ":/usr/bin:/bin",
        "AIDLC_TEST_DISCOVERY_DIR": str(base / "probe")}
 
 def run(root, operation, *options, payload=None):
-    command = [str(base / "aidlc"), "project", operation, str(root), *options]
+    command = [str(helper), "project", operation, str(root), *options]
     result = subprocess.run(command, input=None if payload is None else json.dumps(payload),
                             text=True, capture_output=True, env=env, timeout=40)
     assert result.returncode == 0, (command, result.stdout, result.stderr)

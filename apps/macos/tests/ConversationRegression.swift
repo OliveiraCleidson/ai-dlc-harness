@@ -1,30 +1,12 @@
 import Foundation
 
-@MainActor
-private final class TransportFixture: ACPTransport {
-    private var receivers: [(Data) -> Void] = []
-    private var endings: [(String) -> Void] = []
-    private(set) var arguments: [[String]] = []
-    private(set) var sent: [Data] = []
-    private(set) var closes = 0
-
-    func start(_ arguments: [String], receive: @escaping (Data) -> Void, ended: @escaping (String) -> Void) {
-        self.arguments.append(arguments)
-        receivers.append(receive)
-        endings.append(ended)
-    }
-
-    func send(_ data: Data) { sent.append(data) }
-    func close() { closes += 1 }
-
-    func emit(_ record: String, from attempt: Int) { receivers[attempt](Data(record.utf8)) }
-    func end(_ message: String, from attempt: Int) { endings[attempt](message) }
-}
-
 @main
 struct ConversationRegression {
     @MainActor
     static func main() async throws {
+        try verifyNativeQuestions()
+        try await verifyQuestionReceiptPersistenceRetry(outlastsAutomaticRetries: false)
+        try await verifyQuestionReceiptPersistenceRetry(outlastsAutomaticRetries: true)
         try verifyNavigation()
         try verifyConnectionIsolation()
         try verifySessionOptionsAndUsage()
@@ -38,12 +20,157 @@ struct ConversationRegression {
     }
 
     @MainActor
+    static func verifyQuestionReceiptPersistenceRetry(outlastsAutomaticRetries: Bool) async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let location = root.appendingPathComponent("store")
+        let backup = root.appendingPathComponent("backup")
+        defer { try? files.removeItem(at: root) }
+        let store = ChatHistoryStore(databaseURL: location.appendingPathComponent("test.sqlite3"))
+        let transport = TransportFixture()
+        let model = ConversationViewModel(history: store, transport: transport, recoveryDelays: [])
+        model.activate(.free(.codex))
+        transport.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"codex-app-server:q","nativeQuestions":true}"#, from: 0)
+        precondition(model.send("Pergunte", userInitiated: true) != nil)
+        transport.emit(#"{"kind":"accepted","turnId":"turn"}"#, from: 0)
+        transport.emit(#"{"kind":"question","question":{"version":1,"id":"retry","turn":"turn","fields":[{"id":"text","header":"Texto","prompt":"Digite o valor","options":[],"custom":true}],"timeout":120}}"#, from: 0)
+        model.answerQuestion("retry", values: ["text": "Resposta"])
+        precondition(transport.sent.count == 2)
+        let conversation = model.conversationID
+
+        try files.moveItem(at: location, to: backup)
+        try Data().write(to: location) // A regular file prevents opening the temporarily unavailable database.
+        transport.emit(#"{"kind":"questionResult","request":"retry","text":"written"}"#, from: 0)
+        precondition(model.questionReceipts.last?.state == .written && model.questionReceipts.last?.persistence == .saving)
+        if outlastsAutomaticRetries {
+            try await Task.sleep(for: .seconds(4))
+            precondition(model.questionReceipts.last?.state == .written && model.questionReceipts.last?.persistence == .failed)
+        }
+        try files.removeItem(at: location)
+        try files.moveItem(at: backup, to: location)
+        if outlastsAutomaticRetries {
+            let beforeRetry = try store.questionReceipts(conversation: conversation, agent: "codex")
+            precondition(beforeRetry.last?.state == .uncertain)
+            transport.emit(#"{"kind":"done","text":"end_turn"}"#, from: 0)
+            model.newConversation()
+            precondition(model.conversationID != conversation && model.questionReceipts.isEmpty)
+            precondition(model.restore(conversation))
+            precondition(model.questionReceipts.last?.state == .written && model.questionReceipts.last?.persistence == .failed)
+            model.retryQuestionReceipt("retry")
+            precondition(model.questionReceipts.last?.persistence == .saving)
+            model.retryQuestionReceipt("retry")
+        }
+        for _ in 0..<60 {
+            if model.questionReceipts.last?.persistence == .saved { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let persisted = try store.questionReceipts(conversation: conversation, agent: "codex")
+        precondition(model.questionReceipts.last?.persistence == .saved && persisted.last?.state == .written)
+        precondition(transport.sent.count == 2)
+        if outlastsAutomaticRetries {
+            print("Perguntas nativas: 4 s sem SQLite, confirmação preservada ao voltar ao histórico e recibo salvo manualmente sem reenvio.")
+        } else {
+            print("Perguntas nativas: falha curta de armazenamento preserva a confirmação e retenta apenas o recibo.")
+        }
+    }
+
+    @MainActor
+    static func verifyNativeQuestions() throws {
+        struct Contract: Decodable {
+            struct Invalid: Decodable { let values: [String: String] }
+            let request: ChatQuestionRequest
+            let response: ChatQuestionResponse
+            let cases: [Invalid]
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: "apps/macos/tests/Presentation/Contracts/question-v1.json"))
+        let contract = try JSONDecoder().decode(Contract.self, from: data)
+        precondition(contract.request.response(contract.response.values, turn: "turn") == contract.response)
+        precondition(contract.request.response(contract.response.values, turn: "old-turn") == nil)
+        precondition(contract.cases.allSatisfy { contract.request.response($0.values, turn: "turn") == nil })
+        let codexFixture = try Data(contentsOf: URL(fileURLWithPath: "apps/macos/tests/Presentation/Contracts/codex-question-v1.json"))
+        struct CodexContract: Decodable {
+            let request: ChatQuestionRequest
+            let response: ChatQuestionResponse
+        }
+        let codex = try JSONDecoder().decode(CodexContract.self, from: codexFixture)
+        precondition(codex.request.response(codex.response.values, turn: codex.response.turn) == codex.response)
+        precondition(codex.request.response(["format": "Resumo em tópicos"], turn: codex.response.turn) == nil)
+        let optionalObservation = ChatQuestionRequest(version: 1, id: "observation", turn: "turn", fields: [
+            .init(id: "format", header: "Formato", prompt: "Qual formato?",
+                  options: [.init(label: "Curto", description: "")], custom: true),
+            .init(id: "note", header: "Observação", prompt: "Qual detalhe?", options: [], custom: true,
+                  optional: true, hideWhenOtherSelectedFor: "format"),
+        ], timeout: 120)
+        let preset = ["format": "Curto"]
+        let drafts = ["format": "Em tópicos", "note": "Inclua as decisões"]
+        precondition(optionalObservation.response(preset, turn: "turn")?.values == preset)
+        precondition(optionalObservation.visibleFields(otherSelections: ["format"]).map(\.id) == ["format"])
+        let custom = optionalObservation.visibleAnswers(selections: preset, drafts: drafts, otherSelections: ["format"])
+        precondition(optionalObservation.response(custom, turn: "turn")?.values == ["format": "Em tópicos"])
+        let restored = optionalObservation.visibleAnswers(selections: preset, drafts: drafts, otherSelections: [])
+        precondition(restored == ["format": "Curto", "note": "Inclua as decisões"])
+        let blank = optionalObservation.visibleAnswers(selections: preset, drafts: ["note": " \n"], otherSelections: [])
+        precondition(blank == preset)
+        let ready = #"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"codex-app-server:q","nativeQuestions":true}"#
+        let payload = String(decoding: try JSONEncoder().encode(contract.request), as: UTF8.self)
+        let question = #"{"kind":"question","question":"# + payload + "}"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ChatHistoryStore(databaseURL: directory.appendingPathComponent("test.sqlite3"))
+        let target = ConversationTarget.free(.codex)
+
+        for scenario in ["written", "withdrawn", "expired", "disconnect", "write-error", "reserve-error"] {
+            let transport = TransportFixture()
+            let database = scenario == "reserve-error" ? ChatHistoryStore(databaseURL: URL(fileURLWithPath: "/dev/null/db")) : store
+            let model = ConversationViewModel(history: database, transport: transport, recoveryDelays: [])
+            model.activate(target)
+            transport.emit(ready, from: 0)
+            precondition(model.send("Abra as perguntas", userInitiated: true) != nil)
+            transport.emit(#"{"kind":"accepted","turnId":"turn"}"#, from: 0)
+            transport.emit(question, from: 0)
+            precondition(model.question == contract.request)
+            if scenario == "withdrawn" || scenario == "expired" {
+                transport.emit("{\"kind\":\"questionResult\",\"request\":\"test-question\",\"text\":\"\(scenario)\"}", from: 0)
+            }
+            if scenario == "write-error" { transport.sendError = CocoaError(.fileWriteUnknown) }
+            model.answerQuestion(contract.request.id, values: contract.response.values)
+            model.answerQuestion(contract.request.id, values: contract.response.values)
+            if ["reserve-error", "withdrawn", "expired", "write-error"].contains(scenario) {
+                precondition(transport.sent.count == 1)
+            } else {
+                precondition(transport.sent.count == 2)
+                let frame = try JSONSerialization.jsonObject(with: transport.sent[1]) as? [String: Any]
+                precondition(frame?["text"] == nil && frame?["intent"] == nil && frame?["questionResponse"] != nil)
+            }
+            if scenario == "written" {
+                transport.emit(#"{"kind":"questionResult","request":"test-question","text":"written"}"#, from: 0)
+                precondition(model.questionReceipts.last?.state == .written)
+            }
+            if scenario == "disconnect" || scenario == "write-error" {
+                if scenario == "disconnect" { transport.end("queda", from: 0) }
+                let reloadedTransport = TransportFixture()
+                let reloaded = ConversationViewModel(history: store, transport: reloadedTransport)
+                reloaded.activate(target, restoreLatest: false)
+                precondition(reloaded.restore(model.conversationID))
+                precondition(reloaded.questionReceipts.last?.state == .uncertain)
+                reloaded.answerQuestion(contract.request.id, values: contract.response.values)
+                precondition(reloadedTransport.sent.isEmpty)
+            }
+            model.activate(nil)
+        }
+        print("Perguntas nativas: contrato idêntico, reserva persistida, limites e retomada sem reenvio.")
+    }
+
+    @MainActor
     static func verifyComposerAlternativeDelivery() throws {
         let fixture = TransportFixture()
         let model = ConversationViewModel(transport: fixture)
         model.activate(.free(.codex))
         fixture.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"codex-app-server:sa","canSteer":true}"#, from: 0)
         precondition(model.send("Primeiro turno", userInitiated: true) != nil)
+        precondition(model.activityLabel == nil)
+        fixture.emit(#"{"kind":"tool","tool":{"toolCallId":"command","title":"Executar comando","status":"in_progress"}}"#, from: 0)
+        precondition(model.activityLabel == nil)
         fixture.emit(#"{"kind":"accepted","turnId":"t1"}"#, from: 0)
         model.updateDraft("Oriente com um exemplo curto")
         model.steerDraft()
@@ -56,6 +183,7 @@ struct ConversationRegression {
         precondition(model.draft.isEmpty && model.status == .waiting)
         model.updateDraft("Envie depois da parada")
         model.stopAndSendDraft()
+        precondition(model.activityLabel == "Interrompendo resposta…")
         let stop = try JSONSerialization.jsonObject(with: fixture.sent[2]) as! [String: Any]
         precondition(fixture.sent.count == 3 && stop["cancel"] as? Bool == true)
         fixture.emit(#"{"kind":"done","text":"cancelled"}"#, from: 0)

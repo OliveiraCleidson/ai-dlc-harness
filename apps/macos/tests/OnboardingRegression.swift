@@ -96,15 +96,19 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     let kiroChecks = probe.appendingPathComponent("kiro-checks")
     let slowAgentStarted = probe.appendingPathComponent("slow-agent-started")
     let slowAgentReleased = probe.appendingPathComponent("release-slow-agent")
+    let codexQuestionContract = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent("apps/macos/tests/Presentation/Contracts/codex-question-v1.json")
     func launch(onboarding: Bool, excluding: Set<pid_t>) throws -> NSRunningApplication {
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         launcher.arguments = [
             "-n", "-F", "--env", "PATH=\(fixturePath):/usr/bin:/bin",
             "--env", "AIDLC_TEST_DISCOVERY_DIR=\(probe.path)",
+            "--env", "AIDLC_TEST_CODEX_QUESTION_CONTRACT=\(codexQuestionContract.path)",
             "--env", "AIDLC_TEST_DATABASE=\(database.path)",
             "--env", "AIDLC_TEST_LEGACY_ENTRY=\(workflow ? 0 : 1)",
             "--env", "AIDLC_PREVIEW_ONBOARDING=\(identityAudit ? 1 : 0)",
+            "--env", "AIDLC_NATIVE_QUESTIONS=\(codexMode == "codex-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_IMPORT_REVIEW=\(importProject ? 1 : 0)",
             "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
@@ -120,7 +124,13 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
     }
     var app = try launch(onboarding: true, excluding: existing)
-    defer { app.forceTerminate() }
+    defer {
+        let pid = app.processIdentifier
+        app.forceTerminate()
+        _ = try? wait("encerramento da instância de teste", seconds: 5) {
+            app.isTerminated || (kill(pid, 0) == -1 && errno == ESRCH) ? true : nil
+        }
+    }
     var element = AXUIElementCreateApplication(app.processIdentifier)
     _ = app.activate()
     func windows() -> [AXUIElement] {
@@ -610,7 +620,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             }
         }
 
-        let window = try wait("janela do shell") { children(element, kAXWindowsAttribute).first }
+        let window = try wait("janela do shell") { windows().first }
         try resize(window, to: CGSize(width: 1200, height: 710))
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         _ = try wait("atalho do painel de artefatos") { locate("workspace-artifacts-divider") }
@@ -1617,7 +1627,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             throw RegressionFailure(message: "O relatório executou script ou carregou CSS acima da pasta do relatório.")
         }
         try press("workspace-tab-main")
-        let window = try wait("janela do projeto") { children(element, kAXWindowsAttribute).first }
+        let window = try wait("janela do projeto") { windows().first }
         try resize(window, to: CGSize(width: 460, height: 560))
         try press("project-documents-toggle")
         _ = try wait("fluxo em janela estreita") { locate("Inception · Workflow Planning · Ready to proceed") }
@@ -1705,7 +1715,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Começar conversa")
         try press("Chat livre", didAct: { locate("Conversa pronta") != nil })
         _ = try wait("sessão Codex") { locate("Conversa pronta") }
-        let chatWindow = try wait("janela do chat Codex") { children(element, kAXWindowsAttribute).first }
+        let chatWindow = try wait("janela do chat Codex") { windows().first }
         func windowSize(_ window: AXUIElement) -> CGSize? {
             guard let value = attribute(window, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
             var size = CGSize.zero
@@ -1723,8 +1733,14 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let request = fixture ? "Gere um PNG" : "Gere um PNG quadrado simples com um círculo azul sobre fundo branco. Use a ferramenta nativa image_gen, sem scripts, sem SVG, e responda ao final apenas IMAGEM_AX_OK."
         try enter(request, into: "chat-composer")
         pressReturn()
-        _ = try wait("geração de imagem na trilha enquanto ocorre", seconds: fixture ? 20 : 85) { locate("Gerar imagem") }
         if fixture {
+            let collapsed = try wait("trilha recolhida enquanto o Codex trabalha") { locate("chat-activity-details") }
+            _ = try wait("contador na trilha do turno") { locate("chat-activity-elapsed") }
+            guard attribute(collapsed, kAXValueAttribute) as? String == "Recolhida",
+                  locate("chat-tool-command") == nil, locate("Preparando o PNG.") == nil,
+                  locate("chat-session-status") == nil else {
+                throw RegressionFailure(message: "O turno mostrou comandos ou duplicou o progresso junto ao compositor.")
+            }
             let ring = try wait("90% de ocupação na conversa Codex") {
                 locate("chat-context-usage").flatMap { (attribute($0, kAXValueAttribute) as? String) == "90%, uso alto" ? $0 : nil }
             }
@@ -1732,8 +1748,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 throw RegressionFailure(message: "A janela de contexto ficou indisponível durante uma resposta.")
             }
             try press("chat-context-usage", didAct: { locate("chat-context-tokens") != nil })
-            _ = try wait("detalhe da janela de contexto") { locate("Uso alto") }
+            _ = try wait("detalhe da janela de contexto") { locate("chat-context-tokens") }
             pressKey(53)
+            try press("chat-activity-details", didAct: { locate("chat-tool-command") != nil })
             _ = try wait("comentário público enquanto ocorre") { locate("Preparando o PNG.") }
             _ = try wait("comando marcado como concluído enquanto o turno continua") {
                 locate("chat-tool-command").flatMap {
@@ -1760,9 +1777,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("prévia gerada na resposta", seconds: fixture ? 20 : 210) { locate("chat-artifact-open") }
         _ = try wait("resposta final após a imagem", seconds: 60) { locate("IMAGEM_AX_OK") }
         if fixture {
-            guard locate("chat-artifact-operation-open") == nil, locate("chat-tool-command") == nil else {
-                throw RegressionFailure(message: "O turno concluído não recolheu a atividade ou repetiu a imagem.")
+            guard locate("chat-artifact-operation-open") == nil, locate("chat-activity-elapsed") == nil else {
+                throw RegressionFailure(message: "O turno concluído manteve o contador ativo ou repetiu a imagem.")
             }
+            _ = try wait("trilha aberta pela pessoa continua visível ao concluir") { locate("chat-tool-command") }
+            try press("chat-activity-details", didAct: { locate("chat-tool-command") == nil })
+            _ = try wait("comando desaparece ao recolher a trilha") { locate("chat-tool-command") == nil ? true : nil }
             try press("chat-activity-details", didAct: { locate("chat-tool-command") != nil })
             _ = try wait("atividade pode ser reaberta") { locate("chat-tool-command") }
         }
@@ -1775,6 +1795,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("imagem fechada com Esc") { locate("Imagem gerada ampliada") == nil ? true : nil }
         if fixture {
             try press("chat-session-options", didAct: { locate("chat-model-search") != nil })
+            try enter("contexto estendido", into: "chat-model-search")
+            let longModel = try wait("nome longo encontrado no seletor") { locate("chat-model-long-name") }
+            guard let rawSize = attribute(longModel, kAXSizeAttribute), CFGetTypeID(rawSize) == AXValueGetTypeID() else {
+                throw RegressionFailure(message: "Não foi possível medir a linha de modelo.")
+            }
+            var size = CGSize.zero
+            guard AXValueGetValue(rawSize as! AXValue, .cgSize, &size), size.height > 33 else {
+                throw RegressionFailure(message: "O seletor não abriu espaço vertical para o nome longo.")
+            }
             try enter("Raciocínio", into: "chat-model-search")
             _ = try wait("modelo da segunda página encontrado na busca") { locate("Codex Raciocínio") }
             pressReturn()
@@ -1844,6 +1873,39 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             throw RegressionFailure(message: "O Codex abriu outro contexto ao retomar a conversa.")
         }
         print("Codex \(codexMode): novo turno com o mesmo ID de sessão")
+        if fixture {
+            try enter("Exercite uma pergunta nativa", into: "chat-composer")
+            pressReturn()
+            _ = try wait("pergunta nativa do Codex") { locate("chat-question-review") }
+            let customField = "chat-question-field-format"
+            let otherOption = "chat-question-other-format"
+            guard locate(customField) == nil else {
+                throw RegressionFailure(message: "O campo personalizado apareceu antes de selecionar Outro.")
+            }
+            try enter("Inclua o resumo", into: "chat-question-field-notes")
+            try press(otherOption, didAct: { locate(customField) != nil })
+            _ = try wait("foco no campo Outro") {
+                locate(customField).flatMap { attribute($0, kAXFocusedAttribute) as? Bool == true ? $0 : nil }
+            }
+            guard let review = locate("chat-question-review"), attribute(review, kAXEnabledAttribute) as? Bool == false else {
+                throw RegressionFailure(message: "O formato Outro vazio habilitou a revisão.")
+            }
+            try enter("Resumo em tópicos", into: customField)
+            try press("Relatório curto", didAct: { locate(customField) == nil })
+            try press(otherOption, didAct: { locate(customField) != nil })
+            _ = try wait("rascunho preservado ao voltar para Outro") {
+                locate(customField).flatMap { attribute($0, kAXValueAttribute) as? String == "Resumo em tópicos" ? $0 : nil }
+            }
+            try press("chat-question-review", didAct: { locate("chat-question-submit") != nil })
+            try press("chat-question-submit", didAct: { locate("chat-question-submit") == nil })
+            _ = try wait("resultado após a resposta à pergunta nativa") { locate("PERGUNTA_NATIVA_AX_OK") }
+            let delivered = try String(contentsOf: probe.appendingPathComponent("native-question-response"), encoding: .utf8)
+            let stored = try sqlite("SELECT state FROM native_question_receipts;")
+            guard delivered == "1", stored == "written" else {
+                throw RegressionFailure(message: "A pergunta não gravou exatamente uma entrega no canal nativo.")
+            }
+            print("Codex fixture: opção Outro com foco e rascunho preservado, revisão e recibo único no histórico.")
+        }
         return
     }
 
@@ -1897,14 +1959,18 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     _ = try wait("comandos disponíveis após nova edição") {
         locate("chat-command-plan") != nil ? locate("chat-command-plan-release") : nil
     }
-    pressKey(124, modifiers: .maskCommand)
-    _ = try wait("cursor no fim do prefixo") {
-        guard let editor = locate("chat-composer"),
-              let selected = attribute(editor, kAXSelectedTextRangeAttribute),
-              CFGetTypeID(selected) == AXValueGetTypeID() else { return nil as AXUIElement? }
-        var range = CFRange()
-        return AXValueGetValue(selected as! AXValue, .cfRange, &range) && range.location == 2 && range.length == 0 ? editor : nil
+
+    func moveComposerCursorToEnd(of prefix: String) throws {
+        let editor = try wait("editor com o prefixo \(prefix)") {
+            locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String == prefix ? $0 : nil }
+        }
+        var end = CFRange(location: prefix.utf16.count, length: 0)
+        guard let range = AXValueCreate(.cfRange, &end),
+              AXUIElementSetAttributeValue(editor, kAXSelectedTextRangeAttribute as CFString, range) == .success else {
+            throw RegressionFailure(message: "Não foi possível posicionar o cursor no fim de \(prefix).")
+        }
     }
+    try moveComposerCursorToEnd(of: "/p")
     pressKey(125)
     pressReturn()
     do {
@@ -1915,19 +1981,44 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let draft = locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String }
         throw RegressionFailure(message: "Sugerir /plan-release e completar com Return gerou o rascunho \(String(reflecting: draft)).")
     }
-    pressKey(6, modifiers: .maskCommand)
-    _ = try wait("desfazer preserva o prefixo com duas sugestões") {
-        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/p" ? $0 : nil }
+
+    func undoComposerEdit(restoring prefix: String, after edit: String) throws {
+        let editor = try wait("editor disponível para desfazer \(edit)") { locate("chat-composer") }
+        guard AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+            throw RegressionFailure(message: "Não foi possível focar o editor para desfazer \(edit).")
+        }
+        _ = try wait("editor focado antes de desfazer \(edit)") {
+            attribute(editor, kAXFocusedAttribute) as? Bool == true ? editor : nil
+        }
+        let undo = try wait("Desfazer disponível no menu de edição", seconds: 5) {
+            guard let menuBar = attribute(element, kAXMenuBarAttribute),
+                  CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return nil as AXUIElement? }
+            let menuItems = children(menuBar as! AXUIElement).flatMap { children($0) }.flatMap { children($0) }
+            return menuItems.first {
+                (attribute($0, kAXMenuItemCmdCharAttribute) as? String)?.lowercased() == "z" &&
+                    (attribute($0, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue == 0 &&
+                    attribute($0, kAXEnabledAttribute) as? Bool == true
+            }
+        }
+        guard AXUIElementPerformAction(undo, kAXPressAction as CFString) == .success else {
+            throw RegressionFailure(message: "Não foi possível desfazer \(edit) pelo menu de edição.")
+        }
+        do {
+            _ = try wait("desfazer restaura o prefixo após \(edit)", seconds: 5) {
+                attribute(editor, kAXValueAttribute) as? String == prefix ? editor : nil
+            }
+        } catch {
+            let value = attribute(editor, kAXValueAttribute) as? String
+            throw RegressionFailure(message: "Rascunho após desfazer \(edit): \(String(reflecting: value)), esperado \(prefix).")
+        }
     }
+    try undoComposerEdit(restoring: "/p", after: "Return")
     pressKey(48)
     _ = try wait("Tab completa comando sem enviar") {
         locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
     }
-    pressKey(6, modifiers: .maskCommand)
-    _ = try wait("desfazer restaura o texto anterior ao Tab") {
-        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/p" ? $0 : nil }
-    }
-    pressKey(124, modifiers: .maskCommand)
+    try undoComposerEdit(restoring: "/p", after: "Tab")
+    try moveComposerCursorToEnd(of: "/p")
     pressKey(37)
     _ = try wait("prefixo digitado antes do clique") {
         locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/pl" ? $0 : nil }
@@ -1943,15 +2034,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     _ = try wait("foco volta ao compositor após clicar na sugestão") {
         locate("chat-composer").flatMap { attribute($0, kAXFocusedAttribute) as? Bool == true ? $0 : nil }
     }
-    pressKey(6, modifiers: .maskCommand)
-    do {
-        _ = try wait("desfazer restaura o texto antes de clicar na sugestão", seconds: 5) {
-            locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/pl" ? $0 : nil }
-        }
-    } catch {
-        let value = locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String }
-        throw RegressionFailure(message: "\(error.localizedDescription). Valor: \(value ?? "indisponível")")
-    }
+    try undoComposerEdit(restoring: "/pl", after: "clicar na sugestão")
     try enter("", into: "chat-composer")
 
     let checkCount = (try String(contentsOf: kiroChecks, encoding: .utf8)).split(separator: "\n").count

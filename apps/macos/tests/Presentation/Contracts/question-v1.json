@@ -1,0 +1,34 @@
+{
+  "request": {
+    "version": 1,
+    "id": "test-question",
+    "turn": "turn",
+    "timeout": 120,
+    "fields": [
+      {
+        "id": "format",
+        "header": "Formato",
+        "prompt": "Qual formato devemos usar?",
+        "options": [{"label": "Curto", "description": "Duas seções"}, {"label": "Completo", "description": "Quatro seções"}],
+        "custom": false
+      },
+      {
+        "id": "notes",
+        "header": "Observação",
+        "prompt": "O que devemos incluir?",
+        "options": [],
+        "custom": true
+      }
+    ]
+  },
+  "response": {
+    "version": 1, "id": "test-question", "turn": "turn",
+    "values": {"format": "Curto", "notes": "Resumo"}
+  },
+  "cases": [
+    {"name": "opção desconhecida", "values": {"format": "Fora", "notes": "Resumo"}},
+    {"name": "campo ausente", "values": {"format": "Curto"}},
+    {"name": "campo extra", "values": {"format": "Curto", "notes": "Resumo", "extra": "Novo"}},
+    {"name": "texto vazio", "values": {"format": "Curto", "notes": " "}}
+  ]
+}

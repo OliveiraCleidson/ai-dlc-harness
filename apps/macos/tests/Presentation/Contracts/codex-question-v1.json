@@ -1,0 +1,33 @@
+{
+  "request": {
+    "version": 1,
+    "id": "native-question",
+    "turn": "turn",
+    "timeout": 120,
+    "fields": [
+      {
+        "id": "format",
+        "header": "Formato",
+        "prompt": "Qual formato você prefere?",
+        "options": [
+          {"label": "Relatório curto", "description": "Duas seções"},
+          {"label": "Relatório completo", "description": "Quatro seções"}
+        ],
+        "custom": true
+      },
+      {
+        "id": "notes",
+        "header": "Observação",
+        "prompt": "Qual detalhe devemos incluir?",
+        "options": [],
+        "custom": true
+      }
+    ]
+  },
+  "response": {
+    "version": 1,
+    "id": "native-question",
+    "turn": "turn",
+    "values": {"format": "Resumo em tópicos", "notes": "Inclua o resumo"}
+  }
+}

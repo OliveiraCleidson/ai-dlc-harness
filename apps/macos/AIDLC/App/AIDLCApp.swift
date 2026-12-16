@@ -7,6 +7,11 @@ struct AIDLCApp: App {
     var body: some Scene {
         WindowGroup("AI DLC") {
             JourneyView()
+                .environment(\.copyChatText, { text in
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                })
+                .environment(\.loadChatImage, loadCachedChatImage)
                 .background(FillScreenOnOpen())
         }
         .commands { WorkspaceMenuCommands() }

@@ -96,13 +96,7 @@ struct ConversationWorkspace: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 if let agent {
-                    Image("agent-\(agent.rawValue)")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 12, height: 12)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    AgentBrandMark(agent: agent, size: 12)
                     let scope: String = switch session.target {
                     case .project: "AI-DLC"
                     default: "Chat livre"

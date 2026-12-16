@@ -61,6 +61,7 @@ type acpConnection struct {
 	inbox             chan rpcMessage
 	nextID            int
 	native            bool
+	nativeForms       bool
 	readErr           error // read after inbox has closed
 	artifactDir       string
 	artifactWorkspace string
@@ -233,8 +234,12 @@ func (connection *acpConnection) exchange(ctx context.Context, method string, pa
 
 func (connection *acpConnection) initialize(ctx context.Context) (initializedAgent, error) {
 	var result initializedAgent
+	capabilities := map[string]any{}
+	if nativeACPForms() {
+		capabilities["elicitation"] = map[string]any{"form": struct{}{}}
+	}
 	params := map[string]any{
-		"protocolVersion": 1, "clientCapabilities": struct{}{},
+		"protocolVersion": 1, "clientCapabilities": capabilities,
 		"clientInfo": map[string]string{"name": "aidlc-interface", "version": "0.1.0"},
 	}
 	if err := connection.call(ctx, "initialize", params, &result, nil); err != nil {
@@ -243,6 +248,7 @@ func (connection *acpConnection) initialize(ctx context.Context) (initializedAge
 	if result.ProtocolVersion != 1 {
 		return result, fmt.Errorf("versão ACP incompatível: %d", result.ProtocolVersion)
 	}
+	connection.nativeForms = nativeACPForms()
 	return result, nil
 }
 

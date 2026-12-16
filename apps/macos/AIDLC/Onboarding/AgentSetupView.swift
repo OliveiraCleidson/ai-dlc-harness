@@ -131,12 +131,7 @@ struct AgentSetupView: View {
                 discovery.clearInstallNotice()
             } label: {
                 HStack(spacing: 10) {
-                    Image("agent-\(agent.rawValue)")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 23, height: 23)
-                        .foregroundStyle(agent.color)
+                    AgentBrandMark(agent: agent, size: 23)
                         .frame(width: 42, height: 42)
                         .background(agent.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityHidden(true)
@@ -239,6 +234,24 @@ struct AgentSetupView: View {
     }
 
 
+}
+
+struct AgentBrandMark: View {
+    let agent: SetupAgent
+    let size: CGFloat
+
+    var body: some View {
+        let original = agent == .antigravity || agent == .kiro
+        Image("agent-\(agent.rawValue)")
+            .renderingMode(original ? .original : .template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(agent == .claude ? Color(red: 217.0 / 255, green: 119.0 / 255, blue: 87.0 / 255) :
+                Color(nsColor: .labelColor))
+            .clipShape(RoundedRectangle(cornerRadius: agent == .kiro ? size * 0.2 : 0))
+            .accessibilityHidden(true)
+    }
 }
 
 private extension SetupAgent {

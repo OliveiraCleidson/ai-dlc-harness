@@ -22,6 +22,10 @@ portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
 import_review = False
 plan_review = False
+pending_question_turn = None
+question_count = 0
+question_contract_path = os.environ.get("AIDLC_TEST_CODEX_QUESTION_CONTRACT")
+question_contract = json.loads(Path(question_contract_path).read_text()) if question_contract_path else None
 model_state = probe / "codex-context-model"
 context_turn = probe / "codex-context-turn"
 
@@ -98,7 +102,17 @@ for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
     params = request.get("params", {})
-    if method == "initialize":
+    if question_contract and request.get("id") == question_contract["request"]["id"]:
+        assert pending_question_turn is not None and question_count == 0
+        assert request["result"] == {"answers": {
+            field: {"answers": [value]} for field, value in question_contract["response"]["values"].items()
+        }}
+        question_count += 1
+        (probe / "native-question-response").write_text(str(question_count))
+        text(pending_question_turn, "question-final", "final_answer", "PERGUNTA_NATIVA_AX_OK")
+        notify("turn/completed", turn={"id": pending_question_turn, "status": "completed"})
+        pending_question_turn = None
+    elif method == "initialize":
         reply(request, userAgent="codex-app-server-fixture")
     elif method == "thread/start":
         workspace = Path(params["cwd"])
@@ -141,6 +155,7 @@ for line in sys.stdin:
                          "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                          "serviceTiers": [{"id": "priority", "name": "Fast", "description": "Velocidade adicional"}]}
             additional = [{"model": f"extra-{i}", "displayName": f"Modelo auxiliar {i}"} for i in range(1, 7)]
+            additional.append({"model": "long-name", "displayName": "Modelo de contexto estendido para análise de documentos e revisão de arquitetura distribuída"})
             reply(request, data=[reasoning, *additional])
         else:
             reply(request, data=[{"model": "fixture-model", "displayName": "Codex Fixture", "defaultReasoningEffort": "medium",
@@ -156,6 +171,18 @@ for line in sys.stdin:
         if artifact_stage or "Esta sessão auxilia em leitura" in prompt:
             assert params["sandboxPolicy"]["type"] == "externalSandbox"
         reply(request, turn={"id": turn})
+        if prompt == "Exercite uma pergunta nativa":
+            assert question_contract is not None
+            question = question_contract["request"]
+            pending_question_turn = turn
+            emit(id=question["id"], method="item/tool/requestUserInput",
+                 params={"threadId": conversation, "turnId": turn, "itemId": "form", "isBlocking": True,
+                         "questions": [
+                             {"id": field["id"], "header": field["header"], "question": field["prompt"],
+                              "isOther": field["custom"], "options": field["options"]}
+                             for field in question["fields"]
+                         ]})
+            continue
         if plan_review:
             assert "Revisão do plano de Construction" in prompt and not (workspace / "aidlc-docs").exists()
             context = json.loads(prompt.split("Conversa em JSON:\n", 1)[1])

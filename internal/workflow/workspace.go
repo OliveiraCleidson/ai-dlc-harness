@@ -307,6 +307,30 @@ func ReadProjectFile(workspace, relative string) (ProjectFile, error) {
 	return ProjectFile{relative, mediaType, data}, nil
 }
 
+// PreviewProjectText returns a bounded text file for inert presentation in a conversation.
+func PreviewProjectText(workspace, relative string) (ProjectFile, error) {
+	name, err := projectPath(relative, false)
+	if err != nil {
+		return ProjectFile{}, err
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".md", ".markdown", ".txt", ".html", ".htm", ".mmd", ".mermaid", ".excalidraw", ".json", ".yaml", ".yml":
+	default:
+		return ProjectFile{}, errors.New("tipo de arquivo sem prévia de texto")
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return ProjectFile{}, err
+	}
+	defer root.Close()
+	data, _, err := readProjectRegular(root, name, 16*1024)
+	if err != nil {
+		return ProjectFile{}, err
+	}
+	return ProjectFile{relative, "text/plain; charset=utf-8", data}, nil
+}
+
 func readProjectRegular(root *os.Root, name string, maximum int64) ([]byte, os.FileMode, error) {
 	initial, err := root.Lstat(name)
 	if err != nil {

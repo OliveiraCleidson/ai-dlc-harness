@@ -1,0 +1,88 @@
+name: Affected checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select affected suites
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 scripts/check.py --base "$BASE_SHA" --json > "$RUNNER_TEMP/aidlc-checks.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "aidlc-checks.json").read_text())
+          layers = plan["layers"]
+          macos = any(layers[name] for name in ("go", "swift", "cli", "build", "presentation"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"macos={str(macos).lower()}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("### Affected suites\n", file=summary)
+              for suite, paths in plan["reasons"].items():
+                  print(f"- **{suite}** ({len(paths)} changed paths)", file=summary)
+              if not plan["reasons"]:
+                  print("No regression suites selected.", file=summary)
+              if layers["gui"] or layers["presentation-gui"]:
+                  print("\nGUI scenarios require an interactive macOS session. Run the selected GUI layer locally.", file=summary)
+          if layers["selector"]:
+              subprocess.run(["python3", "scripts/test_check.py"], check=True)
+          PY
+
+  macos:
+    needs: select
+    if: needs.select.outputs.macos == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Run affected checks in macOS
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 scripts/check.py --base "$BASE_SHA" --layer go --layer swift --layer cli --layer build --layer presentation
+
+  result:
+    name: Affected headless checks
+    if: always()
+    needs: [select, macos]
+    runs-on: ubuntu-latest
+    env:
+      SELECTION_RESULT: ${{ needs.select.result }}
+      MACOS_REQUIRED: ${{ needs.select.outputs.macos }}
+      MACOS_RESULT: ${{ needs.macos.result }}
+    steps:
+      - name: Check the selected jobs completed
+        run: |
+          test "$SELECTION_RESULT" = success
+          if [ "$MACOS_REQUIRED" = true ]; then
+            test "$MACOS_RESULT" = success
+          fi

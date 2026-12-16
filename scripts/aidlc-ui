@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+project=apps/macos/AIDLC.xcodeproj
+build=.build/presentation-lab
+bundle=$build/Build/Products/Debug/PresentationLab.app
+mkdir -p "$build"
+set +e
+python3 - "$project" "$build" <<'PYBUILD'
+import fcntl
+import platform
+import subprocess
+import sys
+import time
+
+project, build = sys.argv[1:]
+with open(f"{build}/build.lock", "a") as lock:
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                print("Presentation Lab build lock timed out", file=sys.stderr)
+                sys.exit(4)
+            time.sleep(0.1)
+    try:
+        subprocess.run(["xcodebuild", "-project", project, "-scheme", "PresentationLab", "-configuration", "Debug",
+                        "-destination", f"platform=macOS,arch={platform.machine()}", "-derivedDataPath", build,
+                        "-quiet", "build"], stdout=sys.stderr, check=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        sys.exit(4)
+    except subprocess.CalledProcessError:
+        sys.exit(3)
+PYBUILD
+build_status=$?
+set -e
+[ "$build_status" -eq 0 ] || exit "$build_status"
+
+case "${1:-}" in
+    capture|test|diff|mcp)
+        AIDLC_LAB_REVISION=$(git rev-parse --verify HEAD 2>/dev/null || true)
+        AIDLC_LAB_DIRTY=0
+        if [ -n "$(git status --porcelain 2>/dev/null)" ]; then AIDLC_LAB_DIRTY=1; fi
+        AIDLC_LAB_XCODE=$(xcodebuild -version | tr '\n' ' ')
+        export AIDLC_LAB_REVISION AIDLC_LAB_DIRTY AIDLC_LAB_XCODE
+        ;;
+esac
+
+if [ "${1:-}" = preview ]; then
+    shift
+    exec open -n "$bundle" --args --preview "$@"
+fi
+if [ "${1:-}" = mcp ] && [ "$#" -eq 1 ]; then
+    exec python3 scripts/presentation_mcp.py "$PWD/$bundle/Contents/MacOS/PresentationLab"
+fi
+exec "$bundle/Contents/MacOS/PresentationLab" "$@"

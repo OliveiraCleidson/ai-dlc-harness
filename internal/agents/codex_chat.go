@@ -19,6 +19,8 @@ import (
 
 const codexResumePrefix = "codex-app-server:"
 
+func nativeCodexQuestions() bool { return os.Getenv("AIDLC_NATIVE_QUESTIONS") == "1" }
+
 func startCodex(ctx context.Context, env []string, executable string) (*acpConnection, error) {
 	directory := os.TempDir()
 	if project, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession); ok {
@@ -32,7 +34,7 @@ func startCodex(ctx context.Context, env []string, executable string) (*acpConne
 	defer cancel()
 	if err := connection.call(startup, "initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "aidlc-interface", "title": "AI DLC", "version": "0.1.0"},
-		"capabilities": map[string]any{"optOutNotificationMethods": []string{"item/reasoning/textDelta"}},
+		"capabilities": map[string]any{"optOutNotificationMethods": []string{"item/reasoning/textDelta"}, "experimentalApi": nativeCodexQuestions()},
 	}, nil, nil); err != nil {
 		connection.close()
 		return nil, err
@@ -138,6 +140,7 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	imageInput := canAttach(settings.model.Current)
 	ready.CanAttachImage = &imageInput
 	ready.CanSteer = true
+	ready.NativeQuestions = nativeCodexQuestions()
 	for _, skill := range skills {
 		ready.Skills = append(ready.Skills, slashCommand{Name: skill.Name, Description: skill.Description})
 	}
@@ -168,6 +171,9 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		}
 		if command.err != nil {
 			return command.err
+		}
+		if command.QuestionResponse != nil {
+			continue
 		}
 		if command.SteerTurn != "" {
 			if err := encoder.Encode(ChatEvent{Kind: "steerResult", Request: command.DeliveryRequest, Text: "O turno que receberia a orientação já terminou."}); err != nil {
@@ -231,7 +237,7 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 			turn := codexTurn{connection: connection, output: encoder, threadID: thread.Thread.ID,
 				phases: make(map[string]string), permissions: make(map[string]codexPermission),
 				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox, contextUsage: &usage,
-				imageInputs: images, skills: skills, selectedSkills: command.Skills}
+				nativeQuestions: ready.NativeQuestions, imageInputs: images, skills: skills, selectedSkills: command.Skills}
 			if err := turn.run(ctx, settings, text, &commands); err != nil {
 				return fmt.Errorf("turno do Codex: %w", err)
 			}
@@ -343,6 +349,9 @@ type codexTurn struct {
 	confirmedTurn       string
 	steerRPC            json.RawMessage
 	steerRequest        string
+	nativeQuestions     bool
+	pendingQuestion     *pendingNativeQuestion
+	questionRPCs        map[string]struct{}
 }
 
 func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) error {
@@ -353,6 +362,7 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 	defer cancel()
 	cancelWrite := context.AfterFunc(ctx, func() { _ = turn.connection.stdin.Close() })
 	defer cancelWrite()
+	defer turn.takeQuestion()
 	blocks := append([]map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}, codexSkillInputs(turn.selectedSkills, turn.skills)...)
 	for _, image := range turn.imageInputs {
 		blocks = append(blocks, map[string]any{"type": image["type"], "path": image["path"]})
@@ -390,7 +400,15 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 			}
 			interruptDeadline = time.After(12 * time.Second)
 		}
+		var questionDeadline <-chan time.Time
+		if turn.pendingQuestion != nil {
+			questionDeadline = turn.pendingQuestion.timer.C
+		}
 		select {
+		case <-questionDeadline:
+			if err := turn.closeQuestion("expired", true); err != nil {
+				return err
+			}
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return ErrTurnTimeout
@@ -460,6 +478,9 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 			if !ok {
 				commands.input = nil
 				canAsk = false
+				if err := turn.closeQuestion("withdrawn", true); err != nil {
+					return err
+				}
 				for token := range turn.permissions {
 					if err := turn.answer(token, "cancel"); err != nil {
 						return err
@@ -471,12 +492,19 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 				return command.err
 			}
 			switch {
+			case command.QuestionResponse != nil:
+				if err := turn.answerQuestion(*command.QuestionResponse); err != nil {
+					return err
+				}
 			case command.SteerTurn != "":
 				if err := turn.steer(ctx, command); err != nil {
 					return err
 				}
 			case command.Cancel:
 				turn.cancelled = true
+				if err := turn.closeQuestion("withdrawn", true); err != nil {
+					return err
+				}
 				for token := range turn.permissions {
 					if err := turn.answer(token, "cancel"); err != nil {
 						return err
@@ -500,7 +528,7 @@ func (turn *codexTurn) steer(ctx context.Context, command chatCommand) error {
 		return turn.output.Encode(ChatEvent{Kind: "steerResult", Request: command.DeliveryRequest, Text: text})
 	}
 	if command.DeliveryRequest == "" || command.SteerTurn != turn.confirmedTurn || turn.confirmedTurn == "" ||
-		turn.cancelled || len(turn.permissions) != 0 || len(turn.steerRPC) != 0 || strings.TrimSpace(command.Text) == "" ||
+		turn.cancelled || turn.pendingQuestion != nil || len(turn.permissions) != 0 || len(turn.steerRPC) != 0 || strings.TrimSpace(command.Text) == "" ||
 		len(command.Images) != 0 || command.Intent != nil {
 		return refuse("O turno atual não pode receber esta orientação.")
 	}
@@ -540,6 +568,12 @@ func (turn *codexTurn) setID(id string) {
 }
 
 func (turn *codexTurn) request(msg rpcMessage, canAsk bool) error {
+	if msg.Method == "item/tool/requestUserInput" {
+		if _, seen := turn.questionRPCs[string(msg.ID)]; seen {
+			return nil
+		}
+		return turn.openQuestion(msg, canAsk)
+	}
 	if msg.Method != "item/commandExecution/requestApproval" && msg.Method != "item/fileChange/requestApproval" {
 		return turn.connection.replyUnhandled(msg)
 	}
@@ -664,7 +698,7 @@ func (turn *codexTurn) notification(msg rpcMessage) (bool, error) {
 				return false, turn.output.Encode(ChatEvent{Kind: "permissionResolved", Request: token})
 			}
 		}
-		return false, nil
+		return false, turn.questionResolved(msg)
 	}
 	eventID := event.TurnID
 	if eventID == "" {
@@ -689,6 +723,9 @@ func (turn *codexTurn) notification(msg rpcMessage) (bool, error) {
 		case "completed":
 		default:
 			status, detail = "failed", "O Codex terminou o turno com erro."
+		}
+		if err := turn.closeQuestion("withdrawn", false); err != nil {
+			return true, err
 		}
 		return true, turn.output.Encode(ChatEvent{Kind: "done", Text: status, Detail: detail})
 	case "item/agentMessage/delta":
