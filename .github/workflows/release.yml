@@ -1,0 +1,94 @@
+name: Release macOS app
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      AIDLC_RELEASE_TAG: ${{ github.ref_name }}
+      MACOS_SIGNING_ENABLED: ${{ vars.MACOS_SIGNING_ENABLED }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go checks
+        run: |
+          go test -race ./...
+          go vet ./...
+
+      - name: Package ad hoc build
+        if: vars.MACOS_SIGNING_ENABLED != 'true'
+        run: apps/macos/package-release.sh
+
+      - name: Sign, notarize, and package
+        if: vars.MACOS_SIGNING_ENABLED == 'true'
+        env:
+          MACOS_DEVELOPER_ID: ${{ vars.MACOS_DEVELOPER_ID }}
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_APP_PASSWORD: ${{ secrets.MACOS_NOTARY_APP_PASSWORD }}
+          MACOS_NOTARY_TEAM_ID: ${{ vars.MACOS_NOTARY_TEAM_ID }}
+        run: |
+          : "${MACOS_DEVELOPER_ID:?}" "${MACOS_CERTIFICATE_BASE64:?}" "${MACOS_CERTIFICATE_PASSWORD:?}"
+          : "${MACOS_NOTARY_APPLE_ID:?}" "${MACOS_NOTARY_APP_PASSWORD:?}" "${MACOS_NOTARY_TEAM_ID:?}"
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/aidlc-signing.XXXXXX")
+          export MACOS_NOTARY_KEYCHAIN="$signing_dir/release.keychain-db"
+          export MACOS_NOTARY_PROFILE=aidlc-release
+          trap 'security delete-keychain "$MACOS_NOTARY_KEYCHAIN" || true; rm -rf "$signing_dir"' EXIT
+
+          keychain_password=$(openssl rand -hex 32)
+          printf '::add-mask::%s\n' "$keychain_password"
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$signing_dir/certificate.p12"
+          security create-keychain -p "$keychain_password" "$MACOS_NOTARY_KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$MACOS_NOTARY_KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$MACOS_NOTARY_KEYCHAIN"
+          security import "$signing_dir/certificate.p12" -k "$MACOS_NOTARY_KEYCHAIN" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$MACOS_NOTARY_KEYCHAIN"
+          security list-keychains -d user -s "$MACOS_NOTARY_KEYCHAIN"
+          xcrun notarytool store-credentials "$MACOS_NOTARY_PROFILE" --keychain "$MACOS_NOTARY_KEYCHAIN" \
+            --apple-id "$MACOS_NOTARY_APPLE_ID" --password "$MACOS_NOTARY_APP_PASSWORD" --team-id "$MACOS_NOTARY_TEAM_ID"
+          apps/macos/package-release.sh --distribute
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .build/distribution
+        run: |
+          package="AI-DLC-Harness-$AIDLC_RELEASE_TAG-macOS"
+          if [[ "$MACOS_SIGNING_ENABLED" == true ]]; then
+            notes="Universal macOS DMG for Apple silicon and Intel. Signed with Developer ID and notarized by Apple."
+          else
+            package="$package-adhoc"
+            notes="Universal macOS DMG for Apple silicon and Intel. This build has an ad hoc signature and lacks Apple notarization. Gatekeeper may block the downloaded app."
+          fi
+          dmg="$package.dmg"
+          shasum -a 256 -c "$dmg.sha256"
+
+          flags=()
+          if [[ "$AIDLC_RELEASE_TAG" == *-rc.* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$AIDLC_RELEASE_TAG" "$dmg" "$dmg.sha256" \
+            --verify-tag --title "AI-DLC Harness $AIDLC_RELEASE_TAG" \
+            --generate-notes --notes "$notes" "${flags[@]}"

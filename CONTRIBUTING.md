@@ -94,6 +94,26 @@ apps/macos/package-release.sh --distribute
 
 The script signs the bundled helper and app with Hardened Runtime, submits the DMG to Apple, and validates the attached notarization ticket before writing the package and checksum. On a target Mac running macOS 13 or later, open the DMG and drag **AI-DLC Harness** into **Applications**. Launch it from Applications and connect a supported agent CLI.
 
+## Publish on GitHub
+
+The [release workflow](.github/workflows/release.yml) builds a universal DMG and publishes it with its SHA-256 checksum when you push a tag such as `v0.3.0-rc.1` or `v0.3.0`. The numeric version must match `MARKETING_VERSION` in the Xcode project. Candidate tags publish as GitHub pre-releases. Follow the [release skill](.agents/skills/aidlc-release/SKILL.md) for release and verification commands.
+
+The default build uses an ad hoc signature and has `-adhoc` in the filename. Gatekeeper may block the downloaded app without an Apple notarization ticket.
+
+Configure the following GitHub Actions settings for automated Developer ID signing and notarization.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Variable | `MACOS_DEVELOPER_ID` | Full Developer ID Application certificate identity |
+| Variable | `MACOS_NOTARY_TEAM_ID` | Apple Developer team ID |
+| Secret | `MACOS_CERTIFICATE_BASE64` | Base64-encoded PKCS#12 file containing the Developer ID Application certificate and its private key |
+| Secret | `MACOS_CERTIFICATE_PASSWORD` | Password for the PKCS#12 file |
+| Secret | `MACOS_NOTARY_APPLE_ID` | Apple ID used for notarization |
+| Secret | `MACOS_NOTARY_APP_PASSWORD` | App-specific password for that Apple ID |
+| Variable | `MACOS_SIGNING_ENABLED` | Set to `true` after configuring the other values |
+
+The signed workflow stores signing material in a temporary runner keychain and publishes only after Developer ID signing, notarization, and ticket validation succeed. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+
 ## Prepare a change
 
 - For SwiftUI changes, follow the repository's [SwiftUI and MVVM guide](.agents/skills/swiftui-mvvm/SKILL.md). Views render state and send user actions. Workspace, conversation, and setup models own the corresponding state transitions.

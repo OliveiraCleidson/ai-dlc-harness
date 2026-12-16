@@ -5,7 +5,12 @@ cd "$(dirname "$0")/../.."
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin"
 
 case "${1:-}" in
-    "") identity=-; timestamp=--timestamp=none; suffix=-local-test ;;
+    "")
+        identity=-
+        timestamp=--timestamp=none
+        suffix=-local-test
+        if [ -n "${AIDLC_RELEASE_TAG:-}" ]; then suffix=-adhoc; fi
+        ;;
     --distribute)
         identity=${MACOS_DEVELOPER_ID:?Set MACOS_DEVELOPER_ID to the Developer ID Application certificate name.}
         profile=${MACOS_NOTARY_PROFILE:?Set MACOS_NOTARY_PROFILE to your notarytool Keychain profile.}
@@ -38,6 +43,12 @@ ln -s /Applications "$work/image/Applications"
 
 plist="$app/Contents/Info.plist"
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")
+tag=${AIDLC_RELEASE_TAG:-v$version}
+if ! printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$' ||
+   [ "${tag%%-rc.*}" != "v$version" ]; then
+    printf 'Release tag %s does not match app version %s.\n' "$tag" "$version" >&2
+    exit 1
+fi
 icon=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$plist")
 test -f "$app/Contents/Resources/${icon%.icns}.icns"
 helper="$app/Contents/MacOS/aidlc-cli"
@@ -75,12 +86,16 @@ codesign --force --sign "$identity" "$timestamp" --options runtime \
     --entitlements apps/macos/distribution.entitlements "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 
-filename="AI-DLC-Harness-v$version-macOS$suffix.dmg"
+filename="AI-DLC-Harness-$tag-macOS$suffix.dmg"
 dmg="$work/$filename"
 hdiutil create -volname 'AI-DLC Harness' -srcfolder "$work/image" -format UDZO "$dmg"
 if [ "$identity" != "-" ]; then
     codesign --sign "$identity" --timestamp "$dmg"
-    xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
+    set -- --keychain-profile "$profile"
+    if [ -n "${MACOS_NOTARY_KEYCHAIN:-}" ]; then
+        set -- "$@" --keychain "$MACOS_NOTARY_KEYCHAIN"
+    fi
+    xcrun notarytool submit "$dmg" "$@" --wait
     xcrun stapler staple "$dmg"
     xcrun stapler validate "$dmg"
     spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"

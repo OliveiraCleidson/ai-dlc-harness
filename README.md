@@ -4,7 +4,7 @@ AI-DLC Harness is a native macOS app for running the AI-Driven Development Life 
 
 The desktop app uses SwiftUI. A Go helper handles agent connections, project inspection, and workflow state. Xcode bundles the helper inside the macOS app, and the helper also builds as a standalone CLI.
 
-Current version **v0.2.1**. [Changelog](CHANGELOG.md)
+Current stable tag **v0.2.1**. Download macOS builds from [GitHub Releases](https://github.com/OliveiraCleidson/ai-dlc-harness/releases) and see the changes in the [changelog](CHANGELOG.md).
 
 ## Preview
 

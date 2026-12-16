@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.3.0]
 
 ### Added
 
@@ -8,10 +8,13 @@
 - Add project actions for renaming, archiving, restoring, removing from the list, and moving a project folder to the Trash.
 - Highlight common source and configuration formats in the artifact reader.
 - Add a read-only Codex review chat for the current Construction unit plan, with proposal preview and explicit application before approval.
+- Publish universal macOS DMGs and SHA-256 checksums from version tags through GitHub Actions.
 
 ### Fixed
 
 - Hide HTML comments in Markdown previews while preserving examples and the original source.
+- Resolve project-relative Markdown references and open linked documents in their own tabs. Show missing references in the reader.
+- Keep pin and close controls within their tabs.
 
 ## [0.2.1] - 2026-12-16
 
@@ -64,6 +67,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.3.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/compare/v0.2.1...main
 [0.2.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.1
 [0.2.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.0
 [0.1.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.1.0
