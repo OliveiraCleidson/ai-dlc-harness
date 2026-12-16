@@ -3,7 +3,3 @@
 DerivedData/
 xcuserdata/
 /.local/
-
-# Local reference checkouts
-/kiro-crew/
-/orca/

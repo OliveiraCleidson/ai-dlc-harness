@@ -1,6 +1,6 @@
 # Repository guide for agents
 
-AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [README](README.md) for build and run commands and [CONTRIBUTING](CONTRIBUTING.md) for toolchain setup and agent fixtures. [Architecture notes](docs/inventario-orquestracao-ai-dlc.md) explain the workflow and runtime decisions.
+AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [README](README.md) for build and run commands and [CONTRIBUTING](CONTRIBUTING.md) for toolchain setup and agent fixtures. [Architecture notes](docs/inventario-orquestracao-ai-dlc.md) explain the workflow and runtime decisions. Record credits and links to external design references in the [external references catalog](docs/referencias-externas.md).
 
 ## Where to start
 

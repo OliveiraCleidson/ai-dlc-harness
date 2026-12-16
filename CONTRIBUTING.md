@@ -4,13 +4,13 @@
 
 | Tool | When you need it |
 | --- | --- |
-| Xcode 16 or later with Swift 6 | Build and run the macOS app. Install the full Xcode app and open it once to finish setup. [Apple Xcode downloads](https://developer.apple.com/xcode/) |
-| Go 1.27 or later | Build the CLI or the desktop app. The module specifies the minimum version. [Go installation guide](https://go.dev/doc/install) · [go.mod](go.mod) |
+| Xcode 16 or later with Swift 6 | Build and run the macOS app. Install the full Xcode app and open it once to finish setup. |
+| Go 1.27 or later | Build the CLI or the desktop app. The module specifies the minimum version. [go.mod](go.mod) |
 | Git | Clone the repository and run the import regressions. |
 | Python 3 | Run the regression scripts and their simulated agents. The GUI test fixtures use the system Python at `/usr/bin/python3`. |
-| Node.js 22 or later and npm | Install optional ACP adapters through the app or use the Excalidraw CLI. [Node.js downloads](https://nodejs.org/en/download) |
+| Node.js 22 or later and npm | Install optional ACP adapters through the app or render diagram previews. |
 
-Verify the tools and download Go modules from the repository root.
+See the [toolchain sources and installation references](docs/referencias-externas.md#development-toolchain). Verify the tools and download Go modules from the repository root.
 
 ```sh
 xcode-select -p
@@ -22,7 +22,7 @@ python3 --version
 go mod download
 ```
 
-If the active developer directory points to standalone Command Line Tools, select the installed Xcode in **Xcode → Settings → Locations → Command Line Tools**. To use a specific Xcode for the current shell, set `DEVELOPER_DIR` to its `Contents/Developer` directory. [Apple command-line build guide](https://developer.apple.com/library/archive/technotes/tn2339/_index.html)
+If the active developer directory points to standalone Command Line Tools, select the installed Xcode in **Xcode → Settings → Locations → Command Line Tools**. To use a specific Xcode for the current shell, set `DEVELOPER_DIR` to its `Contents/Developer` directory. [Toolchain documentation](docs/referencias-externas.md#development-toolchain)
 
 Xcode may start with a different `PATH` from your terminal. The [Go build phase](apps/macos/build-go-helper.sh) searches the inherited path plus `/opt/homebrew/bin`, `/usr/local/bin`, and `/usr/local/go/bin`. If it cannot find Go, check that the executable is visible from one of those paths or launch the build from a shell with the toolchain on its path.
 
@@ -32,24 +32,19 @@ Follow the [local run and build instructions](README.md#run-locally) to open the
 
 ### Agent connections
 
-Install the CLI for the provider you want to exercise and sign in using that provider's CLI. Open **Settings → Connection and Voice Settings** (`Ajustes → Ajustes de conexão e voz`) to refresh discovery, verify the connection, and save a default agent. The [provider table](README.md#connect-an-agent) describes which transport each integration uses.
+Install the CLI for the provider you want to exercise and sign in using that provider's CLI. Open **Settings → Connection and Voice Settings** (`Ajustes → Ajustes de conexão e voz`) to refresh discovery, verify the connection, and save a default agent. The [agent connection catalog](docs/referencias-externas.md#agent-connections) describes which transport each integration uses.
 
-- For Kiro and Antigravity, use a CLI release that exposes its native ACP command. If Kiro asks for authentication in the app's isolated AI-DLC configuration, follow the command shown in the app and reconnect.
+- For agents with native ACP support, use a CLI release that exposes that command. If the app shows a command to authenticate its isolated workflow configuration, run it and reconnect.
 - When **Install ACP** (`Instalar ACP`) is available, the app uses npm and writes the adapter under `~/Library/Application Support/AI DLC/acp/`. You can check discovery directly with `go run ./cmd/aidlc agents discover`.
 - To test a real ACP conversation from a Debug build, select a verified agent, open **Test ACP** (`Testar ACP`), and send a short prompt. The fixture tests below run without a provider account.
 
 ### Voice
 
-In setup, open **Customize → Voice** (`Personalizar → Voz`) and enter an ElevenLabs API key with speech-to-text and text-to-speech access. The app stores the key in macOS Keychain. Use the conversation test to grant microphone access, record a short message, and confirm that you hear the reply after the agent finishes. Voice is optional for development and for text chat.
+In setup, open **Customize → Voice** (`Personalizar → Voz`) and enter a [voice provider API key](docs/referencias-externas.md#metadata-and-voice) with speech-to-text and text-to-speech access. The app stores the key in macOS Keychain. Use the conversation test to grant microphone access, record a short message, and confirm that you hear the reply after the agent finishes. Voice is optional for development and for text chat.
 
 ### Diagram previews
 
-To enable PNG previews, install the Excalidraw CLI and a supported browser such as Chrome. Verify that the app can find `excalidraw` on its executable search path. The original scene is available from **View Source** (`Ver fonte`). [Excalidraw CLI installation and rendering](https://plus.excalidraw.com/docs/cli)
-
-```sh
-npm install -g @excalidraw/cli
-excalidraw --version
-```
+Follow the [renderer setup instructions](docs/referencias-externas.md#diagram-renderer-setup) to enable PNG previews of editable diagrams. The original scene stays available from **View Source** (`Ver fonte`).
 
 ## Run the checks
 
@@ -77,13 +72,13 @@ apps/macos/tests/verify-onboarding.sh
 | `--workflow-fixture` | AI-DLC lifecycle using a simulated agent |
 | `--codex-fixture` | Codex streaming, image preview, and session resume with a simulated App Server |
 
-The suite also offers `--workflow-real` for an authenticated Kiro CLI and `--codex-real` for an authenticated Codex CLI. Use the real-agent modes to verify a provider integration separately from the fixture checks.
+The suite also offers `--workflow-real` and `--codex-real`. See the [agent connection catalog](docs/referencias-externas.md#agent-connections) for their authenticated providers. Use these modes to verify a live integration separately from the fixture checks.
 
 ## Package for macOS
 
 From the repository root, run `apps/macos/package-release.sh` to make an ad hoc-signed DMG for local testing. The DMG and its SHA-256 checksum appear under `.build/distribution/`. The DMG name ends in `-local-test.dmg`.
 
-For direct distribution, install a **Developer ID Application** certificate and its private key in the macOS Keychain. Store your Apple notary credentials in a Keychain profile and pass its name to the packaging script. The following commands use an app-specific password entered at the secure prompt. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+For direct distribution, install a **Developer ID Application** certificate and its private key in the macOS Keychain. Store your Apple notary credentials in a Keychain profile and pass its name to the packaging script. The following commands use an app-specific password entered at the secure prompt. [Signing and notarization resources](docs/referencias-externas.md#development-toolchain)
 
 ```sh
 xcrun notarytool store-credentials ai-dlc-harness --apple-id '<apple-id>' --team-id '<team-id>'
@@ -113,7 +108,7 @@ Configure the following GitHub Actions settings for automated Developer ID signi
 | Secret | `MACOS_NOTARY_APP_PASSWORD` | App-specific password for that Apple ID |
 | Variable | `MACOS_SIGNING_ENABLED` | Set to `true` after configuring the other values |
 
-The signed workflow stores signing material in a temporary runner keychain and publishes only after Developer ID signing, notarization, and ticket validation succeed. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+The signed workflow stores signing material in a temporary runner keychain and publishes only after Developer ID signing, notarization, and ticket validation succeed. [Signing and notarization resources](docs/referencias-externas.md#development-toolchain)
 
 ## Prepare a change
 
