@@ -154,7 +154,7 @@ struct ChatConversationView: View {
                 }
 
                 ChatComposer(placeholder: session.commands.isEmpty ? "Pergunte a \(agentName)" : "Pergunte ou digite / para comandos",
-                             text: Binding(get: { session.draft }, set: session.updateDraft), send: send, input: composerInput,
+                             text: Binding(get: { session.draft }, set: { session.updateDraft($0) }), send: send, input: composerInput,
                              suggestion: composerSuggestion,
                              dismissSuggestion: dismissSuggestion, moveSuggestion: moveCommand)
                     .padding(.horizontal, 3)

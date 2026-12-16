@@ -282,16 +282,16 @@ struct ProjectImportSheet: View {
                         if git.branch == nil {
                             Text("Confirme uma branch para importar a partir deste commit.")
                         } else {
-                            Toggle("Criar uma branch nova", isOn: Binding(get: { flow.createBranch }, set: changeBranch))
+                            Toggle("Criar uma branch nova", isOn: Binding(get: { flow.createBranch }, set: { changeBranch($0) }))
                         }
                         if flow.createBranch {
-                            TextField("Nome da branch", text: Binding(get: { flow.branch }, set: renameBranch))
+                            TextField("Nome da branch", text: Binding(get: { flow.branch }, set: { renameBranch($0) }))
                                 .accessibilityIdentifier("project-import-branch")
                         }
                     } else if let dirty = git.dirty, !dirty.isEmpty {
                         Text("O checkout tem alterações locais. Uma branch nova requer um checkout limpo.")
                         Toggle("Usar a branch atual e preservar as alterações locais",
-                               isOn: Binding(get: { flow.keepDirtyBranch }, set: confirmDirtyBranch))
+                               isOn: Binding(get: { flow.keepDirtyBranch }, set: { confirmDirtyBranch($0) }))
                         DisclosureGroup("Arquivos com alterações locais") {
                             ForEach(Array(dirty.enumerated()), id: \.offset) { _, item in Text(item).font(AppTypography.detail) }
                         }
