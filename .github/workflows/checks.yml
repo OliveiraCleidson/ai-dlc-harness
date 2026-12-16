@@ -34,7 +34,7 @@ jobs:
 
           plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "aidlc-checks.json").read_text())
           layers = plan["layers"]
-          macos = any(layers[name] for name in ("go", "swift", "cli", "contracts", "build", "presentation"))
+          macos = any(layers[name] for name in ("go", "swift", "cli", "contracts", "architecture", "build", "presentation"))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"macos={str(macos).lower()}", file=output)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -48,6 +48,7 @@ jobs:
           if layers["selector"]:
               subprocess.run(["python3", "scripts/test_check.py"], check=True)
               subprocess.run(["python3", "scripts/test_verify_contracts.py"], check=True)
+              subprocess.run(["python3", "scripts/test_verify_architecture.py"], check=True)
           PY
 
   macos:
@@ -69,7 +70,28 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 scripts/check.py --base "$BASE_SHA" --layer go --layer swift --layer cli --layer contracts --layer build --layer presentation
+          python3 scripts/check.py --base "$BASE_SHA" --layer go --layer swift --layer cli --layer contracts --layer architecture --layer build --layer presentation
+
+      - name: Summarize fitness evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          reports = sorted(Path(".build/fitness").glob("*/report.json"))
+          if reports:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print("### Architectural fitness\n", file=summary)
+                  for report in reports:
+                      for result in json.loads(report.read_text()):
+                          scenario = result.get("case", result.get("suite"))
+                          functions = ", ".join(result.get("functions", ()))
+                          print(f"- **{scenario}** ({functions}) {result['status']} in {result['seconds']} s", file=summary)
+                          for note in result.get("observations", []) + result.get("existing", []):
+                              print(f"  - {note}", file=summary)
+          PY
 
   result:
     name: Affected headless checks
@@ -84,6 +106,8 @@ jobs:
       - name: Check the selected jobs completed
         run: |
           test "$SELECTION_RESULT" = success
-          if [ "$MACOS_REQUIRED" = true ]; then
-            test "$MACOS_RESULT" = success
-          fi
+          case "$MACOS_REQUIRED" in
+            true) test "$MACOS_RESULT" = success ;;
+            false) test "$MACOS_RESULT" = skipped ;;
+            *) echo "Missing macOS suite selection." >&2; exit 1 ;;
+          esac

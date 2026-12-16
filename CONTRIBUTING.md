@@ -53,7 +53,7 @@ Run the selector from the repository root. By default, it includes staged, unsta
 ```sh
 python3 scripts/check.py --explain
 python3 scripts/check.py --base origin/main --explain
-python3 scripts/check.py --layer go --layer swift --layer cli
+python3 scripts/check.py --layer go --layer swift --layer cli --layer contracts --layer architecture
 python3 scripts/check.py --layer gui
 ```
 
@@ -65,6 +65,8 @@ The selector reports the changed paths behind each suite. Use `--paths PATH ...`
 | `go` | Affected Go packages with the race detector and `go vet` |
 | `swift` | Policies, transcript and Markdown, file links, temporary SQLite, and conversation effects with a fake transport |
 | `cli` | Lifecycle and import through the actual Go helper with simulated agents. Both can share one helper build. |
+| `contracts` | Production Go and Swift exchanging synthetic payloads for chat, projects, discovery, files, and media |
+| `architecture` | Go dependency direction, policy purity, Swift component isolation, and advisory cohesion |
 | `build` | Compile the macOS app with its bundled helper |
 | `gui` | Selected Accessibility scenarios through the app, sharing one build and harness per invocation |
 
@@ -92,6 +94,20 @@ apps/macos/tests/verify-onboarding.sh --workspace-shell --workspace-restore
 The suite also offers `--workflow-real` and `--codex-real`. See the [agent connection catalog](docs/referencias-externas.md#agent-connections) for their authenticated providers. Use these modes to verify a live integration separately from the fixture checks.
 
 Use `python3 scripts/check.py --all` for the full fixture regression. For a future pre-commit hook, use the Git index for file-based checks and `--staged --explain` to preview suite selection. For pre-push, pass the target branch with `--base` and select the headless layers. The selector runs tests against the working tree, so validate from a clean checkout when the pushed commit differs from local edits.
+
+## Verify architectural fitness
+
+Use the affected checks for pull requests and a direct case when investigating a failure. Each run writes synthetic results, durations, and reproduction commands under `.build/fitness/`.
+
+```sh
+python3 scripts/check.py --base origin/main --layer contracts --layer architecture
+python3 scripts/verify_contracts.py --case chat.codex-question.v1
+python3 scripts/verify_architecture.py --suite cohesion --base origin/main
+```
+
+Use [routes.json](contracts/aidlc-cli/routes.json) and [manifest.json](contracts/aidlc-cli/manifest.json) when adding or changing a helper route. Register its actual consumer and a case that observes whether it accepts the response and produces the intended effect. Keep prior wire samples under [history](contracts/aidlc-cli/history/). For an existing protocol, `--base` reads these samples from the trusted merge base. The first rollout may read the candidate copy when the declared source revision is the merge base.
+
+The architecture suite also reports [known structural exceptions](contracts/architecture/swift-exceptions.json). Keep each exception tied to a source, symbol, reason and removal condition. Direct state accesses across responsibilities are advisory. The report compares the configured groups for both ViewModels against the base.
 
 ## Inspect chat presentation
 

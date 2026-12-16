@@ -78,6 +78,7 @@ class TestSelection(unittest.TestCase):
             check.run_plan(plan, [])
         visual.assert_called_once_with("question", [source], include_reviewed=False)
         self.assertEqual([call.args for call in runner.call_args_list], [
+            (sys.executable, "scripts/verify_architecture.py", "--suite", "swift"),
             ("scripts/aidlc-ui", "test", "--suite", "rendering", "question"),
             ("scripts/aidlc-ui", "test", "--suite", "interaction", "question"),
             ("scripts/aidlc-ui", "test", "--suite", "visual", "question.multiple", "--width", "340", "--theme", "dark"),
@@ -97,6 +98,29 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(check.selected_names(plan, "contracts"), ["chat"])
         self.assertEqual(check.selected_names(plan, "swift"), ["conversation"])
         self.assertEqual(check.selected_names(plan, "gui"), ["codex-fixture"])
+
+    def test_fitness_follows_both_sides_of_the_contract(self):
+        self.assertEqual(check.selected_names(check.plan_for(["internal/agents/acp_questions.go"]), "contracts"), ["chat"])
+        self.assertIn(("swift", "conversation"), check.plan_for(["internal/agents/acp_questions.go"]))
+        swift_source = "apps/macos/AIDLC/Conversations/ConversationTransport.swift"
+        self.assertEqual(check.selected_names(check.plan_for([swift_source]), "contracts"), ["chat"])
+        self.assertEqual(check.selected_names(check.plan_for(["internal/voice/contract_test.go"]), "contracts"), ["media"])
+        shared = ["contracts/aidlc-cli/manifest.json", "contracts/aidlc-cli/history/v1/chat.question.json"]
+        self.assertEqual(check.selected_names(check.plan_for(shared), "contracts"), list(check.SUITES["contracts"]))
+        self.assertIn(("architecture", "swift"), check.plan_for(["contracts/architecture/swift-exceptions.json"]))
+
+    def test_ci_rejects_a_missing_required_macos_job(self):
+        workflow = (check.ROOT / ".github/workflows/checks.yml").read_text()
+        step = workflow.split("- name: Check the selected jobs completed\n", 1)[1].split("run: |\n", 1)[1]
+        script = "\n".join(line.removeprefix("          ") for line in step.splitlines())
+        for required, result, expected in [
+            ("true", "skipped", 1), ("true", "failure", 1), ("true", "success", 0),
+            ("false", "skipped", 0), ("", "skipped", 1),
+        ]:
+            with self.subTest(required=required, result=result):
+                env = {**os.environ, "MACOS_REQUIRED": required, "MACOS_RESULT": result, "SELECTION_RESULT": "success"}
+                status = subprocess.run(["sh", "-ec", script], env=env, capture_output=True).returncode
+                self.assertEqual(status, expected)
 
     def test_full_plan_contains_all_fixture_suites(self):
         self.assertEqual(set(check.plan_for([], all_suites=True)), set(check.ALL))

@@ -18,6 +18,7 @@ AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [REA
 
 - Run `python3 scripts/check.py --explain` to see affected suites, then run the selector or the relevant [test layers](CONTRIBUTING.md#run-the-checks). Use `--base` when checking committed changes against a target branch.
 - Run Swift policy, persistence, and conversation tests with `apps/macos/tests/verify-headless.sh`. For macOS UI changes, run the selected Accessibility scenarios with `apps/macos/tests/verify-onboarding.sh` in an unlocked macOS session. Use deterministic fixtures when a provider account is unnecessary.
+- For Go ↔ Swift changes, maintain the [route inventory](contracts/aidlc-cli/routes.json) and run the affected `contracts` and `architecture` layers. See the [fitness commands](CONTRIBUTING.md#verify-architectural-fitness).
 - Keep time, subprocesses, SQLite, and filesystem reads at the boundary of policy tests. Use the CLI lifecycle and import fixtures to verify those paths across the Go helper boundary.
 - Keep generated builds, local plans, provider credentials, and real project data out of commits. Use [CONTRIBUTING](CONTRIBUTING.md#prepare-a-change) for commit conventions and [CHANGELOG.md](CHANGELOG.md) for releases.
 

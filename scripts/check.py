@@ -28,7 +28,8 @@ SUITES = {
     "go": ("packages",),
     "swift": SWIFT,
     "cli": ("lifecycle", "import"),
-    "contracts": ("chat",),
+    "contracts": ("chat", "project", "discovery", "files", "media"),
+    "architecture": ("go", "swift", "cohesion"),
     "build": ("macos",),
     "gui": GUI,
     "presentation": ("replay", "performance", "mcp"),
@@ -47,15 +48,49 @@ GUI_ALL = checks("gui")
 SWIFT_ALL = checks("swift")
 SELECTOR = checks("selector")
 CONTRACTS = checks("contracts")
+ARCHITECTURE = checks("architecture")
 
 DOCS = ("docs/*", ".agents/*", "README.md", "CONTRIBUTING.md", "CHANGELOG.md",
         "AGENTS.md", "CLAUDE.md", "LICENSE", ".gitignore", "apps/macos/PresentationLab/README.md")
 
 # Every matching rule contributes suites. Shared contracts can select multiple layers.
 RULES = (
-    (("contracts/aidlc-cli/*", "scripts/verify_contracts.py", "scripts/test_verify_contracts.py",
-      MAC_TESTS + "Contracts/*", "scripts/check.py", ".github/workflows/checks.yml",
+    (("scripts/verify_architecture.py", "scripts/test_verify_architecture.py", "scripts/verify_contracts.py",
+      "scripts/check.py", ".github/workflows/checks.yml"), ARCHITECTURE),
+    (("internal/*/*.go", "go.mod", "go.sum", "scripts/architecture/*"), checks("architecture", "go")),
+    ((APP + "Conversations/ConversationRecovery.swift", APP + "Conversations/ComposerPolicy.swift",
+      APP + "Conversations/ChatQuestions.swift", APP + "Conversations/ChatMarkdown.swift",
+      APP + "Artifacts/ProjectDocumentLink.swift", APP + "App/AppTypography.swift",
+      APP + "Workspace/WorkspaceButtonStyle.swift", APP + "Conversations/Presentation/ChatQuestionCard.swift",
+      APP + "Conversations/Presentation/ChatMarkdownView.swift",
+      APP + "Workflow/*", APP + "Artifacts/*", "contracts/architecture/*",
+      "apps/macos/AIDLC.xcodeproj/*"), checks("architecture", "swift")),
+    ((APP + "Conversations/ConversationViewModel.swift", APP + "Workspace/ProjectWorkspaceModel.swift"),
+      checks("architecture", "cohesion")),
+    (("contracts/aidlc-cli/history/sqlite/*", MAC_TESTS + "Contracts/ConversationHistoryRegression.swift"),
+      checks("swift", "storage", "conversation")),
+
+    (("contracts/aidlc-cli/manifest.json", "contracts/aidlc-cli/routes.json", "contracts/aidlc-cli/history/v1/*",
+      "scripts/verify_contracts.py", "scripts/test_verify_contracts.py",
+      "scripts/check.py", ".github/workflows/checks.yml",
       "cmd/aidlc/main.go", "go.mod", "go.sum", APP + "App/AIDLCHelper.swift"), CONTRACTS),
+    ((MAC_TESTS + "Contracts/ChatContractRegression.swift", "internal/agents/chat_contract_test.go",
+      "internal/agents/acp_contract_test.go", "internal/agents/content_contract_test.go",
+      "internal/agents/question_limits_contract_test.go"), checks("contracts", "chat")),
+    ((MAC_TESTS + "Contracts/LocalRoutesRegression.swift", MAC_TESTS + "Contracts/local-provider.py"),
+     checks("contracts", "project", "discovery", "files", "media")),
+    (("internal/agents/coordinator.go", "internal/agents/project_access.go",
+      "internal/agents/*review*.go", "internal/agents/project_import*.go",
+      "internal/workflow/*", "internal/harness/*", "internal/projectimport/*",
+      APP + "Workspace/ProjectWorkspaceModel.swift", APP + "Projects/ProjectImport.swift", APP + "Workflow/*"),
+     checks("contracts", "project")),
+    (("internal/agents/discovery.go", APP + "Onboarding/AgentSetupService.swift",
+      APP + "App/AIDLCApp.swift"), checks("contracts", "discovery")),
+    (("internal/agents/diagram.go", "internal/workflow/workspace.go",
+      APP + "Artifacts/*", MAC_TESTS + "excalidraw-fixture.py"), checks("contracts", "files")),
+    (("internal/voice/*", "internal/agents/conversation_metadata.go", "internal/agents/chat_input_images.go",
+      APP + "Conversations/ConversationMetadata.swift", APP + "Conversations/ElevenVoiceService.swift"),
+     checks("contracts", "media")),
     ((MAC_TESTS + "Presentation/Contracts/*", MAC_TESTS + "Presentation/TransportFixture.swift",
       MAC_TESTS + "verify-headless.sh", MAC_TESTS + "codex-app-server-fixture.py",
       APP + "Conversations/Conversation*.swift", APP + "Conversations/ChatQuestions.swift",
@@ -63,6 +98,7 @@ RULES = (
       APP + "Conversations/ComposerPolicy.swift", "internal/agents/acp*.go",
       "internal/agents/chat*.go", "internal/agents/codex*.go"), checks("contracts", "chat")),
     (("internal/agents/acp_questions.go",), checks("swift", "conversation")),
+    (("internal/harness/*contract_test.go",), checks("contracts", "project")),
     (("scripts/check.py", "scripts/test_check.py", ".github/workflows/checks.yml"), SELECTOR),
     ((APP + "*", "apps/macos/AIDLC.xcodeproj/*", "apps/macos/build-go-helper.sh", "apps/macos/package-release.sh",
       "apps/macos/distribution.entitlements", ".github/workflows/release.yml"), BUILD),
@@ -190,11 +226,12 @@ def plan_for(paths, all_suites=False):
         if is_go_path(path):
             # A test-only change exercises its package and does not rebuild the app.
             if path.endswith("_test.go") or "/testdata/" in path:
-                selected = set()
+                selected = {check for check in selected if check[0] == "contracts"} if path.endswith(("_contract_test.go", "/contract_test.go")) else set()
             selected.update(checks("go"))
-        if selected == set(BUILD) and path.startswith(APP + "Conversations/"):
+        product_checks = {check for check in selected if check[0] not in ("architecture", "contracts")}
+        if product_checks == set(BUILD) and path.startswith(APP + "Conversations/"):
             selected.update(checks("swift", "conversation") + checks("gui", "workspace-shell"))
-        if selected == set(BUILD + checks("go")) and path.startswith("internal/agents/"):
+        if product_checks == set(BUILD + checks("go")) and path.startswith("internal/agents/"):
             selected.update(CLI + checks("gui", "agent-context", "workspace-restore"))
         if not selected:
             # An unclassified change must not silently bypass verification.
@@ -304,6 +341,7 @@ def run_plan(plan, packages, *, base=None):
     if ("selector", "selection") in plan:
         run(sys.executable, "scripts/test_check.py", env=env)
         run(sys.executable, "scripts/test_verify_contracts.py", env=env)
+        run(sys.executable, "scripts/test_verify_architecture.py", env=env)
     if packages:
         run("go", "test", "-race", *packages, env=env)
         run("go", "vet", *packages, env=env)
@@ -317,9 +355,16 @@ def run_plan(plan, packages, *, base=None):
             run("go", "build", "-o", helper, "./cmd/aidlc", env=env)
             for name in cli_suites:
                 run(MAC_TESTS + f"verify-{name}.sh", env={**env, "AIDLC_TEST_HELPER": helper})
-    for family in selected_names(plan, "contracts"):
+    families = selected_names(plan, "contracts")
+    if families:
         reference = ["--base", base] if base else []
-        run(sys.executable, "scripts/verify_contracts.py", "--family", family, *reference, env=env)
+        options = [value for family in families for value in ("--family", family)]
+        run(sys.executable, "scripts/verify_contracts.py", *options, *reference, env=env)
+    architecture = selected_names(plan, "architecture")
+    if architecture:
+        reference = ["--base", base] if base else []
+        options = [value for suite in architecture for value in ("--suite", suite)]
+        run(sys.executable, "scripts/verify_architecture.py", *options, *reference, env=env)
     run_presentation(plan, env)
     gui_suites = selected_names(plan, "gui")
     if gui_suites:
@@ -376,6 +421,8 @@ def main():
     if not args.explain and plan:
         if sys.platform != "darwin" and any(layers[layer] for layer in ("swift", "cli", "contracts", "build", "gui", "presentation", "presentation-gui")):
             parser.error("selected suites require macOS; use --layer go or run the full selection on macOS")
+        if sys.platform != "darwin" and any(suite in layers["architecture"] for suite in ("swift", "cohesion")):
+            parser.error("Swift architecture checks require macOS")
         run_plan(plan, packages, base=args.base)
 
 
