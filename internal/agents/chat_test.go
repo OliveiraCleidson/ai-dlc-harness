@@ -308,6 +308,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}'
 IFS= read -r request
 case "$request" in *'"method":"session/prompt"'*'"sessionId":"session"'*) ;; *) exit 6 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
+# Keep the transport open until the client closes it after the final turn.
+IFS= read -r request || :
 `)
 	connection, err := startACP(ctx, os.Environ(), dir, filepath.Join(dir, "controlled"), nil)
 	if err != nil {
