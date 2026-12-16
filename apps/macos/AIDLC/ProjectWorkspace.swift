@@ -364,12 +364,20 @@ struct ProjectWorkspace: View {
                 Divider()
             }
             if !compact || !documentsVisible || selected == nil {
-                WorkspaceTabBar(tabs: tabs, scope: scope, availability: availability,
-                                mainTitle: selected != nil ? "AI-DLC" : (showingFreeChat ? "Chat livre" : "Início"),
-                                mainSymbol: selected != nil || showingFreeChat ? "bubble.left" : "house") { agent in
-                    guard availability[agent]?.state == .ready else { return }
-                    model.openChat(agent: agent)
+                HStack(spacing: 0) {
+                    WorkspaceTabBar(tabs: tabs, scope: scope, availability: availability,
+                                    mainTitle: selected != nil ? "AI-DLC" : (showingFreeChat ? "Chat livre" : "Início"),
+                                    mainSymbol: selected != nil || showingFreeChat ? "bubble.left" : "house") { agent in
+                        guard availability[agent]?.state == .ready else { return }
+                        model.openChat(agent: agent)
+                    }
+                    if let selected {
+                        ProjectConversationMenu(read: model.projectConversations, select: model.showSavedConversation)
+                            .disabled(session.status == .waiting)
+                            .id(selected.id)
+                    }
                 }
+                .background(Color(nsColor: .controlBackgroundColor))
                 Divider()
             }
             HStack(spacing: 0) {
@@ -461,9 +469,9 @@ struct ProjectWorkspace: View {
             switch tab.content {
             case .main:
                 if let selected {
-                    if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry {
+                    if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !session.showingSavedConversation {
                         lifecyclePanel(selected, item: item)
-                    } else if let agent = model.projectAgent {
+                    } else if let agent = session.target?.project?.project.id == selected.id ? session.agent : model.projectAgent {
                         projectFlow(selected, agent: agent, conversation: session)
                     } else if progress[selected.id]?.installed == true {
                         ContentUnavailableAgent(title: "Escolha um agente para o AI-DLC", onConfigure: onConfigure)
@@ -484,7 +492,7 @@ struct ProjectWorkspace: View {
                     ProgressView("Abrindo projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .assistant(let agent, let conversation):
-                if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry {
+                if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !conversation.showingSavedConversation {
                     lifecyclePanel(selected, item: item)
                 } else if let selected {
                     projectFlow(selected, agent: agent, conversation: conversation)
@@ -556,7 +564,10 @@ struct ProjectWorkspace: View {
 
     @ViewBuilder private func projectFlow(_ project: ChatHistoryStore.Project, agent: SetupAgent,
                                           conversation: ConversationViewModel) -> some View {
-        if let item = progress[project.id], item.installed,
+        let replacement: (() -> Void)? = model.canStartReplacement ? {
+            if !model.continueInNewConversation(conversation) { onConfigure() }
+        } : nil
+        if let item = progress[project.id], item.installed, item.boundary?.mode != .closed,
            let profile = ProjectProfile(rawValue: selectedProfile),
            profile != .execution || (item.vision && item.environment) {
             let coordinator = legacyEntry || conversation === session
@@ -568,9 +579,10 @@ struct ProjectWorkspace: View {
                     reviewPanel(project, item: item)
                     ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                           waitingForAgents: waitingForAgents, showsNewConversation: false,
-                                          showsComposer: false, onConfigure: onConfigure)
+                                          showsComposer: false, continueInNewConversation: replacement, onConfigure: onConfigure)
                 }
-            } else if !legacyEntry, let status = availability[agent]?.state, status != .ready {
+            } else if !legacyEntry, !conversation.showingSavedConversation,
+                      let status = availability[agent]?.state, status != .ready {
                 VStack(spacing: 12) {
                     Text("\(agent.name) indisponível").font(AppTypography.sectionTitle)
                     Text("Verifique o agente para continuar o projeto. Os artefatos já estão disponíveis.")
@@ -603,6 +615,7 @@ struct ProjectWorkspace: View {
                                     coordinator: coordinator, decision: model.decision, voice: voice, readReplies: readReplies,
                                     waitingForAgents: waitingForAgents,
                                     refreshing: loading.contains(project.id), hasError: errors[project.id] != nil,
+                                    continueInNewConversation: replacement,
                                     onConfigure: onConfigure, openArtifact: { path in
                     let scope = WorkspaceTabs.Scope.project(project.id)
                     if path == WorkspaceDocument.prototypePath { tabs.openReport(path, in: scope) }
@@ -617,6 +630,15 @@ struct ProjectWorkspace: View {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                     })
                 }
+            }
+        } else if conversation.showingSavedConversation {
+            VStack(spacing: 0) {
+                if let item = progress[project.id], item.boundary?.mode == .closed {
+                    lifecyclePanel(project, item: item, compact: true)
+                }
+                ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
+                                      waitingForAgents: waitingForAgents, showsNewConversation: false,
+                                      continueInNewConversation: replacement, onConfigure: onConfigure)
             }
         } else {
             projectIntro(project)
@@ -891,6 +913,9 @@ struct ProjectWorkspace: View {
                 if progress[project.id] == nil { Text("Andamento indisponível").font(AppTypography.label) }
                 Text(error).font(AppTypography.detail).textSelection(.enabled)
             }
+            if let error = model.conversationHistoryError {
+                Text(error).font(AppTypography.detail).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
     }
@@ -1005,6 +1030,7 @@ private struct ProjectWorkflowChat: View {
     let waitingForAgents: Bool
     let refreshing: Bool
     let hasError: Bool
+    let continueInNewConversation: (() -> Void)?
     let onConfigure: () -> Void
     let openArtifact: (String) -> Void
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
@@ -1038,8 +1064,73 @@ private struct ProjectWorkflowChat: View {
                                   waitingForAgents: waitingForAgents, decision: decision,
                                   gate: legacy || !coordinator || profile != .execution ? nil : item.decision,
                                   openArtifact: openArtifact, openDocumentLink: openDocumentLink,
-                                  showsNewConversation: legacy, onConfigure: onConfigure)
+                                  showsNewConversation: legacy, continueInNewConversation: continueInNewConversation,
+                                  onConfigure: onConfigure)
                 .id(conversation.target)
+        }
+    }
+}
+
+private struct ProjectConversationMenu: View {
+    private struct History: Identifiable {
+        let id = UUID()
+        var entries: [ChatHistoryStore.ProjectEntry] = []
+        var error: String?
+    }
+
+    let read: () throws -> [ChatHistoryStore.ProjectEntry]
+    let select: (ChatHistoryStore.ProjectEntry) -> Bool
+    @State private var history: History?
+    @State private var selectionError = false
+
+    var body: some View {
+        Button {
+            selectionError = false
+            do { history = History(entries: try read()) }
+            catch { history = History(error: error.localizedDescription) }
+        } label: {
+            Label("Conversas", systemImage: "clock")
+        }
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .padding(.trailing, 12)
+        .accessibilityLabel("Conversas")
+        .accessibilityIdentifier("workspace-conversations")
+        .popover(item: $history, arrowEdge: .bottom) { history in
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Conversas do projeto").font(AppTypography.itemTitle).accessibilityAddTraits(.isHeader)
+                if let error = history.error {
+                    Text(error).font(AppTypography.detail).foregroundStyle(.secondary)
+                } else if history.entries.isEmpty {
+                    Text("Nenhuma conversa salva.").foregroundStyle(.secondary)
+                }
+                if selectionError {
+                    Text("Não foi possível abrir esta conversa.").font(AppTypography.detail).foregroundStyle(.secondary)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(history.entries) { entry in
+                            Button {
+                                if select(entry) { self.history = nil }
+                                else { selectionError = true }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.entry.title).font(AppTypography.label).lineLimit(2)
+                                    Text("\(entry.savedAgent?.name ?? "Agente") · \(entry.entry.modified.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(AppTypography.metadata).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(entry.entry.title)
+                            .accessibilityIdentifier("workspace-conversation-\(entry.id.uuidString)")
+                        }
+                    }
+                }
+                .frame(height: min(CGFloat(history.entries.count) * 56, 280))
+            }
+            .padding(14)
+            .frame(width: 320)
         }
     }
 }

@@ -42,6 +42,16 @@ struct ChatHistoryStore: Sendable {
         let modified: Date
     }
 
+    struct ProjectEntry: Identifiable {
+        let entry: Entry
+        let historyKey: String
+        var id: UUID { entry.id }
+    }
+
+    enum ProjectFocus: Equatable {
+        case legacy, main, conversation(UUID)
+    }
+
     private let databaseURL: URL?
 
     init(databaseURL: URL? = nil) {
@@ -204,7 +214,7 @@ struct ChatHistoryStore: Sendable {
     }
 
     private func deleteProjectRecord(_ id: UUID, in database: OpaquePointer) throws {
-        for table in ["project_names", "project_visibility", "projects"] {
+        for table in ["project_chat_focus", "project_names", "project_visibility", "projects"] {
             try statement(database, "DELETE FROM \(table) WHERE id=?") { query in
                 try bind(id.uuidString, at: 1, to: query)
                 try check(sqlite3_step(query), equals: SQLITE_DONE)
@@ -253,14 +263,21 @@ struct ChatHistoryStore: Sendable {
         }
     }
 
-    func save(_ transcript: ChatTranscript, id: UUID, agent: String) throws {
-        guard !transcript.messages.isEmpty else { return }
-        let json = try JSONEncoder().encode(transcript)
+    func save(_ transcript: ChatTranscript, id: UUID, agent: String, ifMissing: Bool = false,
+              allowEmpty: Bool = false, countsAsActivity: Bool = true) throws {
+        guard ifMissing || allowEmpty || !transcript.messages.isEmpty else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let json = try encoder.encode(transcript)
         try withDatabase { database in
+            let modified = countsAsActivity ? "excluded.modified" : "chats.modified"
+            let conflict = ifMissing ? "DO NOTHING" : """
+                DO UPDATE SET title=excluded.title, modified=\(modified), transcript=excluded.transcript
+                WHERE chats.agent=excluded.agent AND chats.transcript != excluded.transcript
+                """
             try statement(database, """
                 INSERT INTO chats (id, agent, title, modified, transcript) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET title=excluded.title, modified=excluded.modified,
-                transcript=excluded.transcript
+                ON CONFLICT(id) \(conflict)
                 """) { query in
                 try bind(id.uuidString, at: 1, to: query)
                 try bind(agent, at: 2, to: query)
@@ -275,10 +292,102 @@ struct ChatHistoryStore: Sendable {
         }
     }
 
+    func projectConversations(_ project: UUID, id: UUID? = nil) throws -> [ProjectEntry] {
+        try withDatabase { database in
+            try statement(database, """
+                SELECT chats.id, COALESCE(chat_titles.title, chats.title), chats.modified, chats.agent
+                FROM chats LEFT JOIN chat_titles ON chat_titles.id = chats.id
+                WHERE (chats.agent GLOB ? OR chats.agent GLOB ?) AND (? = '' OR chats.id = ?)
+                ORDER BY chats.modified DESC LIMIT 100
+                """) { query in
+                try bind("project:\(project.uuidString):*", at: 1, to: query)
+                try bind("assistant:\(project.uuidString):*", at: 2, to: query)
+                try bind(id?.uuidString ?? "", at: 3, to: query)
+                try bind(id?.uuidString ?? "", at: 4, to: query)
+                var entries: [ProjectEntry] = []
+                var code = sqlite3_step(query)
+                while code == SQLITE_ROW {
+                    if let id = sqlite3_column_text(query, 0).flatMap({ UUID(uuidString: String(cString: $0)) }),
+                       let title = sqlite3_column_text(query, 1), let key = sqlite3_column_text(query, 3) {
+                        let modified = Date(timeIntervalSince1970: sqlite3_column_double(query, 2))
+                        entries.append(ProjectEntry(entry: Entry(id: id, title: String(cString: title), modified: modified),
+                                                    historyKey: String(cString: key)))
+                    }
+                    code = sqlite3_step(query)
+                }
+                try check(code, equals: SQLITE_DONE)
+                return entries
+            }
+        }
+    }
+
+    func projectFocus(_ project: UUID) throws -> ProjectFocus {
+        try withDatabase { database in
+            try statement(database, "SELECT chat FROM project_chat_focus WHERE id=?") { query in
+                try bind(project.uuidString, at: 1, to: query)
+                let result = sqlite3_step(query)
+                if result == SQLITE_DONE { return .legacy }
+                try check(result, equals: SQLITE_ROW)
+                return sqlite3_column_text(query, 0)
+                    .flatMap { UUID(uuidString: String(cString: $0)) }.map(ProjectFocus.conversation) ?? .main
+            }
+        }
+    }
+
+    func setProjectFocus(_ project: UUID, conversation: UUID?) throws {
+        try withDatabase { database in
+            try statement(database, """
+                INSERT INTO project_chat_focus (id, chat)
+                SELECT id, ? FROM projects WHERE id=?
+                ON CONFLICT(id) DO UPDATE SET chat=excluded.chat
+                """) { query in
+                try bind(conversation?.uuidString ?? "", at: 1, to: query)
+                try bind(project.uuidString, at: 2, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+            }
+        }
+    }
+
+    func conversationDraft(_ id: UUID) throws -> String? {
+        try withDatabase { database in
+            try statement(database, "SELECT draft FROM conversation_drafts WHERE id=?") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                let result = sqlite3_step(query)
+                if result == SQLITE_DONE { return nil }
+                try check(result, equals: SQLITE_ROW)
+                guard let bytes = sqlite3_column_blob(query, 0) else { return "" }
+                return String(decoding: UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(query, 0))),
+                              as: UTF8.self)
+            }
+        }
+    }
+
+    func setConversationDraft(_ draft: String, id: UUID) throws {
+        try withDatabase { database in
+            let sql = draft.isEmpty ? "DELETE FROM conversation_drafts WHERE id=?" : """
+                INSERT INTO conversation_drafts (id, draft) VALUES (?, ?)
+                ON CONFLICT(id) DO UPDATE SET draft=excluded.draft
+                """
+            try statement(database, sql) { query in
+                try bind(id.uuidString, at: 1, to: query)
+                if !draft.isEmpty {
+                    let data = Data(draft.utf8)
+                    let code = data.withUnsafeBytes {
+                        sqlite3_bind_blob(query, 2, $0.baseAddress, Int32($0.count), transient)
+                    }
+                    try check(code, equals: SQLITE_OK)
+                }
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+            }
+        }
+    }
+
     func list(agent: String) throws -> [Entry] {
         try withDatabase { database in
             try statement(database, """
-                SELECT id, title, modified FROM chats WHERE agent=? ORDER BY modified DESC LIMIT 100
+                SELECT chats.id, COALESCE(chat_titles.title, chats.title), chats.modified
+                FROM chats LEFT JOIN chat_titles ON chat_titles.id = chats.id
+                WHERE chats.agent=? ORDER BY chats.modified DESC LIMIT 100
                 """) { query in
                 try bind(agent, at: 1, to: query)
                 var entries: [Entry] = []
@@ -293,6 +402,35 @@ struct ChatHistoryStore: Sendable {
                 }
                 try check(code, equals: SQLITE_DONE)
                 return entries
+            }
+        }
+    }
+
+    func savedTitle(for id: UUID) throws -> String? {
+        try withDatabase { database in
+            try statement(database, "SELECT title FROM chat_titles WHERE id=?") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                let result = sqlite3_step(query)
+                if result == SQLITE_DONE { return nil }
+                try check(result, equals: SQLITE_ROW)
+                return sqlite3_column_text(query, 0).map { String(cString: $0) }
+            }
+        }
+    }
+
+    func setTitle(_ title: String, for id: UUID, manual: Bool) throws -> Bool {
+        try withDatabase { database in
+            let conflict = manual ? "DO UPDATE SET title=excluded.title, origin=excluded.origin" : "DO NOTHING"
+            return try statement(database, """
+                INSERT INTO chat_titles (id, title, origin)
+                SELECT id, ?, ? FROM chats WHERE id=?
+                ON CONFLICT(id) \(conflict)
+                """) { query in
+                try bind(title, at: 1, to: query)
+                try bind(manual ? "manual" : "generated", at: 2, to: query)
+                try bind(id.uuidString, at: 3, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) > 0
             }
         }
     }
@@ -336,9 +474,12 @@ struct ChatHistoryStore: Sendable {
                 modified REAL NOT NULL, transcript BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE)
+            ;CREATE TABLE IF NOT EXISTS chat_titles (id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS project_names (id TEXT PRIMARY KEY, name TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS project_visibility (id TEXT PRIMARY KEY, visibility TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS workflow_drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL)
+            ;CREATE TABLE IF NOT EXISTS project_chat_focus (id TEXT PRIMARY KEY, chat TEXT NOT NULL)
+            ;CREATE TABLE IF NOT EXISTS conversation_drafts (id TEXT PRIMARY KEY, draft BLOB NOT NULL)
             """, nil, nil, nil), equals: SQLITE_OK)
         return try action(handle)
     }

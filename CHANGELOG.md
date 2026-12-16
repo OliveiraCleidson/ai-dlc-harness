@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Restore the last focused conversation and its unsent text draft when reopening a project, including conversations in auxiliary tabs. Browse other saved sessions from the **Conversations** menu.
+- Keep saved messages visible during reconnection. When a saved session is unavailable, offer to start a new conversation at the project's current AI-DLC stage while preserving the original history.
+- Add opt-in automatic titles and up to three reply suggestions based on the latest response and the current AI-DLC stage. The app uses a separate text-only OpenAI API request and stores the API key in macOS Keychain.
+- Rename conversations manually. Saved titles appear in the chat header, history, and auxiliary tabs.
+- Add a conversation diagnostics panel with connection and response timings, the last agent event, and the failure reason when available. Operational logs are available in macOS Console.
+
+### Changed
+
+- Use contextual replies in place of fixed follow-up prompts. Clicking a suggestion or pressing Tab on a matching completion inserts an editable draft. Sending remains a separate action.
+- Show elapsed response time, the active tool, and pending permission requests in the chat. Transport details are available from the diagnostics panel.
+- Document recovery, conversation settings, and the `--workspace-restore` regression scenario.
+
+### Fixed
+
+- Detect idle disconnections across ACP and Codex App Server and attempt to reconnect once when the same session can be resumed.
+- Preserve partial replies after an interruption and indicate when delivery is uncertain. Restoring a conversation keeps pending AI-DLC decisions available for explicit review and sends no queued messages or approvals.
+- Keep explicitly closed auxiliary tabs closed on relaunch while retaining their conversations in project history.
+- Show completed ACP tool calls in the activity timeline when their results arrive as text or lists. Indicate when a finished turn contains a tool whose completion was unconfirmed.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

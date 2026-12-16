@@ -120,7 +120,7 @@ final class VoiceTurn: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     showError("Reconecte o agente para enviar a gravação.")
                     return
                 }
-                if let id = session.send(text) {
+                if let id = session.send(text, userInitiated: true) {
                     removeRecording()
                     phase = .waiting(id)
                 } else if session.status == .closed {

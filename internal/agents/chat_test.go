@@ -17,6 +17,18 @@ import (
 	"aidlc/internal/workflow"
 )
 
+func TestIdleACPReportsDisconnect(t *testing.T) {
+	inbox := make(chan rpcMessage)
+	close(inbox)
+	commands := chatCommands{input: make(chan chatCommand)}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	command, ok := commands.next(ctx, &acpConnection{inbox: inbox}, nil)
+	if !ok || command.err != ErrAgentDisconnected {
+		t.Fatalf("expected idle disconnect, got %#v (available: %t)", command, ok)
+	}
+}
+
 func TestProjectAssistantUsesProjectDirectoryWithoutWorkflowProfile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX shell")
@@ -31,6 +43,9 @@ IFS= read -r request
 case "$request" in *'"customAgents"'*) exit 2 ;; esac
 case "$request" in *'"method":"session/new"'*'"cwd":"'"$(pwd -P)"'"'*) ;; *) exit 3 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"assistant-session"}}'
+# The client closes stdin after receiving the session response.
+IFS= read -r request && exit 4
+exit 0
 `)
 	var output bytes.Buffer
 	if err := ProjectAssistant(t.Context(), workspace, "kiro", "", strings.NewReader(""), &output); err != nil {
@@ -146,6 +161,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
 IFS= read -r request
 case "$request" in *'"method":"session/load"'*'"includeMcpJson":false'*'"cwd":"'"$(pwd -P)"'"'*'"sessionId":"saved-project"'*) ;; *) exit 2 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"saved-project"`+variant.mode+`}}'
+# Keep the adapter open until the client handles the load result.
+IFS= read -r request && exit 3
+exit 0
 `)
 			connection, err := startACP(t.Context(), os.Environ(), dir, filepath.Join(dir, "project-load-fixture"), nil)
 			if err != nil {
@@ -265,7 +283,9 @@ printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":
 printf '%s\n' '{"jsonrpc":"2.0","id":82,"method":"session/request_permission","params":{"sessionId":"session","toolCall":{"toolCallId":"read"},"options":[{"optionId":"read-once","name":"Allow once","kind":"allow_once"}]}}'
 IFS= read -r reply
 case "$reply" in *'"id":82'*'"optionId":"read-once"'*'"outcome":"selected"'*) ;; *) exit 2 ;; esac
-printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"result"}}]}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","rawOutput":"result","content":[{"type":"content","content":{"type":"text","text":"result"}}]}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call","toolCallId":"list","title":"List files","status":"pending"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"list","status":"completed","rawOutput":[{"type":"text","text":"result"}]}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 IFS= read -r request
 case "$request" in *'"method":"session/prompt"'*) ;; *) exit 3 ;; esac
@@ -330,6 +350,12 @@ printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
 	if tool := next("tool").Tool; tool == nil || tool.ID != "read" || tool.Status != "completed" ||
 		len(tool.Content) != 1 || tool.Content[0].Content == nil || tool.Content[0].Content.Text != "result" {
 		t.Fatalf("unexpected tool result: %+v", tool)
+	}
+	if tool := next("tool").Tool; tool == nil || tool.ID != "list" || tool.Status != "pending" {
+		t.Fatalf("unexpected pending tool: %+v", tool)
+	}
+	if tool := next("tool").Tool; tool == nil || tool.ID != "list" || tool.Status != "completed" {
+		t.Fatalf("unexpected completion with array output: %+v", tool)
 	}
 	next("done")
 

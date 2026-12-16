@@ -111,6 +111,13 @@ for line in sys.stdin:
     elif method == "thread/resume":
         assert params["threadId"] == conversation and params["excludeTurns"]
         workspace = Path((probe / "codex-workspace").read_text())
+        hold_resume = probe / "codex-hold-resume"
+        deadline = time.monotonic() + 20
+        while hold_resume.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if (probe / "codex-deny-resume").exists():
+            emit(id=request["id"], error={"code": -32602, "message": "Sessão anterior indisponível"})
+            continue
         (probe / "codex-resumed").touch()
         reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
     elif method == "model/list":
@@ -118,6 +125,10 @@ for line in sys.stdin:
                               "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}])
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
+        log = probe / "codex-restore-turns"
+        if "CONTINUIDADE da consulta anterior" in prompt or log.exists():
+            with log.open("a") as out:
+                out.write("turn/start\n")
         turn = str(request["id"])
         reply(request, turn={"id": turn})
         if plan_review:

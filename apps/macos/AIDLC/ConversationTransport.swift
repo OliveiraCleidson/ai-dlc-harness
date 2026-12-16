@@ -61,7 +61,7 @@ final class ProcessACPTransport: ACPTransport {
         guard output?.handle === handle else { return }
         if data.isEmpty {
             if let pending = output?.pending, !pending.isEmpty { output?.receive(pending) }
-            if output?.handle === handle { output?.ended("O agente encerrou a sessão ACP.") }
+            if output?.handle === handle { output?.ended("O agente perdeu a conexão.") }
             return
         }
         output?.pending.append(data)

@@ -7,6 +7,7 @@ struct ChatTranscript: Codable {
         let role: Role
         var text: String
         var artifacts: [ChatArtifact]?
+        var workflowInstruction: Bool?
     }
 
     struct CompletedTurn: Equatable {
@@ -35,19 +36,30 @@ struct ChatTranscript: Codable {
     private var turn: Turn?
     var resumeID: String?
     var profileRevision: String?
-    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision }
+    private(set) var titleAnchor: UUID?
+    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor }
 
     var hasActiveTurn: Bool { turn != nil }
+    var activeToolTitle: String? {
+        guard let id = turn?.id else { return nil }
+        return activities[id]?.tools.last(where: { $0.isRunning })?.title
+    }
     var title: String {
-        guard let text = messages.first(where: { $0.role == .user })?.text else { return "Nova conversa" }
+        guard let text = (messages.first { $0.id == titleAnchor } ?? messages.first { $0.role == .user })?.text else {
+            return "Nova conversa"
+        }
         return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))
     }
 
     var latestAnswer: String? { messages.last(where: { $0.role == .agent })?.text }
 
-    mutating func begin(_ text: String) -> UUID? {
+    mutating func rememberTitleSource(_ id: UUID) {
+        if titleAnchor == nil { titleAnchor = id }
+    }
+
+    mutating func begin(_ text: String, workflowInstruction: Bool = false) -> UUID? {
         guard turn == nil, !text.isEmpty else { return nil }
-        let message = Message(role: .user, text: text)
+        let message = Message(role: .user, text: text, workflowInstruction: workflowInstruction ? true : nil)
         append(message)
         turn = Turn(id: message.id)
         activities[message.id] = ChatActivity()
@@ -166,8 +178,14 @@ struct ChatTranscript: Codable {
         interrupt()
         messages = saved.messages
         activities = saved.activities
+        let unfinished = activities.keys.filter { activities[$0]?.state == .running }
+        for id in unfinished { activities[id]?.finish(.interrupted) }
+        if !unfinished.isEmpty {
+            notice("Havia um envio em andamento. Confira a conversa antes de reenviar.")
+        }
         resumeID = saved.resumeID
         profileRevision = saved.profileRevision
+        titleAnchor = saved.titleAnchor
         revision += 1
     }
 
@@ -177,6 +195,7 @@ struct ChatTranscript: Codable {
         activities.removeAll()
         resumeID = nil
         profileRevision = nil
+        titleAnchor = nil
         revision += 1
     }
 
@@ -193,6 +212,12 @@ struct ChatArtifact: Identifiable, Equatable, Codable {
 }
 
 struct ChatTool: Identifiable, Equatable, Codable {
+    enum Status: String {
+        case pending, completed, failed, interrupted, cancelled, unconfirmed
+        case inProgress = "in_progress"
+        case previewUnavailable = "preview_unavailable"
+    }
+
     struct Output: Identifiable, Equatable, Codable {
         struct TextBlock: Equatable, Codable { let type: String; let text: String? }
         let type: String
@@ -215,6 +240,14 @@ struct ChatTool: Identifiable, Equatable, Codable {
     }
 
     var needsAttention: Bool { status == "failed" || status == "preview_unavailable" }
+
+    func displayStatus(in activity: ChatActivity.State) -> Status {
+        let current = status.flatMap(Status.init(rawValue:)) ?? .inProgress
+        if activity != .running && (current == .pending || current == .inProgress) {
+            return .unconfirmed
+        }
+        return current
+    }
 }
 
 struct ChatActivity: Equatable, Codable {

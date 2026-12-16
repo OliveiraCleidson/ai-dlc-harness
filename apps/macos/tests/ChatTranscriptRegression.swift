@@ -106,6 +106,15 @@ struct ChatTranscriptRegression {
         precondition(chat.finish(cancelled: true)?.cancelled == true)
         precondition(chat.activities[turn]?.state == .cancelled)
 
+        let completed = chat.begin("Outra verificação")!
+        chat.receiveTool(.init(toolCallId: "confirmed", status: "pending"))
+        chat.receiveTool(.init(toolCallId: "unconfirmed", status: "in_progress"))
+        precondition(chat.activities[completed]?.tools.map { $0.displayStatus(in: .running) } == [.pending, .inProgress])
+        chat.receiveTool(.init(toolCallId: "confirmed", status: "completed"))
+        _ = chat.finish()
+        let closed = chat.activities[completed]!
+        precondition(closed.tools.map { $0.displayStatus(in: closed.state) } == [.completed, .unconfirmed])
+
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("test.sqlite3")

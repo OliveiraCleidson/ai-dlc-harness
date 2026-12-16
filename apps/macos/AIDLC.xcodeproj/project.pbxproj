@@ -31,6 +31,7 @@
 		A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000053 /* WorkflowDecision.swift */; };
 		B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000010 /* ConversationIdentity.swift */; };
 		B61D1C000000000000000021 /* ConversationTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000011 /* ConversationTransport.swift */; };
+		B61D1C000000000000000027 /* ConversationMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000017 /* ConversationMetadata.swift */; };
 		B61D1C000000000000000022 /* JourneyModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000012 /* JourneyModel.swift */; };
 		B61D1C000000000000000023 /* ProjectWorkspaceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */; };
 		B61D1C000000000000000041 /* ProjectImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000040 /* ProjectImport.swift */; };
@@ -72,6 +73,7 @@
 		C71D1C000000000000000016 /* ConstructionPlanReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConstructionPlanReview.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000010 /* ConversationIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationIdentity.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000011 /* ConversationTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTransport.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000017 /* ConversationMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationMetadata.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000012 /* JourneyModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyModel.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspaceModel.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000040 /* ProjectImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectImport.swift; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 				A1D1C0000000000000000049 /* AppTypography.swift */,
 				B61D1C000000000000000010 /* ConversationIdentity.swift */,
 				B61D1C000000000000000011 /* ConversationTransport.swift */,
+				B61D1C000000000000000017 /* ConversationMetadata.swift */,
 				B61D1C000000000000000012 /* JourneyModel.swift */,
 				B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */,
 				B61D1C000000000000000040 /* ProjectImport.swift */,
@@ -230,6 +233,7 @@
 				B61D1C000000000000000041 /* ProjectImport.swift in Sources */,
 				B61D1C000000000000000022 /* JourneyModel.swift in Sources */,
 				B61D1C000000000000000021 /* ConversationTransport.swift in Sources */,
+				B61D1C000000000000000027 /* ConversationMetadata.swift in Sources */,
 				B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */,
 				A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */,
 				A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */,

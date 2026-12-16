@@ -165,6 +165,7 @@ final class ProjectWorkspaceModel: ObservableObject {
     @Published private(set) var state: State
     @Published private(set) var projectAgent: SetupAgent?
     @Published private(set) var importFlow: ProjectImport?
+    @Published private(set) var conversationHistoryError: String?
     private var availability: [SetupAgent: Bool] = [:]
 
     let fileTree = ProjectFileTree()
@@ -182,6 +183,9 @@ final class ProjectWorkspaceModel: ObservableObject {
     private var startSubscription: AnyCancellable?
     private var reviewTasks: [UUID: Task<Void, Never>] = [:]
     private var importTask: Task<Void, Never>?
+    private var hydratedChatProject: UUID?
+    private var restoringChatFocus = false
+    private var chatContextConfirmed = false
 
     init(session: ConversationViewModel, repository: ChatHistoryStore, preferences: UserDefaults,
          preferredAgent: SetupAgent?, legacyEntry: Bool) {
@@ -205,6 +209,15 @@ final class ProjectWorkspaceModel: ObservableObject {
             state = State(selection: .project(id, profile))
         } else {
             state = State(selection: .projects)
+        }
+        tabs.onChatFocus = { [weak self] projectID in
+            guard let self, !self.restoringChatFocus, self.selected?.id == projectID else { return }
+            self.reconcileConnection()
+            if !self.legacyEntry, self.tabs.lastChat(in: .project(projectID)).id == .main,
+               self.session.target?.project?.project.id != projectID {
+                do { try self.repository.setProjectFocus(projectID, conversation: nil) }
+                catch { self.conversationHistoryError = error.localizedDescription }
+            }
         }
         session.$completedTurn
             .compactMap { $0 }
@@ -261,6 +274,8 @@ final class ProjectWorkspaceModel: ObservableObject {
                 changeSelection(.projects)
             }
             state.projectsLoaded = true
+            hydrateChatFocus()
+            reconcileConnection()
             if let current = selected { await refresh(current) }
             for project in projects where project.id != selected?.id {
                 if Task.isCancelled { break }
@@ -361,14 +376,81 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     func openChat(agent: SetupAgent) {
         guard let project = selected else { tabs.openChat(agent: agent, project: nil); return }
-        tabs.openChat(agent: agent, project: project) { [weak self] in
+        let target = state.selection.profile.map {
+            ConversationTarget.project(ProjectConversation(project: project, profile: $0, agent: agent,
+                                                           observer: !legacyEntry, assistant: true))
+        }
+        tabs.openChat(agent: agent, project: project, target: target) { [weak self] in
             Task { await self?.refresh(project, repeatIfLoading: true) }
         }
         Task { await refresh(project, repeatIfLoading: true) }
     }
 
+    func projectConversations() throws -> [ChatHistoryStore.ProjectEntry] {
+        guard let selected else { return [] }
+        return try repository.projectConversations(selected.id)
+    }
+
+    @discardableResult
+    func showSavedConversation(_ entry: ChatHistoryStore.ProjectEntry) -> Bool {
+        guard let project = selected, session.status != .waiting,
+              let target = entry.target(in: project, displayingWith: state.selection.profile ?? .preparation, legacy: legacyEntry)
+        else { return false }
+        let scope = WorkspaceTabs.Scope.project(project.id)
+        if tabs.focusAssistant(entry.id, in: scope) { return true }
+        if session.conversationID == entry.id, session.target == target {
+            tabs.select(.main, in: scope)
+            return true
+        }
+        let isMain = !entry.isAssistant && entry.savedProfile == state.selection.profile &&
+            state.progress[project.id]?.boundary?.mode != .closed
+        let wasRestoring = restoringChatFocus
+        restoringChatFocus = true
+        defer {
+            restoringChatFocus = wasRestoring
+            if !wasRestoring { reconcileConnection() }
+        }
+        if isMain {
+            guard session.restore(entry.id, targeting: target) else { return false }
+            session.deferProjectOpen()
+            tabs.select(.main, in: scope)
+            return true
+        }
+        return tabs.openChat(agent: target.agent, project: project, target: target, saved: entry) { [weak self] in
+            Task { await self?.refresh(project, repeatIfLoading: true) }
+        }
+    }
+
+    var canStartReplacement: Bool {
+        guard let project = selected, let item = state.progress[project.id], item.installed,
+              item.boundary?.mode != .closed, state.selection.profile != nil,
+              state.errors[project.id] == nil, !state.loading.contains(project.id) else { return false }
+        return chatContextConfirmed
+    }
+
+    @discardableResult
+    func continueInNewConversation(_ previous: ConversationViewModel) -> Bool {
+        guard canStartReplacement, canChangeProject, let project = selected else { return false }
+        if previous !== session, let target = previous.target?.project, target.assistant,
+           availability[target.agent] != false {
+            openChat(agent: target.agent)
+            return true
+        }
+        guard let projectAgent, legacyEntry || availability[projectAgent] != false else { return false }
+        let scope = WorkspaceTabs.Scope.project(project.id)
+        session.setProjectFocus(false)
+        session.close()
+        restoringChatFocus = true
+        tabs.select(.main, in: scope)
+        restoringChatFocus = false
+        reconcileConnection(restoreLegacyHistory: false)
+        return true
+    }
+
     func activate(_ profile: ProjectProfile) {
         guard canChangeProject, let project = selected, state.selection.profile != profile else { return }
+        session.setProjectFocus(false)
+        session.close()
         changeSelection(.project(project.id, profile))
     }
 
@@ -426,7 +508,13 @@ final class ProjectWorkspaceModel: ObservableObject {
             state.documentRevisions[project.id, default: 0] += 1
             state.errors[project.id] = nil
             guard selected?.id == project.id else { return }
-            reconcileConnection()
+            chatContextConfirmed = true
+            if action == .authorize, item.boundary?.canBuild == true, session.target?.project?.construction != true {
+                session.setProjectFocus(false)
+                session.close()
+                tabs.select(.main, in: .project(project.id))
+            }
+            reconcileConnection(restoreLegacyHistory: action != .authorize)
             if action == .authorize, item.boundary?.canBuild == true, item.gate == nil, !item.unresolvedConstructionReview {
                 if session.status == .ready { startConstruction(in: session) }
                 else if let authorizedTarget = session.target {
@@ -686,7 +774,7 @@ final class ProjectWorkspaceModel: ObservableObject {
             state.projectsLoaded = true
             state.progress[project.id] = item
             state.pendingProjectFolder = nil
-            changeSelection(.project(project.id, .preparation))
+            changeSelection(.project(project.id, .preparation), confirmedChatContext: true)
             return true
         } catch {
             let path = requested?.path ?? state.pendingProjectFolder?.path ?? projectRoot.path
@@ -711,6 +799,7 @@ final class ProjectWorkspaceModel: ObservableObject {
         var shouldPrepare = prepare
         repeat {
             let preparing = shouldPrepare
+            let observedTurn = session.completedTurn?.id
             let previousSkills = state.progress[project.id]?.visualSkillsAvailable == true
             do {
                 let item = try await Task.detached(priority: .utility) {
@@ -720,6 +809,7 @@ final class ProjectWorkspaceModel: ObservableObject {
                 state.progress[project.id] = item
                 state.documentRevisions[project.id, default: 0] += 1
                 state.errors[project.id] = nil
+                if state.selection.projectID == project.id { chatContextConfirmed = true }
                 if !legacyEntry, state.selection.projectID == project.id, item.installed {
                     let profile: ProjectProfile = if !item.vision || !item.environment { .preparation }
                         else if item.phase != "preparation" || state.selection.profile == .execution { .execution }
@@ -736,12 +826,14 @@ final class ProjectWorkspaceModel: ObservableObject {
                 // Preserve a confirmed conversation and gate when refreshing encounters a transient failure.
                 state.errors[project.id] = error.localizedDescription
             }
-            if state.selection.projectID == project.id { reconcileConnection() }
+            if state.selection.projectID == project.id {
+                reconcileConnection(workflowRefreshed: state.errors[project.id] == nil && observedTurn == session.completedTurn?.id)
+            }
             shouldPrepare = false
         } while refreshAgain.remove(project.id) != nil && !Task.isCancelled
     }
 
-    private func changeSelection(_ selection: WorkspaceSelection) {
+    private func changeSelection(_ selection: WorkspaceSelection, confirmedChatContext: Bool = false) {
         if state.selection != selection { startSubscription = nil }
         state.selection = selection
         if case .project(let id, let profile) = selection {
@@ -750,35 +842,125 @@ final class ProjectWorkspaceModel: ObservableObject {
             preferences.set(id.uuidString, forKey: "projects.selectedID")
             preferences.set(profile?.rawValue ?? "", forKey: "projects.profile")
         }
+        hydrateChatFocus()
+        if confirmedChatContext { chatContextConfirmed = true }
         reconcileConnection()
     }
 
-    private func reconcileConnection() {
+    private func hydrateChatFocus() {
+        let project = selected
+        guard hydratedChatProject != project?.id else { return }
+        if let previous = hydratedChatProject {
+            for (_, conversation) in tabs.assistants(in: .project(previous)) { conversation.setProjectFocus(false) }
+        }
+        hydratedChatProject = project?.id
+        chatContextConfirmed = false
+        conversationHistoryError = nil
+        session.setProjectFocus(false)
+        session.close()
+        guard let project, !legacyEntry else { return }
+        let scope = WorkspaceTabs.Scope.project(project.id)
+        restoringChatFocus = true
+        defer { restoringChatFocus = false }
+        do {
+            switch try repository.projectFocus(project.id) {
+            case .conversation(let id):
+                guard let entry = try repository.projectConversations(project.id, id: id).first else {
+                    try repository.setProjectFocus(project.id, conversation: nil)
+                    tabs.select(.main, in: scope)
+                    return
+                }
+                if state.selection.profile == nil, let profile = entry.savedProfile {
+                    state.selection = .project(project.id, profile)
+                    profiles[project.id] = profile
+                    preferences.set(profile.rawValue, forKey: "projects.profile")
+                }
+                if !showSavedConversation(entry) {
+                    try repository.setProjectFocus(project.id, conversation: nil)
+                    tabs.select(.main, in: scope)
+                }
+            case .main, .legacy:
+                tabs.select(.main, in: scope)
+            }
+        } catch {
+            conversationHistoryError = error.localizedDescription
+        }
+    }
+
+    private func reconcileConnection(workflowRefreshed: Bool = false, restoreLegacyHistory: Bool = true) {
         if case .freeChat(let agent) = state.selection {
             session.activate(agent.map(ConversationTarget.free))
-        } else if let project = selected, let item = state.progress[project.id], item.installed,
-                  let profile = state.selection.profile,
-                  profile != .execution || (item.vision && item.environment) {
+            return
+        }
+        guard let project = selected else {
+            if !(legacyEntry && state.selection == .projects && session.target?.project == nil) { session.activate(nil) }
+            return
+        }
+        let scope = WorkspaceTabs.Scope.project(project.id)
+        let last = tabs.lastChat(in: scope)
+        let assistants = tabs.assistants(in: scope)
+        for (_, conversation) in assistants {
+            if case .assistant(_, let active) = last.content, active === conversation { continue }
+            conversation.setProjectFocus(false)
+        }
+        if last.id != .main { session.setProjectFocus(false) }
+        let item = state.progress[project.id]
+        let profile = state.selection.profile
+        let ready = item?.installed == true && profile != nil &&
+            (profile != .execution || (item?.vision == true && item?.environment == true)) &&
+            (legacyEntry || item?.boundary?.mode != .closed)
+        if ready, let item, let profile {
             if decisions[project.id] == nil { decisions[project.id] = WorkflowDecision(project: project, store: repository) }
-            if item.boundary?.mode == .closed && !legacyEntry {
-                session.activate(nil)
-                for (_, conversation) in tabs.assistants(in: .project(project.id)) { conversation.activate(nil) }
-                return
-            }
-            if let agent = projectAgent, legacyEntry || availability[agent] != false {
-                session.activate(.project(ProjectConversation(project: project, profile: profile, agent: agent,
-                                                               managed: !legacyEntry, construction: !legacyEntry && item.boundary?.canBuild == true)))
-            } else if session.status != .waiting {
-                session.activate(nil)
-            }
-            for (agent, conversation) in tabs.assistants(in: .project(project.id)) where conversation.status != .waiting {
+            if let agent = projectAgent, !session.showingSavedConversation {
                 let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent,
-                                                                            observer: !legacyEntry))
-                if availability[agent] != false { conversation.activate(target, restoreLatest: false) }
-                else { conversation.activate(nil) }
+                                                                            managed: !legacyEntry,
+                                                                            construction: !legacyEntry && item.boundary?.canBuild == true))
+                if session.target != target, session.status != .waiting {
+                    let fallbackToMainHistory = restoreLegacyHistory &&
+                        ((try? repository.projectFocus(project.id)) == .legacy || (last.id != .main && session.target == nil))
+                    session.activate(target, restoreLatest: fallbackToMainHistory, startConnection: false)
+                    session.saveProjectFocus()
+                }
             }
-        } else if !(legacyEntry && state.selection == .projects && session.target?.project == nil) {
-            session.activate(nil)
+            if session.target?.project?.project.id == project.id {
+                session.updateWorkflow(.init(phase: item.phase, stage: item.stage,
+                                             revision: item.gateRevision ?? item.reviewRevision ?? item.boundary?.revision,
+                                             awaitingDecision: item.gate != nil || item.unresolvedConstructionReview ||
+                                                item.boundary?.mode == .ready || item.stale == true ||
+                                                state.errors[project.id] != nil),
+                                       refreshed: workflowRefreshed)
+            }
+            for (agent, conversation) in assistants where !conversation.showingSavedConversation && conversation.status != .waiting {
+                let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent,
+                                                                            observer: !legacyEntry, assistant: true))
+                if conversation.target != target {
+                    conversation.activate(target, restoreLatest: false, startConnection: false)
+                    conversation.saveProjectFocus()
+                }
+            }
+        }
+
+        for conversation in [session] + assistants.map(\.1) {
+            guard let target = conversation.target?.project, target.project.id == project.id else { continue }
+            let focused = switch last.content {
+            case .main: conversation === session
+            case .assistant(_, let active): conversation === active
+            default: false
+            }
+            let compatible = target.profile == profile && (conversation === session
+                ? target.construction == (!legacyEntry && item?.boundary?.canBuild == true)
+                : target.assistant && conversation.usesCurrentHistoryKey)
+            let installed = legacyEntry || availability[target.agent] != false
+            let validated = chatContextConfirmed && state.errors[project.id] == nil
+            let alreadyConnected = conversation.status == .ready || conversation.status == .waiting
+            let allowed = ready && compatible && installed && (validated || alreadyConnected)
+            let reason = if !validated && state.errors[project.id] != nil { "Não foi possível verificar o andamento do projeto." }
+                else if !installed { "\(target.agent.name) está indisponível." }
+                else if !chatContextConfirmed || item == nil { "Verificando o andamento do projeto…" }
+                else if !compatible || !ready { "O andamento do AI-DLC mudou desde esta conversa." }
+                else { nil as String? }
+            if !legacyEntry { conversation.setProjectFocus(focused) }
+            conversation.configureProjectConnection(allowed: allowed, start: focused, unavailableReason: reason)
         }
     }
 

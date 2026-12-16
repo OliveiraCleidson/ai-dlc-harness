@@ -22,7 +22,7 @@ swiftc apps/macos/AIDLC/ChatTranscript.swift apps/macos/AIDLC/ChatMarkdown.swift
 "$test_root/chat-transcript-regression"
 
 swiftc -swift-version 6 apps/macos/AIDLC/JourneyState.swift apps/macos/AIDLC/ConversationIdentity.swift \
-    apps/macos/AIDLC/ConversationViewModel.swift apps/macos/AIDLC/ConversationTransport.swift \
+    apps/macos/AIDLC/ConversationViewModel.swift apps/macos/AIDLC/ConversationTransport.swift apps/macos/AIDLC/ConversationMetadata.swift \
     apps/macos/AIDLC/AIDLCHelper.swift apps/macos/AIDLC/AgentSetupService.swift \
     apps/macos/AIDLC/ChatHistoryStore.swift apps/macos/AIDLC/ChatTranscript.swift \
     apps/macos/tests/ConversationRegression.swift -o "$test_root/conversation-regression"
@@ -35,6 +35,7 @@ xcodebuild -project apps/macos/AIDLC.xcodeproj -scheme AIDLC -configuration Debu
 case "${1:-}" in
     --import-project) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" import-project ;;
     --workspace-shell) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-shell ;;
+    --workspace-restore) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-restore ;;
     --agent-context) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" agent-context ;;
     --workflow-fixture) swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/bin" workflow-fixture ;;
     --workflow-real) swift apps/macos/tests/OnboardingRegression.swift "$app" "/usr/bin" workflow-real ;;
@@ -45,5 +46,6 @@ case "${1:-}" in
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/bin" workflow-fixture
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" agent-context
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-shell
+       swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" workspace-restore
        swift apps/macos/tests/OnboardingRegression.swift "$app" "$test_root/context-bin" import-project ;;
 esac

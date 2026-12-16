@@ -68,6 +68,8 @@ func startACP(parent context.Context, env []string, dir, executable string, argu
 
 const maxAgentFrame = 16 * 1024 * 1024
 
+var ErrAgentDisconnected = errors.New("o agente encerrou a conexão")
+
 func startAgentRPC(parent context.Context, env []string, dir, executable string, arguments []string, native bool) (*acpConnection, error) {
 	ctx, cancel := context.WithCancel(parent)
 	command := exec.CommandContext(ctx, executable, arguments...)
@@ -120,7 +122,7 @@ func (connection *acpConnection) disconnected() error {
 	if connection.readErr != nil {
 		return fmt.Errorf("ler eventos do agente: %w", connection.readErr)
 	}
-	return errors.New("o agente encerrou a conexão")
+	return ErrAgentDisconnected
 }
 
 func (connection *acpConnection) close() {

@@ -24,10 +24,139 @@ private final class TransportFixture: ACPTransport {
 @main
 struct ConversationRegression {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         try verifyNavigation()
         try verifyConnectionIsolation()
         try verifyContextHistory()
+        try verifyProjectFocusAndResume()
+        try verifyIdleRecovery()
+        try await verifyMetadata()
+        try await verifyLateMetadata()
+    }
+
+    @MainActor
+    static func verifyIdleRecovery() throws {
+        let fixture = TransportFixture()
+        let model = ConversationViewModel(transport: fixture)
+        model.activate(.free(.claude))
+        let ready = #"{"kind":"ready","provider":"claude","transport":"acp","resumeId":"existing"}"#
+        fixture.emit(ready, from: 0)
+        model.updateDraft("rascunho")
+        fixture.end("queda em repouso", from: 0)
+        precondition(fixture.arguments.count == 2 && fixture.arguments.last?.last == "existing")
+        precondition(model.draft == "rascunho" && fixture.sent.isEmpty)
+        fixture.emit(ready, from: 1)
+        fixture.end("nova queda", from: 1)
+        precondition(model.status == .closed && fixture.arguments.count == 2)
+        model.reconnect()
+        fixture.emit(ready, from: 2)
+        precondition(model.sendDraft() != nil)
+        fixture.emit(#"{"kind":"text","text":"Resposta parcial"}"#, from: 2)
+        model.updateDraft("mensagem em fila")
+        precondition(model.sendDraft() != nil)
+        fixture.end("queda no turno", from: 2)
+        precondition(model.status == .closed && model.latestAnswer == "Resposta parcial")
+        precondition(model.queue.first?.text == "mensagem em fila" && fixture.sent.count == 1)
+        precondition(model.detail.contains("interrompida"))
+        print("Sessão: retoma ociosidade uma vez, preserva a saída parcial e nunca reenvia na retomada.")
+    }
+
+    @MainActor
+    static func verifyMetadata() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ChatHistoryStore(databaseURL: folder.appendingPathComponent("history.sqlite3"))
+        let fixture = TransportFixture()
+        var requests: [ConversationMetadata.Input] = []
+        var titleResult: CheckedContinuation<ConversationMetadata.Output?, Never>?
+        let model = ConversationViewModel(history: store, transport: fixture, metadataGenerator: { input in
+            requests.append(input)
+            if input.wantsTitle {
+                return await withCheckedContinuation { titleResult = $0 }
+            }
+            return .init(title: nil, suggestions: ["Quais requisitos ainda estão pendentes?",
+                                                    "Quais requisitos ainda estão pendentes?", "Aprovo o plano.", "/run"])
+        })
+        model.activate(.free(.claude))
+        fixture.emit(#"{"kind":"ready","provider":"claude","transport":"acp"}"#, from: 0)
+        model.updateDraft("Especificar o checkout")
+        precondition(model.sendDraft() != nil)
+        for _ in 0..<100 where titleResult == nil { await Task.yield() }
+        precondition(titleResult != nil && model.status == .waiting)
+        let modifiedBefore = try store.list(agent: "claude").first?.modified
+        precondition(model.rename("Título escolhido"))
+        let modifiedAfter = try store.list(agent: "claude").first?.modified
+        precondition(modifiedBefore == modifiedAfter)
+        fixture.emit(#"{"kind":"text","text":"Falta decidir o fluxo de estorno."}"#, from: 0)
+        fixture.emit(#"{"kind":"done"}"#, from: 0)
+        titleResult?.resume(returning: .init(title: "Título tardio", suggestions: nil))
+        for _ in 0..<100 where model.suggestions.isEmpty { await Task.yield() }
+        precondition(model.title == "Título escolhido")
+        precondition(model.suggestions == ["Quais requisitos ainda estão pendentes?"])
+        precondition(requests.count == 2 && requests.last?.messages.last?.text == "Falta decidir o fluxo de estorno.")
+        precondition(fixture.sent.count == 1)
+        let restored = try store.list(agent: "claude").first?.title
+        precondition(restored == "Título escolhido")
+        let separateID = UUID()
+        var separate = ChatTranscript()
+        _ = separate.begin("Conferir devoluções")
+        _ = separate.finish()
+        try store.save(separate, id: separateID, agent: "claude")
+        let generated = try store.setTitle("Fluxo de devoluções", for: separateID, manual: false)
+        precondition(generated)
+        try store.save(separate, id: separateID, agent: "claude")
+        let titles = try store.list(agent: "claude").map(\.title)
+        precondition(Set(titles) == ["Fluxo de devoluções", "Título escolhido"])
+        model.close()
+        print("Metadados: tarefa contextual separada, filtro de sugestões e edição manual persistente.")
+    }
+
+    @MainActor
+    static func verifyLateMetadata() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ChatHistoryStore(databaseURL: folder.appendingPathComponent("history.sqlite3"))
+        let fixture = TransportFixture()
+        var suggestionResult: CheckedContinuation<ConversationMetadata.Output?, Never>?
+        let model = ConversationViewModel(history: store, transport: fixture, metadataGenerator: { request in
+            if request.wantsTitle { return .init(title: nil, suggestions: nil) }
+            precondition(request.workflow?.stage == "requirements")
+            precondition(request.messages.last?.text == "Falta rever os requisitos.")
+            return await withCheckedContinuation { suggestionResult = $0 }
+        })
+        let project = ChatHistoryStore.Project(id: UUID(), path: folder.path)
+        model.activate(.project(.init(project: project, profile: .execution, agent: .kiro)))
+        model.updateWorkflow(.init(phase: "inception", stage: "requirements", revision: "v1", awaitingDecision: false), refreshed: true)
+        fixture.emit(#"{"kind":"ready","provider":"kiro","transport":"acp"}"#, from: 0)
+        model.updateDraft("Rever os requisitos")
+        precondition(model.sendDraft() != nil)
+        fixture.emit(#"{"kind":"text","text":"Falta rever os requisitos."}"#, from: 0)
+        fixture.emit(#"{"kind":"done"}"#, from: 0)
+        precondition(suggestionResult == nil)
+        model.updateWorkflow(.init(phase: "inception", stage: "requirements", revision: "v1", awaitingDecision: false), refreshed: true)
+        for _ in 0..<100 where suggestionResult == nil { await Task.yield() }
+        precondition(suggestionResult != nil)
+        model.updateWorkflow(.init(phase: "inception", stage: "requirements", revision: "v2", awaitingDecision: true), refreshed: true)
+        suggestionResult?.resume(returning: .init(title: nil, suggestions: ["Sugestão atrasada"]))
+        for _ in 0..<10 { await Task.yield() }
+        precondition(model.suggestions.isEmpty)
+
+        var transcript = ChatTranscript()
+        _ = transcript.begin("mensagem interna", workflowInstruction: true)
+        _ = transcript.finish()
+        let user = transcript.begin("Rever checkout\n\nsenha: exemplo\n\nArquivo anexado: arquivo.md\n\nconteúdo privado")!
+        transcript.rememberTitleSource(user)
+        transcript.receiveText("Revisão necessária.")
+        _ = transcript.finish()
+        let input = ConversationMetadata.Input(transcript: transcript, workflow: nil, title: true, suggestions: true)
+        precondition(input.messages.map(\.text) == ["Rever checkout", "Revisão necessária."])
+        let request = try ConversationMetadataService.request(for: input, key: "test-key")
+        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        precondition(request.url?.host == "api.openai.com" && body["tools"] == nil && body["store"] as? Bool == false)
+        let payload = String(decoding: request.httpBody!, as: UTF8.self)
+        precondition(!payload.contains("test-key") && !payload.contains("conteúdo privado"))
+        model.close()
+        print("Metadados: aguardam etapa atualizada, descartam resultado obsoleto e excluem anexos e linhas de credenciais.")
     }
 
     static func verifyNavigation() throws {
@@ -131,6 +260,87 @@ struct ConversationRegression {
         assistant.refreshHistory()
         precondition(assistant.history.map(\.id) == [assistantID] && assistant.restore(assistantID))
         precondition(assistant.transcript.title == "conversa da aba anterior")
+
+        var latest = ChatTranscript()
+        _ = latest.begin("atividade mais recente no contexto")
+        _ = latest.finish()
+        let latestID = UUID()
+        try history.save(latest, id: latestID, agent: target.historyKey)
+        let legacyLaunch = ConversationViewModel(history: history, transport: TransportFixture())
+        legacyLaunch.activate(target)
+        precondition(legacyLaunch.conversationID == latestID)
         print("Histórico: chat livre, projeto e abas anteriores preservam chaves distintas no SQLite.")
+    }
+
+    @MainActor
+    static func verifyProjectFocusAndResume() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = ChatHistoryStore(databaseURL: url.appendingPathComponent("history.sqlite"))
+        let project = try store.registerProject(path: url.appendingPathComponent("A").path)
+        let other = try store.registerProject(path: url.appendingPathComponent("B").path)
+        let target = ConversationTarget.project(ProjectConversation(project: project, profile: .execution, agent: .codex,
+                                                                     observer: true, assistant: true))
+        let first = TransportFixture()
+        let old = ConversationViewModel(history: store, transport: first)
+        old.activate(target, restoreLatest: false, startConnection: false)
+        old.setProjectFocus(true)
+        old.configureProjectConnection(allowed: true, start: true)
+        let id = old.conversationID
+        let ready = #"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"codex-app-server:older","profileRevision":"rev1"}"#
+        first.emit(ready, from: 0)
+        precondition(old.send("Conversa anterior", userInitiated: true) != nil)
+        first.emit(#"{"kind":"text","text":"Histórico anterior"}"#, from: 0)
+        first.emit(#"{"kind":"done"}"#, from: 0)
+        old.updateDraft("rascunho com acentos e 🌸")
+
+        old.setProjectFocus(false)
+        var transcript = ChatTranscript()
+        _ = transcript.begin("Conversa mais recente")
+        _ = transcript.finish()
+        let newerID = UUID()
+        try store.save(transcript, id: newerID, agent: target.historyKey)
+        old.setProjectFocus(true)
+        let focus = try store.projectFocus(project.id)
+        let otherFocus = try store.projectFocus(other.id)
+        let entries = try store.projectConversations(project.id)
+        precondition(focus == .conversation(id) && otherFocus == .legacy)
+        precondition(entries.map(\.id) == [newerID, id])
+        precondition(entries[1].target(in: project, displayingWith: .preparation, legacy: false) == target)
+        precondition(entries[1].target(in: other, displayingWith: .preparation, legacy: false) == nil)
+
+        let next = TransportFixture()
+        let restored = ConversationViewModel(history: store, transport: next)
+        restored.activate(target, restoreLatest: false, startConnection: false)
+        precondition(restored.restore(id))
+        precondition(restored.latestAnswer == "Histórico anterior" && restored.draft == "rascunho com acentos e 🌸")
+        restored.configureProjectConnection(allowed: false, start: true)
+        precondition(next.arguments.isEmpty && next.sent.isEmpty)
+        restored.configureProjectConnection(allowed: true, start: true)
+        restored.configureProjectConnection(allowed: true, start: true)
+        precondition(next.arguments == [target.arguments + ["codex-app-server:older", "rev1"]] && next.sent.isEmpty)
+        next.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"wrong","profileRevision":"rev1"}"#, from: 0)
+        precondition(restored.status == .closed && restored.latestAnswer == "Histórico anterior")
+        restored.reconnect()
+        next.emit(ready, from: 1)
+        precondition(restored.status == .ready && restored.conversationID == id && next.sent.isEmpty)
+        let reconnected = try store.projectConversations(project.id)
+        precondition(reconnected.map(\.id) == entries.map(\.id))
+        precondition(reconnected.map(\.entry.modified) == entries.map(\.entry.modified))
+
+        try store.setProjectFocus(project.id, conversation: nil)
+        let closedFocus = try store.projectFocus(project.id)
+        let retained = try store.projectConversations(project.id, id: id)
+        precondition(closedFocus == .main && retained.first?.id == id)
+
+        let emptyTarget = ConversationTarget.project(ProjectConversation(project: other, profile: .preparation, agent: .kiro))
+        let blank = ConversationViewModel(history: store, transport: TransportFixture())
+        blank.activate(emptyTarget, restoreLatest: false, startConnection: false)
+        blank.setProjectFocus(true)
+        blank.updateDraft("Primeira mensagem ainda não enviada")
+        let blankHistory = try store.load(blank.conversationID, agent: emptyTarget.historyKey)
+        let blankDraft = try store.conversationDraft(blank.conversationID)
+        precondition(blankHistory.messages.isEmpty && blankDraft == "Primeira mensagem ainda não enviada")
+        print("Retomada por projeto: foco distinto da atividade, rascunho persistente, identidade validada e zero reenvios.")
     }
 }

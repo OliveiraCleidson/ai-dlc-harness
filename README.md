@@ -88,7 +88,13 @@ If the workflow is waiting for answers while the question document is missing, u
 
 The chat supports streaming responses, tool activity, Markdown, text attachments, and queued messages. Conversation history stays in local SQLite. Session resume is available when the connection supports it. ElevenLabs voice is optional and uses a Keychain-stored API key.
 
-Type `/` to see commands advertised by the agent, use ↑ or ↓ to choose a matching command, and press Tab or Enter to complete it. After a response in the main project chat, select a suggested reply or start typing it and press Tab. The result is an editable draft. Enter sends the completed draft, Shift+Enter adds a newline, and Escape dismisses a visible suggestion.
+Reopening a project brings back the last conversation in focus and its unsent text draft. Open **Conversas** in the project tab bar to find other sessions. The saved transcript stays visible while the agent reconnects. If the saved session is unavailable, **Continuar em nova conversa** opens a new one using the project's current AI-DLC stage. Approvals and messages still require an explicit action.
+
+Type `/` to see commands advertised by the agent, use ↑ or ↓ to choose a matching command, and press Tab or Enter to complete it. Shift+Enter adds a newline.
+
+Open **Opções da conversa → Sugestões e títulos** to enable contextual suggestions and automatic titles with an OpenAI API key. The app stores the key in the macOS Keychain and sends bounded excerpts of the conversation and its AI-DLC stage to the auxiliary model. Click a suggestion, or type its prefix and press Tab, to insert an editable draft. Enter sends the draft and Escape dismisses suggestions. Use **Renomear conversa** to set a title manually.
+
+When a conversation disconnects while idle, the app tries once to resume it when the agent supports resumption. An interrupted turn keeps its partial reply and shows when its outcome could not be confirmed. **Opções da conversa → Diagnóstico** shows the last connection and turn timings. Operational events are also available in macOS Console under the app's bundle identifier and the `conversation` category.
 
 The **Workspace** (`Área de trabalho`) menu lists the shell shortcuts.
 

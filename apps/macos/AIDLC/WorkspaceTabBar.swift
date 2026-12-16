@@ -133,7 +133,7 @@ struct WorkspaceTabBar: View {
     private func label(for content: WorkspaceTabs.Content) -> (String, String) {
         switch content {
         case .main: (mainTitle, mainSymbol)
-        case .assistant(let agent, _): (agent.name, "bubble.left")
+        case .assistant(let agent, let session): (session.title == "Nova conversa" ? agent.name : session.title, "bubble.left")
         case .file(let document): (URL(fileURLWithPath: document.path).lastPathComponent, "doc.text")
         case .website: ("Navegador", "globe")
         case .report(let path): path == WorkspaceDocument.prototypePath

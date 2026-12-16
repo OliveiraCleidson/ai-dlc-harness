@@ -60,11 +60,13 @@ final class WorkspaceTabs: ObservableObject {
     private struct Stack {
         var tabs: [Tab] = []
         var active = ID.main
+        var lastChat = ID.main
     }
 
     @Published private var stacks: [Scope: Stack] = [:]
-    private var assistantTurns: [ID: AnyCancellable] = [:]
+    private var assistantSubscriptions: [ID: [AnyCancellable]] = [:]
     private let history: ChatHistoryStore
+    var onChatFocus: ((UUID) -> Void)?
 
     init(history: ChatHistoryStore) { self.history = history }
 
@@ -77,10 +79,16 @@ final class WorkspaceTabs: ObservableObject {
         return stack?.tabs.first(where: { $0.id == stack?.active }) ?? Tab(id: .main, content: .main)
     }
 
+    func lastChat(in scope: Scope) -> Tab {
+        let stack = stacks[scope]
+        return stack?.tabs.first(where: { $0.id == stack?.lastChat }) ?? Tab(id: .main, content: .main)
+    }
+
     func select(_ id: ID, in scope: Scope) {
         guard (stacks[scope]?.active ?? .main) != id,
               id == .main || stacks[scope]?.tabs.contains(where: { $0.id == id }) == true else { return }
         stacks[scope, default: Stack()].active = id
+        rememberChat(in: scope)
     }
 
     func moveSelection(by offset: Int, in scope: Scope) {
@@ -98,16 +106,37 @@ final class WorkspaceTabs: ObservableObject {
         }
     }
 
-    func openChat(agent: SetupAgent, project: ChatHistoryStore.Project?, afterTurn: (() -> Void)? = nil) {
-        let historyKey = project.map { "assistant:\($0.id.uuidString):\(agent.rawValue)" }
-        let session = ConversationViewModel(history: history, historyKeyOverride: historyKey)
+    func focusAssistant(_ conversationID: UUID, in scope: Scope) -> Bool {
+        guard let existing = stacks[scope]?.tabs.first(where: {
+            if case .assistant(_, let conversation) = $0.content { return conversation.conversationID == conversationID }
+            return false
+        }) else { return false }
+        select(existing.id, in: scope)
+        return true
+    }
+
+    @discardableResult
+    func openChat(agent: SetupAgent, project: ChatHistoryStore.Project?, target: ConversationTarget? = nil,
+                  saved: ChatHistoryStore.ProjectEntry? = nil, afterTurn: (() -> Void)? = nil) -> Bool {
         let scope = Scope(project: project)
+        if let saved, focusAssistant(saved.id, in: scope) { return true }
+        let session = ConversationViewModel(history: history,
+                                            historyKeyOverride: saved?.historyKey == target?.historyKey ? nil : saved?.historyKey)
+        if let target {
+            session.activate(target, restoreLatest: false, startConnection: false)
+            if let saved, !session.restore(saved.id) { return false }
+        }
         let id = ID.assistant(UUID())
+        assistantSubscriptions[id] = [
+            session.$transcript.map(\.title).combineLatest(session.$titleOverride)
+                .map { $1 ?? $0 }.removeDuplicates().dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        ]
         if let afterTurn {
-            assistantTurns[id] = session.$completedTurn.compactMap { $0 }.sink { _ in afterTurn() }
+            assistantSubscriptions[id]?.append(session.$completedTurn.compactMap { $0 }.sink { _ in afterTurn() })
         }
         append(Tab(id: id, content: .assistant(agent, session)), in: scope)
         if project == nil { session.activate(.free(agent)) }
+        return true
     }
 
     func openBrowser(in scope: Scope) {
@@ -187,15 +216,19 @@ final class WorkspaceTabs: ObservableObject {
     func close(_ id: ID, in scope: Scope) {
         guard var stack = stacks[scope], let index = stack.tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = stack.tabs.remove(at: index)
-        assistantTurns[id] = nil
+        assistantSubscriptions[id] = nil
         if case .assistant(_, let session) = tab.content { session.close() }
         if case .website(let browser) = tab.content { browser.stop() }
-        if stack.active == id { stack.active = index > 0 ? stack.tabs[index - 1].id : .main }
+        let closedActive = stack.active == id
+        if closedActive { stack.active = index > 0 ? stack.tabs[index - 1].id : .main }
+        let closedLastChat = stack.lastChat == id
+        if closedLastChat { stack.lastChat = .main }
         stacks[scope] = stack
+        if closedActive || closedLastChat { rememberChat(in: scope, fallback: closedLastChat) }
     }
 
     func closeAll() {
-        assistantTurns.removeAll()
+        assistantSubscriptions.removeAll()
         for stack in stacks.values {
             for tab in stack.tabs {
                 if case .assistant(_, let session) = tab.content { session.close() }
@@ -210,5 +243,17 @@ final class WorkspaceTabs: ObservableObject {
         stack.tabs.append(tab)
         stack.active = tab.id
         stacks[scope] = stack
+        rememberChat(in: scope)
+    }
+
+    private func rememberChat(in scope: Scope, fallback: Bool = false) {
+        guard case .project(let projectID) = scope else { return }
+        switch active(in: scope).id {
+        case .main, .assistant:
+            stacks[scope, default: Stack()].lastChat = active(in: scope).id
+        default:
+            guard fallback else { return }
+        }
+        onChatFocus?(projectID)
     }
 }

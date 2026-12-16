@@ -7,11 +7,12 @@ struct ProjectConversation: Hashable, Sendable {
     var managed = false
     var construction = false
     var observer = false
+    var assistant = false
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.project.id == rhs.project.id && lhs.project.path == rhs.project.path &&
         lhs.profile == rhs.profile && lhs.agent == rhs.agent && lhs.managed == rhs.managed &&
-        lhs.construction == rhs.construction && lhs.observer == rhs.observer
+        lhs.construction == rhs.construction && lhs.observer == rhs.observer && lhs.assistant == rhs.assistant
     }
 
     func hash(into hasher: inout Hasher) {
@@ -22,6 +23,7 @@ struct ProjectConversation: Hashable, Sendable {
         hasher.combine(managed)
         hasher.combine(construction)
         hasher.combine(observer)
+        hasher.combine(assistant)
     }
 }
 
@@ -43,6 +45,9 @@ enum ConversationTarget: Hashable, Sendable {
 
     var historyKey: String {
         guard let project else { return agent.rawValue }
+        if project.assistant {
+            return "assistant:\(project.project.id.uuidString):\(agent.rawValue):\(project.profile.rawValue)"
+        }
         let scope = project.construction ? ":construction" : ""
         return "project:\(project.project.id.uuidString):\(agent.rawValue):\(project.profile.rawValue)\(scope)"
     }
@@ -51,6 +56,26 @@ enum ConversationTarget: Hashable, Sendable {
         guard let project else { return ["agents", "chat", agent.rawValue] }
         let route = project.observer ? "consult" : project.managed ? "coordinate" : "workflow"
         return ["project", route, project.project.path, project.profile.rawValue, project.agent.rawValue]
+    }
+}
+
+extension ChatHistoryStore.ProjectEntry {
+    var savedAgent: SetupAgent? { SetupAgent(rawValue: String(parts[2])) }
+    var isAssistant: Bool { parts[0] == "assistant" }
+    var savedProfile: ProjectProfile? { ProjectProfile(rawValue: String(parts[3])) }
+    var wasConstruction: Bool { parts[4] == "construction" }
+
+    private var parts: [Substring] {
+        let parts = historyKey.split(separator: ":", omittingEmptySubsequences: false)
+        return parts + Array(repeating: "", count: max(0, 5 - parts.count))
+    }
+
+    func target(in project: ChatHistoryStore.Project, displayingWith profile: ProjectProfile, legacy: Bool) -> ConversationTarget? {
+        guard (parts[0] == "project" || isAssistant), UUID(uuidString: String(parts[1])) == project.id,
+              let savedAgent else { return nil }
+        return .project(ProjectConversation(project: project, profile: savedProfile ?? profile, agent: savedAgent,
+                                            managed: !legacy && !isAssistant, construction: wasConstruction,
+                                            observer: !legacy && isAssistant, assistant: isAssistant))
     }
 }
 

@@ -350,10 +350,7 @@ func (commands *chatCommands) next(ctx context.Context, connection *acpConnectio
 			return command, ok
 		case message, ok := <-inbox:
 			if !ok {
-				if connection.native {
-					return chatCommand{err: connection.disconnected()}, true
-				}
-				inbox = nil
+				return chatCommand{err: connection.disconnected()}, true
 			} else if message.Method != "" {
 				if err := update(message); err != nil {
 					return chatCommand{err: err}, true

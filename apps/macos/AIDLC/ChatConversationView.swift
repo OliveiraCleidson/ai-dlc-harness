@@ -24,6 +24,7 @@ struct ChatConversationView: View {
     var openDocumentLink: ((ProjectDocumentLink.Destination) -> Void)?
     var showsComposer = true
     var approvalBlocked = false
+    var continueInNewConversation: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var voiceTurn = VoiceTurn()
@@ -53,7 +54,11 @@ struct ChatConversationView: View {
             } else {
                 transcript.frame(maxHeight: .infinity)
             }
-            if showsComposer { composerSurface }
+            if showsComposer {
+                composerSurface
+            } else if session.showingSavedConversation && session.status == .closed {
+                connectionFeedback.padding(.horizontal, 18).padding(.vertical, 8)
+            }
             if centersDecision { Spacer(minLength: 0) }
         }
         .background(colors.pane)
@@ -132,8 +137,10 @@ struct ChatConversationView: View {
             if !session.queue.isEmpty { queuedMessages }
             if !matchingCommands.isEmpty {
                 commandSuggestions
-            } else if let replySuggestion {
-                suggestedReply(replySuggestion.text)
+            } else {
+                ForEach(replySuggestions, id: \.text) { suggestion in
+                    suggestedReply(suggestion.text)
+                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -200,38 +207,61 @@ struct ChatConversationView: View {
         }
     }
 
-    private var connectionFeedback: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 7) { sessionStatus }
-            VStack(alignment: .leading, spacing: 5) { sessionStatus }
+    @ViewBuilder private var connectionFeedback: some View {
+        if statusText != nil || session.status == .closed {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 7) { sessionStatus }
+                VStack(alignment: .leading, spacing: 5) { sessionStatus }
+            }
+            .padding(.horizontal, 3)
         }
-        .padding(.horizontal, 3)
     }
 
     @ViewBuilder
     private var sessionStatus: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if !session.permissions.isEmpty && !session.stopping {
-                Image(systemName: "shield").accessibilityHidden(true)
-            } else if session.status == .opening || (session.status == .waiting && !session.stopping) || decision?.busy == true {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: session.stopping ? "stop.circle" : session.status == .ready ? "checkmark.circle" : "bolt.slash")
-                    .accessibilityHidden(true)
+        let status = statusText
+        if let status {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if !session.permissions.isEmpty && !session.stopping {
+                    Image(systemName: "shield").accessibilityHidden(true)
+                } else if session.status == .opening || (session.status == .waiting && !session.stopping) || decision?.busy == true {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: session.stopping ? "stop.circle" : session.status == .ready ? "checkmark.circle" : "bolt.slash")
+                        .accessibilityHidden(true)
+                }
+                if session.status == .waiting, let start = session.diagnostics.turnStartedAt, !session.stopping,
+                   session.permissions.isEmpty {
+                    TimelineView(.periodic(from: start, by: 1)) { context in
+                        let seconds = max(0, Int(context.date.timeIntervalSince(start)))
+                        Text("\(status) · \(seconds) s")
+                            .monospacedDigit()
+                            .accessibilityIdentifier("chat-session-status")
+                    }
+                } else {
+                    Text(status).textSelection(.enabled).accessibilityIdentifier("chat-session-status")
+                }
             }
-            Text(sessionStatusText)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("chat-session-status")
+            .font(AppTypography.detail)
+            .foregroundStyle(AppTypography.secondaryText)
         }
-        .font(AppTypography.detail)
-        .foregroundStyle(AppTypography.secondaryText)
         if session.status == .closed {
-            Button(session.transcript.resumeID == nil ? "Reconectar" : "Retomar") { session.reconnect() }
-                .buttonStyle(.link)
-                .font(AppTypography.detail)
-            if session.transcript.resumeID != nil && gate == nil {
+            if session.canReconnect {
+                let failedToOpen = session.diagnostics.failure != nil && session.diagnostics.openingDuration == nil
+                let retryLabel = if session.showingSavedConversation && failedToOpen { "Tentar novamente" }
+                    else if session.transcript.resumeID == nil { "Reconectar" }
+                    else { "Retomar" }
+                Button(retryLabel) { session.reconnect() }
+                    .buttonStyle(.link)
+                    .font(AppTypography.detail)
+            }
+            if let continueInNewConversation, session.showingSavedConversation {
+                Button("Continuar em nova conversa", action: continueInNewConversation)
+                    .buttonStyle(.link)
+                    .font(AppTypography.detail)
+            } else if session.target?.project == nil, session.transcript.resumeID != nil && gate == nil {
                 Button("Abrir nova sessão") { session.reconnectWithoutContext() }
                     .buttonStyle(.link)
                     .font(AppTypography.detail)
@@ -239,10 +269,9 @@ struct ChatConversationView: View {
         }
     }
 
-    private var sessionStatusText: String {
-        if !session.permissions.isEmpty && !session.stopping { return "Permissão de ferramenta pendente" }
+    private var statusText: String? {
         if decision?.busy == true && session.status == .ready { return "Registrando decisão…" }
-        return session.detail
+        return session.activityLabel
     }
 
     private var queuedMessages: some View {
@@ -287,7 +316,7 @@ struct ChatConversationView: View {
         if let selectedCommand {
             return .init(text: "/\(selectedCommand.name) ", acceptsReturn: true)
         }
-        return replySuggestion?.completion.map { .init(text: $0, acceptsReturn: false) }
+        return replySuggestions.first?.completion.map { .init(text: $0, acceptsReturn: false) }
     }
 
     private func moveCommand(_ offset: Int) -> String? {
@@ -300,22 +329,19 @@ struct ChatConversationView: View {
         return "\(position + 1) de \(commands.count). /\(command.name). \(command.description)"
     }
 
-    private var replySuggestion: (id: UUID, text: String, completion: String?)? {
+    private var replySuggestions: [(id: UUID, text: String, completion: String?)] {
         guard gate == nil, followsLatest, session.status == .ready, session.attachment == nil,
               session.queue.isEmpty, session.permissions.isEmpty, voiceTurn.phase == .idle,
               let target = session.target?.project, !target.observer,
               let turn = session.completedTurn, turn.id != dismissedReply, !turn.cancelled, !turn.failed,
-              !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let text = if target.profile == .preparation {
-            "Qual é o próximo passo para preparar este projeto?"
-        } else {
-            "Resuma o andamento do AI-DLC e indique a próxima decisão humana."
-        }
+              !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let draft = session.draft
-        if draft.isEmpty { return (turn.id, text, nil) }
-        guard draft.count >= 2, let prefix = text.range(of: draft, options: [.anchored, .caseInsensitive]),
-              prefix.upperBound != text.endIndex else { return nil }
-        return (turn.id, text, draft + text[prefix.upperBound...])
+        return session.suggestions.compactMap { text in
+            if draft.isEmpty { return (turn.id, text, nil) }
+            guard draft.count >= 2, let prefix = text.range(of: draft, options: [.anchored, .caseInsensitive]),
+                  prefix.upperBound != text.endIndex else { return nil }
+            return (turn.id, text, draft + text[prefix.upperBound...])
+        }
     }
 
     private func dismissSuggestion() -> Bool {
@@ -323,21 +349,22 @@ struct ChatConversationView: View {
             dismissedCommandDraft = session.draft
             return true
         }
-        guard let replySuggestion else { return false }
+        guard let replySuggestion = replySuggestions.first else { return false }
         dismissedReply = replySuggestion.id
         return true
     }
 
     private func suggestedReply(_ text: String) -> some View {
         Button {
-            guard let replySuggestion, replySuggestion.text == text else { return }
+            guard let replySuggestion = replySuggestions.first(where: { $0.text == text }) else { return }
             composerInput.accept(replySuggestion.completion ?? text, extending: session.draft)
         } label: {
             HStack(spacing: 8) {
                 Label(text, systemImage: "arrow.turn.down.right")
                     .lineLimit(2)
                 Spacer(minLength: 4)
-                Text(replySuggestion?.completion == nil ? "Inserir" : "Tab").padding(.horizontal, 5).padding(.vertical, 2)
+                Text(replySuggestions.first?.text == text && replySuggestions.first?.completion != nil ? "Tab" : "Inserir")
+                    .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     .accessibilityHidden(true)
             }
@@ -471,6 +498,7 @@ struct ChatConversationView: View {
         .foregroundStyle(working || sendEnabled ? Color.primary : .secondary)
         .disabled(working ? session.stopping : !sendEnabled)
         .accessibilityLabel(label)
+        .accessibilityValue(session.status == .ready ? "Conversa pronta" : "")
         .help(label)
     }
 
@@ -864,7 +892,7 @@ private struct ChatActivityRow: View {
                 case .comment(let note):
                     Label(note.text, systemImage: "text.bubble").textSelection(.enabled)
                 case .tool(let tool):
-                    ChatToolRow(tool: tool)
+                    ChatToolRow(tool: tool, status: tool.displayStatus(in: activity.state))
                     ForEach(images[tool.id] ?? []) { artifact in
                         ChatImageCard(artifact: artifact, inActivity: true, onPreview: onPreview)
                     }
@@ -876,14 +904,19 @@ private struct ChatActivityRow: View {
 
 private struct ChatToolRow: View {
     let tool: ChatTool
+    let status: ChatTool.Status
     @State private var expanded = false
 
-    private var statusSymbol: String {
-        switch tool.status {
-        case "completed": return "checkmark.circle"
-        case "failed", "interrupted", "preview_unavailable": return "exclamationmark.circle"
-        case "cancelled": return "stop.circle"
-        default: return "circle.dotted"
+    private var indicator: (symbol: String, text: String) {
+        switch status {
+        case .pending: ("circle.dotted", "Pendente")
+        case .inProgress: ("circle.dotted", "Em andamento")
+        case .completed: ("checkmark.circle", "Concluído")
+        case .failed: ("exclamationmark.circle", "Falhou")
+        case .interrupted: ("exclamationmark.circle", "Interrompido")
+        case .previewUnavailable: ("exclamationmark.circle", "Prévia indisponível")
+        case .cancelled: ("stop.circle", "Cancelado")
+        case .unconfirmed: ("questionmark.circle", "Conclusão não confirmada")
         }
     }
 
@@ -899,6 +932,7 @@ private struct ChatToolRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chat-tool-\(tool.id)")
+                .accessibilityValue(indicator.text)
                 .help(expanded ? "Recolher detalhes" : "Ver detalhes")
                 if expanded {
                     VStack(alignment: .leading, spacing: 6) {
@@ -922,12 +956,19 @@ private struct ChatToolRow: View {
                 }
             }
         } else {
-            label
+            label.accessibilityValue(indicator.text)
         }
     }
 
     private var label: some View {
-        Label(tool.title ?? tool.id, systemImage: statusSymbol)
+        VStack(alignment: .leading, spacing: 2) {
+            Label(tool.title ?? tool.id, systemImage: indicator.symbol)
+            if status == .unconfirmed {
+                Text(indicator.text)
+                    .font(AppTypography.metadata)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func diff(_ text: String?, prefix: String, tint: Color) -> some View {

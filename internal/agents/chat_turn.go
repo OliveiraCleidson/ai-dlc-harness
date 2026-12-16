@@ -59,6 +59,11 @@ type pendingPermission struct {
 	rpcID json.RawMessage
 }
 
+var (
+	ErrTurnTimeout     = errors.New("o agente não concluiu a resposta em 5 minutos")
+	ErrStopUnconfirmed = errors.New("o agente não confirmou a interrupção")
+)
+
 type promptTurn struct {
 	connection *acpConnection
 	output     *json.Encoder
@@ -95,11 +100,11 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return errors.New("o turno excedeu 5 minutos. Reconecte para continuar")
+				return ErrTurnTimeout
 			}
 			return ctx.Err()
 		case <-cancelDeadline:
-			return errors.New("o agente não confirmou a interrupção. Reconecte para continuar")
+			return ErrStopUnconfirmed
 		case command, ok := <-commands.input:
 			switch {
 			case !ok:
@@ -289,9 +294,7 @@ func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
 	case "tool_call", "tool_call_update":
 		var updateTool struct {
 			chatTool
-			RawOutput struct {
-				SavedPath string `json:"savedPath"`
-			} `json:"rawOutput"`
+			RawOutput json.RawMessage `json:"rawOutput"`
 		}
 		if json.Unmarshal(update.Raw, &updateTool) == nil && updateTool.ID != "" {
 			tool := updateTool.chatTool
@@ -307,8 +310,14 @@ func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
 				output.Content.Data = ""
 				return false
 			})
-			if len(images) == 0 && updateTool.RawOutput.SavedPath != "" && tool.Status == "completed" {
-				images = append(images, imageContent{URI: updateTool.RawOutput.SavedPath})
+			if len(images) == 0 && tool.Status == "completed" {
+				var result struct {
+					SavedPath string `json:"savedPath"`
+				}
+				// Providers can also send text or arrays here. Only an object with a path is relevant to image previews.
+				if json.Unmarshal(updateTool.RawOutput, &result) == nil && result.SavedPath != "" {
+					images = append(images, imageContent{URI: result.SavedPath})
+				}
 			}
 			if err := turn.output.Encode(ChatEvent{Kind: "tool", Tool: &tool}); err != nil {
 				return err

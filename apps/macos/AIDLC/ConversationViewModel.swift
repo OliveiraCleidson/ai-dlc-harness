@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 
 @MainActor
 final class ConversationViewModel: ObservableObject {
@@ -97,19 +98,81 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var attachment: TextAttachment?
     @Published private(set) var history: [ChatHistoryStore.Entry] = []
     @Published private(set) var historyError: String?
+    @Published private(set) var diagnostics = Diagnostics()
+    @Published private(set) var titleOverride: String?
+    @Published private(set) var suggestions: [String] = []
+    var title: String { titleOverride ?? transcript.title }
+
+    typealias MetadataGenerator = @MainActor (ConversationMetadata.Input) async -> ConversationMetadata.Output?
+    private let metadataGenerator: MetadataGenerator?
+    private var metadataTask: Task<Void, Never>?
+    private var metadataToken = UUID()
+    private var titleRequested = false
+    private var suggestionsRequestedFor: UUID?
+    private var workflow: ConversationMetadata.Workflow?
+    private var needsWorkflowRefresh = false
+    private var metadataPreference: AnyCancellable?
+
+    struct Diagnostics {
+        var attempt: UUID?
+        var transport: String?
+        var openedAt: Date?
+        var openingDuration: TimeInterval?
+        var turnStartedAt: Date?
+        var firstActivityDuration: TimeInterval?
+        var lastEvent: String?
+        var lastEventAt: Date?
+        var failure: String?
+    }
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.cleidsonoliveira.aidlc",
+                                       category: "conversation")
 
     private let historyStore: ChatHistoryStore?
     private let historyKeyOverride: String?
     private(set) var conversationID = UUID()
     private var drafts: [UUID: String] = [:]
+    @Published private(set) var showingSavedConversation = false
+    @Published private(set) var projectConnectionAllowed = true
+    private var pendingProjectOpen = false
+    private var projectFocused = false
+    private var checkpoint: Task<Void, Never>?
+    private var expectedResumeID: String?
+    private var persistedConversationID: UUID?
+    private var persistedTranscriptRevision: Int?
+
+    private var historyKey: String? { historyKeyOverride ?? target?.historyKey }
+    var usesCurrentHistoryKey: Bool { historyKey == target?.historyKey }
+    var canReconnect: Bool {
+        projectConnectionAllowed && (!showingSavedConversation ||
+            (transcript.resumeID != nil && transcript.profileRevision != nil))
+    }
 
     private let transportClient: any ACPTransport
+    private var attemptedIdleResume = false
 
     init(history: ChatHistoryStore? = nil, historyKeyOverride: String? = nil,
-         transport: any ACPTransport = ProcessACPTransport()) {
+         transport: any ACPTransport = ProcessACPTransport(),
+         metadataGenerator: MetadataGenerator? = nil) {
         historyStore = history
         self.historyKeyOverride = historyKeyOverride
         transportClient = transport
+        self.metadataGenerator = metadataGenerator
+        if metadataGenerator == nil, history != nil {
+            metadataPreference = ConversationMetadataService.shared.$enabled.dropFirst().sink { [weak self] enabled in
+                guard let self else { return }
+                if enabled {
+                    self.titleRequested = false
+                    self.suggestionsRequestedFor = nil
+                    Task { @MainActor [weak self] in self?.requestMetadata() }
+                } else {
+                    self.metadataTask?.cancel()
+                    self.metadataTask = nil
+                    self.metadataToken = UUID()
+                    self.suggestions = []
+                }
+            }
+        }
     }
 
     struct TextAttachment {
@@ -161,6 +224,25 @@ final class ConversationViewModel: ObservableObject {
         if let attempt = connection?.attempt { transition(.beginWork(attempt)) }
     }
 
+    var activityLabel: String? {
+        if stopping { return "Interrompendo resposta…" }
+        if !permissions.isEmpty { return "Sua aprovação é necessária" }
+        return switch status {
+        case .opening: detail
+        case .waiting: transcript.activeToolTitle ?? detail
+        case .closed: diagnostics.failure == nil ? detail :
+            detail.hasPrefix("Envio sem confirmação") || detail.hasPrefix("A resposta foi interrompida") ? detail :
+            diagnostics.failure == "conexão encerrada" ? "O agente perdeu a conexão." : "Não foi possível continuar a conversa."
+        case .ready: ["Conversa pronta", "Sessão encerrada."].contains(detail) ? nil : detail
+        }
+    }
+
+    private func recordEvent(_ kind: String, at now: Date = .now) {
+        if let last = diagnostics.lastEventAt, diagnostics.lastEvent == kind, now.timeIntervalSince(last) < 1 { return }
+        diagnostics.lastEvent = kind
+        diagnostics.lastEventAt = now
+    }
+
     var agent: SetupAgent? { target?.agent }
     var latestAnswer: String? { transcript.latestAnswer }
     var requiresExplicitSend: Bool { target?.project?.profile == .execution }
@@ -171,10 +253,13 @@ final class ConversationViewModel: ObservableObject {
         return transcript.resumeID ?? conversationID.uuidString
     }
 
-    func activate(_ target: ConversationTarget?, restoreLatest: Bool = true) {
+    func activate(_ target: ConversationTarget?, restoreLatest: Bool = true, startConnection: Bool = true) {
         guard self.target != target else { return }
         saveHistoryIfNeeded()
         stopConnection()
+        attemptedIdleResume = false
+        diagnostics = Diagnostics()
+        resetMetadata()
         conversationID = UUID()
         transcript.clear()
         draft = ""
@@ -184,6 +269,9 @@ final class ConversationViewModel: ObservableObject {
         historyError = nil
         resetCapabilities()
         self.target = target
+        showingSavedConversation = false
+        projectConnectionAllowed = startConnection
+        pendingProjectOpen = !startConnection
 
         guard let target else {
             detail = "Sessão encerrada."
@@ -192,15 +280,74 @@ final class ConversationViewModel: ObservableObject {
         if target.project != nil && restoreLatest {
             refreshHistory()
             if let latest = history.first, restore(latest.id) {
-                reconnect()
+                if startConnection { reconnect() }
                 return
             }
         }
-        open()
+        if startConnection { open() }
+        else { detail = "Verificando o andamento do projeto…" }
+    }
+
+    func configureProjectConnection(allowed: Bool, start: Bool, unavailableReason: String? = nil) {
+        guard target?.project != nil else { return }
+        if projectConnectionAllowed != allowed { projectConnectionAllowed = allowed }
+        if !allowed {
+            if connection != nil && status != .waiting {
+                stopConnection()
+                pendingProjectOpen = true
+            }
+            if status == .closed, let unavailableReason, detail != unavailableReason { detail = unavailableReason }
+            return
+        }
+        if start && pendingProjectOpen {
+            pendingProjectOpen = false
+            if showingSavedConversation && (!transcript.messages.isEmpty || transcript.resumeID != nil) {
+                if canReconnect {
+                    reconnect()
+                } else if !transcript.messages.isEmpty {
+                    detail = "Histórico local. Continue em uma nova conversa."
+                }
+            } else {
+                showingSavedConversation = false
+                open()
+            }
+        }
+    }
+
+    func deferProjectOpen() {
+        if status == .closed { pendingProjectOpen = true }
+    }
+
+    func setProjectFocus(_ focused: Bool) {
+        guard projectFocused != focused else { return }
+        projectFocused = focused
+        if focused { saveProjectFocus() }
+    }
+
+    func saveProjectFocus() {
+        guard projectFocused, let project = target?.project?.project, let historyKey, let historyStore else { return }
+        do {
+            try ensureLocalConversation(in: historyStore, key: historyKey)
+            try historyStore.setProjectFocus(project.id, conversation: conversationID)
+        } catch {
+            historyError = error.localizedDescription
+        }
+    }
+
+    private func ensureLocalConversation(in store: ChatHistoryStore, key: String) throws {
+        guard persistedConversationID != conversationID else { return }
+        try store.save(transcript, id: conversationID, agent: key, ifMissing: true)
+        persistedConversationID = conversationID
+        persistedTranscriptRevision = transcript.revision
     }
 
     func reconnect() {
-        guard status == .closed, let target else { return }
+        attemptedIdleResume = false
+        resumeConversation()
+    }
+
+    private func resumeConversation() {
+        guard status == .closed, let target, canReconnect else { return }
         if let id = transcript.resumeID {
             if target.project != nil && transcript.profileRevision == nil {
                 detail = "Este histórico é anterior à identificação do perfil. Abra uma nova sessão para continuar no projeto."
@@ -213,9 +360,13 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func reconnectWithoutContext() {
-        guard status == .closed, target != nil else { return }
+        guard status == .closed, target != nil, projectConnectionAllowed else { return }
+        if showingSavedConversation {
+            newConversation()
+            return
+        }
         if !transcript.messages.isEmpty {
-            transcript.notice("Nova sessão ACP. O agente começa sem o contexto anterior.")
+            transcript.notice("Nova sessão. O agente começa sem o contexto anterior.")
         }
         transcript.resumeID = nil
         transcript.profileRevision = nil
@@ -223,7 +374,8 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func reloadExecutionProfile(projectID: UUID) {
-        guard target?.project?.project.id == projectID, requiresExplicitSend else { return }
+        guard target?.project?.project.id == projectID, requiresExplicitSend, projectConnectionAllowed,
+              status != .closed else { return }
         transcript.notice("Skills do AI-DLC atualizadas. A nova sessão usa o andamento salvo no projeto.")
         stopConnection()
         transcript.resumeID = nil
@@ -239,10 +391,14 @@ final class ConversationViewModel: ObservableObject {
     private func open(resuming resumeID: String? = nil) {
         guard let target else { return }
         stopConnection()
+        expectedResumeID = resumeID
         resetCapabilities()
         let attempt = UUID()
+        diagnostics = Diagnostics(attempt: attempt, openedAt: .now)
+        recordEvent(resumeID == nil ? "abertura" : "retomada")
+        Self.logger.notice("Conversa: \(self.diagnostics.lastEvent ?? "", privacy: .public) \(attempt, privacy: .public)")
         connection = ConversationConnection(target: target, attempt: attempt)
-        detail = resumeID == nil ? "Abrindo sessão ACP…" : "Retomando sessão ACP…"
+        detail = resumeID == nil ? "Preparando conversa…" : "Retomando conversa…"
 
         var arguments = target.arguments
         if let resumeID {
@@ -256,27 +412,48 @@ final class ConversationViewModel: ObservableObject {
                 self?.receive(event, attempt: attempt)
             }, ended: { [weak self] message in
                 guard let self, self.connection?.accepts(attempt) == true else { return }
-                self.fail(message)
+                self.connectionLost(message)
             })
         } catch {
-            fail("Não foi possível executar o cliente ACP.")
+            fail("Não foi possível iniciar o agente.")
         }
     }
 
-    func updateDraft(_ value: String) { draft = value }
+    func updateDraft(_ value: String) {
+        guard draft != value else { return }
+        draft = value
+        guard target?.project != nil, let historyStore, let historyKey else { return }
+        do {
+            if !draft.isEmpty {
+                try ensureLocalConversation(in: historyStore, key: historyKey)
+            }
+            try historyStore.setConversationDraft(value, id: conversationID)
+        } catch {
+            historyError = error.localizedDescription
+        }
+    }
     func removeAttachment() { attachment = nil }
 
-    func send(_ text: String, intent: StageIntent? = nil) -> UUID? {
-        guard !text.isEmpty, status == .ready else { return nil }
+    func send(_ text: String, intent: StageIntent? = nil, userInitiated: Bool = false) -> UUID? {
+        guard !text.isEmpty, status == .ready, projectConnectionAllowed else { return nil }
         guard text.utf8.count <= 12_000 else {
             detail = "A mensagem é longa demais para enviar de uma vez."
             return nil
         }
 
+        guard let id = transcript.begin(text, workflowInstruction: !userInitiated || intent != nil) else { return nil }
+        if userInitiated, intent == nil { transcript.rememberTitleSource(id) }
+        completedTurn = nil
+        suggestions = []
+        needsWorkflowRefresh = target?.project != nil
+        diagnostics.turnStartedAt = .now
+        diagnostics.firstActivityDuration = nil
+        recordEvent("envio ao cliente local")
+        saveHistoryIfNeeded()
         guard write(Command(text: text, intent: intent)) else { return nil }
-        let id = transcript.begin(text)
         beginWork()
         detail = "Aguardando resposta…"
+        requestMetadata()
         return id
     }
 
@@ -314,12 +491,12 @@ final class ConversationViewModel: ObservableObject {
             }
             let pending = QueuedMessage(text: text)
             queue.append(pending)
-            draft = ""
+            updateDraft("")
             attachment = nil
             return pending.id
         }
-        guard let id = send(text) else { return nil }
-        draft = ""
+        guard let id = send(text, userInitiated: true) else { return nil }
+        updateDraft("")
         attachment = nil
         return id
     }
@@ -329,12 +506,12 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func sendNextQueued() {
-        guard let next = queue.first, send(next.text) != nil else { return }
+        guard let next = queue.first, send(next.text, userInitiated: true) != nil else { return }
         queue.removeFirst()
     }
 
     func appendVoiceDraft(_ text: String) {
-        draft = draft.isEmpty ? text : draft + "\n" + text
+        updateDraft(draft.isEmpty ? text : draft + "\n" + text)
     }
 
     func selectModel(_ value: String) {
@@ -366,20 +543,23 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func newConversation() {
-        guard status != .waiting, target != nil else { return }
+        guard status != .waiting, target != nil, projectConnectionAllowed else { return }
         saveHistoryIfNeeded()
         conversationID = UUID()
+        resetMetadata()
         transcript.clear()
+        showingSavedConversation = false
         draft = ""
         attachment = nil
         queue.removeAll()
+        saveProjectFocus()
         open()
     }
 
     func refreshHistory() {
-        guard let historyStore, let target else { return }
+        guard let historyStore, let historyKey else { return }
         do {
-            history = try historyStore.list(agent: historyKeyOverride ?? target.historyKey)
+            history = try historyStore.list(agent: historyKey)
             historyError = nil
         } catch {
             history = []
@@ -387,22 +567,34 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
-    func restore(_ id: UUID) -> Bool {
-        guard status != .waiting, let historyStore, let target else { return false }
-        if id == conversationID { return true }
+    func restore(_ id: UUID, targeting requested: ConversationTarget? = nil) -> Bool {
+        guard status != .waiting, let historyStore,
+              let key = historyKeyOverride ?? requested?.historyKey ?? historyKey else { return false }
+        if id == conversationID && (requested == nil || requested == target) { return true }
         do {
-            let saved = try historyStore.load(id, agent: historyKeyOverride ?? target.historyKey)
+            let saved = try historyStore.load(id, agent: key)
+            let savedTitle = try historyStore.savedTitle(for: id)
+            let savedDraft = (requested ?? target)?.project == nil ? drafts[id] : try historyStore.conversationDraft(id)
+            if let requested { activate(requested, restoreLatest: false, startConnection: false) }
             saveHistoryIfNeeded()
             stopConnection()
+            diagnostics = Diagnostics()
+            resetMetadata()
             conversationID = id
             transcript.restore(saved)
-            draft = drafts[id] ?? ""
+            persistedConversationID = id
+            persistedTranscriptRevision = transcript.revision
+            titleOverride = savedTitle
+            titleRequested = true
+            draft = savedDraft ?? ""
+            showingSavedConversation = target?.project != nil
             attachment = nil
             queue.removeAll()
             resetCapabilities()
             detail = saved.resumeID == nil ? "Histórico local. Reconecte para abrir uma nova sessão." :
                 "Histórico local. Retome para carregar o contexto do agente."
             historyError = nil
+            saveProjectFocus()
             return true
         } catch {
             historyError = error.localizedDescription
@@ -412,23 +604,110 @@ final class ConversationViewModel: ObservableObject {
 
     func close() { activate(nil) }
 
-    private func saveHistoryIfNeeded() {
-        guard let historyStore, let target else { return }
-        drafts[conversationID] = draft.isEmpty ? nil : draft
+    func rename(_ proposed: String) -> Bool {
+        let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, name.rangeOfCharacter(from: .newlines) == nil,
+              let historyStore else { return false }
         do {
-            try historyStore.save(transcript, id: conversationID, agent: historyKeyOverride ?? target.historyKey)
+            guard try historyStore.setTitle(name, for: conversationID, manual: true) else { return false }
+            titleOverride = name
+            refreshHistory()
+            return true
+        } catch {
+            historyError = error.localizedDescription
+            return false
+        }
+    }
+
+    func updateWorkflow(_ value: ConversationMetadata.Workflow, refreshed: Bool) {
+        if workflow != value { suggestions = [] }
+        workflow = value
+        if refreshed, status != .waiting { needsWorkflowRefresh = false }
+        requestMetadata()
+    }
+
+    func requestMetadata() {
+        guard metadataTask == nil, historyStore != nil,
+              metadataGenerator != nil || ConversationMetadataService.shared.enabled else { return }
+        let eligibleTurn = suggestionTurn
+        let wantsSuggestions = eligibleTurn != nil && suggestionsRequestedFor != eligibleTurn
+        let wantsTitle = !titleRequested && titleOverride == nil && transcript.titleAnchor != nil
+        guard wantsTitle || wantsSuggestions else { return }
+        let input = ConversationMetadata.Input(transcript: transcript, workflow: workflow,
+                                               title: wantsTitle, suggestions: wantsSuggestions)
+        guard !input.messages.isEmpty else { return }
+        if wantsTitle { titleRequested = true }
+        if wantsSuggestions { suggestionsRequestedFor = eligibleTurn }
+        let conversation = conversationID
+        let revision = workflow
+        let token = metadataToken
+        let generate = metadataGenerator
+        metadataTask = Task { [weak self] in
+            let result: ConversationMetadata.Output?
+            if let generate { result = await generate(input) }
+            else { result = await ConversationMetadataService.shared.generate(input) }
+            guard let self, !Task.isCancelled, metadataToken == token, conversationID == conversation else { return }
+            metadataTask = nil
+            if wantsTitle, let name = result?.validTitle {
+                if (try? historyStore?.setTitle(name, for: conversation, manual: false)) == true {
+                    titleOverride = name
+                    refreshHistory()
+                } else if let stored = try? historyStore?.savedTitle(for: conversation) {
+                    titleOverride = stored
+                }
+            }
+            if wantsSuggestions, workflow == revision, suggestionTurn == eligibleTurn {
+                suggestions = result?.validSuggestions ?? []
+            }
+            requestMetadata()
+        }
+    }
+
+    private var suggestionTurn: UUID? {
+        guard status == .ready, queue.isEmpty, permissions.isEmpty, !needsWorkflowRefresh,
+              workflow?.awaitingDecision != true, target?.project?.observer != true,
+              let turn = completedTurn, !turn.cancelled, !turn.failed,
+              !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return turn.id
+    }
+
+    private func resetMetadata() {
+        metadataTask?.cancel()
+        metadataTask = nil
+        metadataToken = UUID()
+        titleRequested = false
+        titleOverride = nil
+        suggestionsRequestedFor = nil
+        suggestions = []
+        workflow = nil
+        needsWorkflowRefresh = false
+    }
+
+    private func saveHistoryIfNeeded(force: Bool = false) {
+        guard let historyStore, let historyKey else { return }
+        if target?.project == nil { drafts[conversationID] = draft.isEmpty ? nil : draft }
+        guard force || (!transcript.messages.isEmpty &&
+                        (persistedConversationID != conversationID || persistedTranscriptRevision != transcript.revision)) else { return }
+        do {
+            try historyStore.save(transcript, id: conversationID, agent: historyKey, allowEmpty: force,
+                                  countsAsActivity: !force)
+            persistedConversationID = conversationID
+            persistedTranscriptRevision = transcript.revision
         } catch {
             historyError = error.localizedDescription
         }
     }
 
     private func stopConnection() {
+        checkpoint?.cancel()
+        checkpoint = nil
         connection = nil
         transportClient.close()
         transcript.interrupt()
         permissions.removeAll()
         stopping = false
         completedTurn = nil
+        suggestions = []
     }
 
     private func write(_ command: Command) -> Bool {
@@ -439,7 +718,7 @@ final class ConversationViewModel: ObservableObject {
             try transportClient.send(frame)
             return true
         } catch {
-            fail("Não foi possível enviar a solicitação pela sessão ACP.")
+            fail("Não foi possível enviar a solicitação ao agente.")
             return false
         }
     }
@@ -451,7 +730,7 @@ final class ConversationViewModel: ObservableObject {
             var connected = current
             guard let provider = event.provider.flatMap(SetupAgent.init(rawValue:)),
                   let transport = event.transport.flatMap(ConversationTransport.init(rawValue:)) else {
-                fail("O cliente ACP não confirmou a identidade da sessão.")
+                fail("Não foi possível confirmar a identidade do agente.")
                 return
             }
             connected.reduce(.connected(attempt, provider, transport))
@@ -459,9 +738,26 @@ final class ConversationViewModel: ObservableObject {
                 if current.phase == .opening { fail("O agente retornado diverge do agente solicitado.") }
                 return
             }
+            if let expectedResumeID, event.resumeId != expectedResumeID {
+                fail("O agente não confirmou a sessão anterior.")
+                return
+            }
             confirmed = connected
-        } else if current.transport == nil, event.kind != "error", event.kind != "notice" {
+        } else if current.transport == nil, event.kind != "error", event.kind != "disconnected", event.kind != "notice" {
             return
+        }
+        switch event.kind {
+        case "ready", "accepted", "text", "progress", "tool", "toolOutput", "artifact", "permission", "permissionResolved", "done",
+             "error", "disconnected":
+            recordEvent(event.kind)
+        default: break
+        }
+        if diagnostics.firstActivityDuration == nil, transcript.hasActiveTurn,
+           ["accepted", "text", "progress", "tool", "toolOutput", "artifact", "permission"].contains(event.kind),
+           let start = diagnostics.turnStartedAt {
+            let duration = Date.now.timeIntervalSince(start)
+            diagnostics.firstActivityDuration = duration
+            Self.logger.notice("Primeira atividade \(attempt, privacy: .public) após \(duration, privacy: .public) s")
         }
         switch event.kind {
         case "ready", "models", "modelResult":
@@ -471,9 +767,13 @@ final class ConversationViewModel: ObservableObject {
             if event.kind == "ready" {
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
+                if target?.project != nil { saveHistoryIfNeeded(force: true) }
+                diagnostics.transport = event.transport
+                diagnostics.openingDuration = diagnostics.openedAt.map { Date.now.timeIntervalSince($0) }
+                Self.logger.notice("Conversa pronta \(attempt, privacy: .public) em \(self.diagnostics.openingDuration ?? 0, privacy: .public) s")
             }
             if event.kind != "models" {
-                detail = event.text ?? "Sessão ACP aberta"
+                detail = "Conversa pronta"
                 if let confirmed {
                     connection = confirmed
                 } else {
@@ -514,22 +814,65 @@ final class ConversationViewModel: ObservableObject {
             } else if turn.text.isEmpty && !turn.hasImage {
                 detail = "O agente encerrou o turno sem enviar texto."
             } else {
-                detail = connection?.transport == .codexAppServer ? "Sessão Codex aberta" : "Sessão ACP aberta"
+                detail = "Conversa pronta"
             }
+            attemptedIdleResume = false
+            Self.logger.notice("Fim do turno \(attempt, privacy: .public)")
             transition(.finishWork(attempt))
             completedTurn = turn
             saveHistoryIfNeeded()
+            requestMetadata()
             if !turn.cancelled && !turn.failed && !wasStopping && !requiresExplicitSend { sendNextQueued() }
         case "error":
-            fail(event.text ?? "O agente retornou um erro ACP.")
+            let reason = switch event.detail {
+            case "turn_timeout": "tempo limite da resposta atingido"
+            case "stop_unconfirmed": "interrupção sem confirmação"
+            default: "falha do agente"
+            }
+            fail(event.text ?? "O agente retornou um erro.", reason: reason)
+        case "disconnected":
+            connectionLost(event.text ?? "O agente perdeu a conexão.")
         default:
             break
         }
+        if transcript.hasActiveTurn, target?.project != nil, checkpoint == nil {
+            checkpoint = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, self.connection?.accepts(attempt) == true else { return }
+                self.checkpoint = nil
+                self.saveHistoryIfNeeded()
+            }
+        }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, reason: String = "falha do agente") {
+        let interrupted = transcript.hasActiveTurn
+        let receivedActivity = diagnostics.firstActivityDuration != nil
+        if interrupted {
+            transcript.notice(receivedActivity
+                ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar."
+                : "Não foi possível confirmar o resultado da mensagem. Confira a conversa antes de reenviar.")
+        }
+        diagnostics.failure = reason
+        recordEvent(reason)
+        Self.logger.notice("Conversa interrompida \(self.diagnostics.attempt?.uuidString ?? "", privacy: .public): \(reason, privacy: .public)")
         stopConnection()
         saveHistoryIfNeeded()
-        detail = message
+        detail = if interrupted {
+            receivedActivity ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar." :
+                "Envio sem confirmação. Confira a conversa antes de reenviar."
+        } else {
+            message
+        }
+    }
+
+    private func connectionLost(_ message: String) {
+        let canResume = status == .ready && transcript.resumeID != nil && !attemptedIdleResume &&
+            (target?.project == nil || transcript.profileRevision != nil)
+        fail(message, reason: "conexão encerrada")
+        if canResume {
+            attemptedIdleResume = true
+            resumeConversation()
+        }
     }
 }

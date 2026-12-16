@@ -80,10 +80,15 @@ struct ConversationWorkspace: View {
     var showsNewConversation = true
     var showsComposer = true
     var approvalBlocked = false
+    var continueInNewConversation: (() -> Void)?
     let onConfigure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var showingHistory = false
+    @State private var showingDiagnostics = false
+    @State private var showingMetadata = false
+    @State private var renaming = false
+    @State private var proposedTitle = ""
 
     var body: some View {
         let colors = ChatColors(dark: colorScheme == .dark)
@@ -104,11 +109,12 @@ struct ConversationWorkspace: View {
                     Text("\(scope) · \(agent.name)").font(AppTypography.label).foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
-                Text(session.transcript.title)
+                Text(session.title)
                     .font(AppTypography.label)
                     .lineLimit(1)
-                    .help(session.transcript.title)
-                    .accessibilityLabel("Conversa com \(agentName): \(session.transcript.title)")
+                    .help(session.title)
+                    .accessibilityLabel("Conversa com \(agentName): \(session.title)")
+                    .accessibilityValue(session.status == .ready ? "Conversa pronta" : "")
                 Rectangle().fill(colors.line).frame(width: 1, height: 15)
                 if showsNewConversation {
                     Button { session.newConversation() } label: {
@@ -116,19 +122,33 @@ struct ConversationWorkspace: View {
                     }
                     .accessibilityLabel("Nova conversa")
                     .help("Nova conversa")
-                    .disabled(gate != nil)
+                    .disabled(gate != nil || session.status == .waiting)
                 }
                 Spacer()
-                Button {
-                    session.refreshHistory()
-                    showingHistory = true
-                } label: {
-                    Image(systemName: "clock").frame(width: 24, height: 24)
+                if session.target?.project == nil || showsNewConversation {
+                    Button {
+                        session.refreshHistory()
+                        showingHistory = true
+                    } label: {
+                        Image(systemName: "clock").frame(width: 24, height: 24)
+                    }
+                    .accessibilityLabel("Histórico de conversas")
+                    .help("Histórico de conversas")
+                    .disabled(gate != nil || session.status == .waiting)
+                    .popover(isPresented: $showingHistory, arrowEdge: .bottom) { history }
                 }
-                .accessibilityLabel("Histórico de conversas")
-                .help("Histórico de conversas")
-                .disabled(gate != nil)
-                .popover(isPresented: $showingHistory, arrowEdge: .bottom) { history }
+                Menu {
+                    Button("Renomear conversa") { proposedTitle = session.title; renaming = true }
+                        .disabled(session.transcript.messages.isEmpty)
+                    Button("Sugestões e títulos") { showingMetadata = true }
+                    Button("Diagnóstico") { showingDiagnostics = true }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Opções da conversa")
+                .popover(isPresented: $showingDiagnostics, arrowEdge: .bottom) { diagnostics }
                 Button(action: onConfigure) {
                     Group {
                         if waitingForAgents {
@@ -139,12 +159,11 @@ struct ConversationWorkspace: View {
                     }
                     .frame(width: 24, height: 24)
                 }
-                .disabled(waitingForAgents)
+                .disabled(waitingForAgents || session.status == .waiting)
                 .accessibilityLabel(waitingForAgents ? "Identificando agentes…" : "Configurar agente")
                 .help("Configurar agente")
             }
             .buttonStyle(.plain)
-            .disabled(session.status == .waiting)
             .padding(.horizontal, 13)
             .frame(minHeight: 36)
             .background(colors.pane)
@@ -154,8 +173,35 @@ struct ConversationWorkspace: View {
             ChatConversationView(session: session, readReplies: readReplies, voice: voice,
                                  decision: decision, gate: gate, openArtifact: openArtifact,
                                  openDocumentLink: openDocumentLink, showsComposer: showsComposer,
-                                 approvalBlocked: approvalBlocked)
+                                 approvalBlocked: approvalBlocked, continueInNewConversation: continueInNewConversation)
         }
+        .alert("Renomear conversa", isPresented: $renaming) {
+            TextField("Título da conversa", text: $proposedTitle)
+            Button("Salvar") { _ = session.rename(proposedTitle) }
+                .disabled(proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || proposedTitle.count > 60)
+            Button("Cancelar", role: .cancel) {}
+        }
+        .sheet(isPresented: $showingMetadata) { ConversationMetadataSettingsView() }
+    }
+
+    private var diagnostics: some View {
+        let info = session.diagnostics
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Diagnóstico da conversa").font(AppTypography.sectionTitle)
+            if let transport = info.transport { Text("Transporte · \(transport)") }
+            if let attempt = info.attempt { Text("Tentativa · \(attempt.uuidString)") }
+            if let duration = info.openingDuration { Text("Abertura · \(duration, specifier: "%.1f") s") }
+            if let duration = info.firstActivityDuration { Text("Primeira atividade · \(duration, specifier: "%.1f") s") }
+            if let last = info.lastEvent, let date = info.lastEventAt {
+                Text("Último evento · \(last) · \(date.formatted(date: .omitted, time: .standard))")
+            }
+            if let failure = info.failure { Text("Motivo · \(failure)") }
+            Text("Eventos operacionais disponíveis no Console do macOS.").foregroundStyle(.secondary)
+        }
+        .font(AppTypography.detail)
+        .textSelection(.enabled)
+        .frame(minWidth: 290, alignment: .leading)
+        .padding()
     }
     private var history: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -188,5 +234,38 @@ struct ConversationWorkspace: View {
         }
         .padding(14)
         .frame(width: 285)
+    }
+}
+
+private struct ConversationMetadataSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var service = ConversationMetadataService.shared
+    @State private var key = ""
+    @State private var error = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Sugestões e títulos").font(AppTypography.sectionTitle)
+            Text("Use uma chave da API da OpenAI para gerar títulos e sugestões. Trechos recentes do chat e a etapa do AI-DLC serão enviados à OpenAI, inclusive em conversas com outros agentes.")
+                .font(AppTypography.detail)
+                .fixedSize(horizontal: false, vertical: true)
+            if service.enabled {
+                Button("Desativar geração automática", role: .destructive) {
+                    service.disable()
+                    dismiss()
+                }
+            } else {
+                SecureField("Chave da API da OpenAI", text: $key)
+                if error { Text("Não foi possível guardar a chave nas Chaves do macOS.") }
+                Button("Autorizar e ativar") {
+                    if service.enable(key: key) { dismiss() }
+                    else { error = true }
+                }
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Button("Fechar") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(22)
+        .frame(width: 400)
     }
 }

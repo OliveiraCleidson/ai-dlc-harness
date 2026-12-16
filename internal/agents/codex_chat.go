@@ -240,11 +240,11 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return errors.New("o Codex não concluiu o turno em 5 minutos. Retome a conversa")
+				return ErrTurnTimeout
 			}
 			return ctx.Err()
 		case <-interruptDeadline:
-			return errors.New("o Codex não confirmou a interrupção. Retome a conversa")
+			return ErrStopUnconfirmed
 		case msg, ok := <-turn.connection.inbox:
 			if !ok {
 				return turn.connection.disconnected()
@@ -264,6 +264,11 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 						return err
 					}
 					turn.setID(started.Turn.ID)
+					if started.Turn.ID != "" {
+						if err := turn.output.Encode(ChatEvent{Kind: "accepted"}); err != nil {
+							return err
+						}
+					}
 				}
 			} else if len(msg.ID) != 0 {
 				if err := turn.request(msg, canAsk); err != nil {

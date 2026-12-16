@@ -72,6 +72,7 @@ apps/macos/tests/verify-onboarding.sh
 | --- | --- |
 | `--import-project` | Folder selection, import preview, editable branch, and reopening the imported project |
 | `--workspace-shell` | Project creation, workspace panels, tabs, artifacts, and design review |
+| `--workspace-restore` | Per-project chat focus and draft restoration, provider reconnection, closed tabs, and explicit recovery |
 | `--agent-context` | Agent preference and context across workspace tabs |
 | `--workflow-fixture` | AI-DLC lifecycle using a simulated agent |
 | `--codex-fixture` | Codex streaming, image preview, and session resume with a simulated App Server |

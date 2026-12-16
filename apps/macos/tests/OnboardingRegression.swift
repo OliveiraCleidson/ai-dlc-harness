@@ -48,7 +48,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     if let preferences = UserDefaults(suiteName: bundleID) {
         preferences.set(false, forKey: "setup.completed")
         preferences.removeObject(forKey: "setup.preferredAgent")
-        if ["workflow-fixture", "workflow-real", "workspace-shell", "import-project"].contains(codexMode ?? "") {
+        if ["workflow-fixture", "workflow-real", "workspace-shell", "workspace-restore", "import-project"].contains(codexMode ?? "") {
             preferences.set("kiro", forKey: "setup.preferredAgent")
         }
         preferences.removeObject(forKey: "projects.selectedID")
@@ -62,13 +62,18 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? FileManager.default.removeItem(at: probe) }
     let database = probe.appendingPathComponent("chat.sqlite3")
+    if codexMode == "workflow-fixture" {
+        try Data(#"{"suggestions":["Liste os documentos de preparação criados."]}"#.utf8)
+            .write(to: probe.appendingPathComponent("metadata-fixture.json"))
+    }
     let projectRoot = probe.appendingPathComponent("Projetos", isDirectory: true)
     let realWorkflow = codexMode == "workflow-real"
     let identityAudit = codexMode == "agent-context"
     let workspaceShell = codexMode == "workspace-shell"
+    let workspaceRestore = codexMode == "workspace-restore"
     let importProject = codexMode == "import-project"
     let importFixture = probe.appendingPathComponent("AI DLC existente", isDirectory: true)
-    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || importProject
+    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || workspaceRestore || importProject
     let unavailableProjectRoot = projectRoot
     if !workflow { try Data().write(to: unavailableProjectRoot) }
     func sqlite(_ command: String) throws -> String {
@@ -143,7 +148,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     func locate(_ label: String) -> AXUIElement? {
         let visible = windows()
         if visible.isEmpty { _ = app.activate(options: [.activateAllWindows]) }
-        return visible.compactMap { find(label, in: $0) }.first ?? (identityAudit || workspaceShell ? find(label, in: element) : nil)
+        return visible.compactMap { find(label, in: $0) }.first
+            ?? (identityAudit || workspaceShell || workspaceRestore ? find(label, in: element) : nil)
     }
 
     func resize(_ window: AXUIElement, to target: CGSize) throws {
@@ -418,8 +424,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("estado ambíguo oferece caminho de recuperação") { locate("construction-review-state") }
         try press("Autorizar sessão de Construction")
         _ = try wait("conversa autorizada para esclarecer a revisão") { locate("chat-composer") }
-        _ = try wait("sessão pronta para receber orientação") { locate("Sessão ACP aberta") }
-        guard try sqlite("SELECT count(*) FROM chats;") == "0", locate("Aprovar plano e continuar") == nil else {
+        _ = try wait("sessão pronta para receber orientação") { locate("Conversa pronta") }
+        let submittedTurns = """
+            SELECT count(*) FROM chats, json_each(CAST(transcript AS TEXT), '$.messages') AS message
+            WHERE json_extract(message.value, '$.role') = 'user';
+            """
+        guard try sqlite(submittedTurns) == "0", locate("Aprovar plano e continuar") == nil else {
             throw RegressionFailure(message: "O estado ambíguo enviou uma mensagem ou habilitou a aprovação.")
         }
         let ambiguousPID = app.processIdentifier
@@ -428,8 +438,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
         _ = try wait("estado ambíguo continua recuperável ao relançar") { locate("construction-review-state") }
-        _ = try wait("sessão autorizada reabre para instrução explícita") { locate("Sessão ACP aberta") }
-        guard locate("chat-composer") != nil, try sqlite("SELECT count(*) FROM chats;") == "0" else {
+        _ = try wait("sessão autorizada reabre para instrução explícita") { locate("Conversa pronta") }
+        guard locate("chat-composer") != nil, try sqlite(submittedTurns) == "0" else {
             throw RegressionFailure(message: "A retomada perdeu a conversa ou iniciou um turno automático.")
         }
         try oldState.write(to: source, atomically: true, encoding: .utf8)
@@ -864,10 +874,17 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard attribute(unavailable, kAXEnabledAttribute) as? Bool == false else {
             throw RegressionFailure(message: "O seletor habilitou um agente indisponível.")
         }
-        try press("Codex", didAct: { locate("Sessão Codex aberta") != nil })
+        try press("Codex", didAct: { locate("Conversa pronta") != nil })
         _ = try wait("conversa Codex selecionada") { locate("Conversa com Codex: Nova conversa") }
-        _ = try wait("sessão de agente da nova aba") { locate("Sessão Codex aberta") }
+        _ = try wait("sessão de agente da nova aba") { locate("Conversa pronta") }
         _ = try wait("papel de consulta da nova aba") { locate("Consulta ao projeto") }
+        guard locate("Transporte · codex-app-server") == nil else {
+            throw RegressionFailure(message: "O transporte apareceu fora do painel de diagnóstico.")
+        }
+        try press("Opções da conversa", didAct: { locate("Diagnóstico") != nil })
+        try press("Diagnóstico", didAct: { locate("Diagnóstico da conversa") != nil })
+        _ = try wait("transporte disponível no diagnóstico") { locate("Transporte · codex-app-server") }
+        pressKey(53)
         let workingDirectory = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
         let resolved = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
         guard resolved != custom.resolvingSymlinksInPath().path, resolved.hasSuffix("/codex-consult/\(custom.lastPathComponent)") else {
@@ -878,7 +895,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("resposta do Codex com o projeto aberto") { locate("CONTINUIDADE_AX_OK") }
         try press("workspace-tab-main", didAct: { locate(shellConversation) != nil })
         _ = try wait("AI-DLC preservado depois de abrir o Codex") { locate(shellConversation) }
-        try press("Codex")
+        try press("CONTINUIDADE")
         _ = try wait("resposta preservada ao voltar para a aba Codex") { locate("CONTINUIDADE_AX_OK") }
         for index in 1...5 {
             pressKey(18, modifiers: .maskCommand)
@@ -1076,6 +1093,120 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         return
     }
 
+    if workspaceRestore {
+        try createFirstProject()
+        _ = try wait("sessão principal disponível") { locate("Conversa pronta") }
+        try press("workspace-tab-add", didAct: { locate("Codex") != nil })
+        try press("Codex", didAct: { locate("Conversa com Codex: Nova conversa") != nil })
+        _ = try wait("sessão auxiliar em foco e pronta") {
+            guard let title = locate("Conversa com Codex: Nova conversa"),
+                  attribute(title, kAXValueAttribute) as? String == "Conversa pronta" else { return nil as AXUIElement? }
+            return title
+        }
+        let older = "CONTINUIDADE da consulta anterior"
+        try enter(older, into: "chat-composer")
+        try press("Enviar")
+        do {
+            _ = try wait("resposta da consulta anterior", seconds: 12) { locate("CONTINUIDADE_AX_OK") }
+        } catch {
+            let history = try? sqlite("SELECT agent, title, CAST(transcript AS TEXT) FROM chats")
+            throw RegressionFailure(message: "\(error.localizedDescription)\n\(history ?? "")")
+        }
+        let touchDraft = "Rascunho preservado na consulta"
+        try enter(touchDraft, into: "chat-composer")
+        let assistantID = try wait("UUID e rascunho persistidos") {
+            let id = try? sqlite("SELECT id FROM conversation_drafts WHERE CAST(draft AS TEXT)='\(touchDraft)'")
+            return id.flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        try press("workspace-tab-main", didAct: { locate("Conversa com Kiro CLI: Nova conversa") != nil })
+        _ = try wait("conversa principal em foco") { locate("Conversa com Kiro CLI: Nova conversa") }
+        try press("Preparar projeto")
+        _ = try wait("atividade mais recente no chat principal") { locate("Entradas criadas em meu-primeiro-projeto.") }
+        let projectID = try sqlite("SELECT id FROM projects")
+        let mainID = try sqlite("SELECT chat FROM project_chat_focus")
+        guard mainID != assistantID, !mainID.isEmpty else {
+            throw RegressionFailure(message: "O foco da conversa principal não foi persistido.")
+        }
+        try press(older)
+        _ = try wait("foco salvo na conversa anterior") {
+            (try? sqlite("SELECT chat FROM project_chat_focus")) == assistantID ? true : nil
+        }
+        try press("Novo projeto", didAct: { locate("new-project-name") != nil })
+        try enter("Outro projeto", into: "new-project-name")
+        try press("new-project-confirm", didAct: { locate("Conversa com Kiro CLI: Nova conversa") != nil })
+        _ = try wait("segundo projeto com foco isolado") {
+            (try? sqlite("SELECT count(*) FROM project_chat_focus")) == "2"
+                && locate("Conversa com Kiro CLI: Nova conversa") != nil
+                && locate("CONTINUIDADE_AX_OK") == nil ? true : nil
+        }
+        try press("project-\(projectID)", didAct: { locate("CONTINUIDADE_AX_OK") != nil })
+        _ = try wait("retorno ao projeto A restaura o foco") { locate("CONTINUIDADE_AX_OK") }
+        let hold = probe.appendingPathComponent("codex-hold-resume")
+        try Data().write(to: hold)
+        let previousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("histórico da consulta mostrado durante a reconexão") {
+            locate("CONTINUIDADE_AX_OK") != nil && locate("Retomando conversa…") != nil ? true : nil
+        }
+        _ = try wait("rascunho restaurado no compositor") {
+            locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String == touchDraft ? $0 : nil }
+        }
+        guard try sqlite("SELECT chat FROM project_chat_focus WHERE id='\(projectID)'") == assistantID else {
+            throw RegressionFailure(message: "O relançamento selecionou outra conversa.")
+        }
+        try FileManager.default.removeItem(at: hold)
+        _ = try wait("Codex retomou a sessão existente") {
+            FileManager.default.fileExists(atPath: probe.appendingPathComponent("codex-resumed").path)
+                && locate("Conversa pronta") != nil ? true : nil
+        }
+        let turns = try String(contentsOf: probe.appendingPathComponent("codex-restore-turns"), encoding: .utf8)
+        guard turns.split(separator: "\n").count == 1 else {
+            throw RegressionFailure(message: "A restauração enviou um turno ao Codex.")
+        }
+        try press("Fechar \(older)", didAct: { locate(older) == nil })
+        _ = try wait("fechamento aponta para a conversa principal") {
+            (try? sqlite("SELECT chat FROM project_chat_focus WHERE id='\(projectID)'")) == mainID ? true : nil
+        }
+        let resumedPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previousPID, resumedPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("chat principal voltou sem a aba encerrada") {
+            locate("Entradas criadas em meu-primeiro-projeto.") != nil && locate("Fechar \(older)") == nil ? true : nil
+        }
+        _ = try wait("Kiro retomou a sessão ACP") {
+            FileManager.default.fileExists(atPath: probe.appendingPathComponent("project-loads").path) ? true : nil
+        }
+        try press("workspace-conversations", didAct: { locate("Conversas do projeto") != nil })
+        _ = try wait("menu Conversas do projeto") { locate("Conversas do projeto") }
+        try Data().write(to: probe.appendingPathComponent("codex-deny-resume"))
+        do {
+            try press("workspace-conversation-\(assistantID)", didAct: { locate("CONTINUIDADE_AX_OK") != nil })
+        } catch {
+            let rows = try? sqlite("SELECT id, title, agent FROM chats")
+            let flags = [older, "Nenhuma conversa salva.", "Não foi possível acessar o histórico local."].map {
+                "\($0) visível: \(locate($0) != nil)"
+            }.joined(separator: "\n")
+            throw RegressionFailure(message: "\(error.localizedDescription)\n\(flags)\n\(rows ?? "")")
+        }
+        _ = try wait("histórico reabriu a aba por escolha explícita") { locate("CONTINUIDADE_AX_OK") }
+        _ = try wait("falha de retomada oferece nova conversa") { locate("Continuar em nova conversa") }
+        try press("Continuar em nova conversa")
+        _ = try wait("nova consulta aberta pela ação explícita") { locate("Conversa com Codex: Nova conversa") }
+        guard try sqlite("SELECT title FROM chats WHERE id='\(assistantID)'") == older,
+              try sqlite("SELECT chat FROM project_chat_focus WHERE id='\(projectID)'") != assistantID,
+              try String(contentsOf: probe.appendingPathComponent("codex-restore-turns"), encoding: .utf8) == turns else {
+            throw RegressionFailure(message: "A nova sessão substituiu o histórico anterior ou enviou uma mensagem.")
+        }
+        print("Reabertura: foco por projeto, rascunho durante reconexão, Codex e ACP retomados, aba fechada respeitada e recuperação explícita sem reenvios.")
+        return
+    }
+
     if identityAudit {
         try press("Começar Jornada")
         _ = try wait("Codex disponível") { locate("App Server verificado") }
@@ -1084,7 +1215,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Salvar preferência")
         try createFirstProject()
         _ = try wait("Codex como executor do projeto") { locate("Conversa com Codex: Nova conversa") }
-        _ = try wait("Codex pronto para preparar o projeto") { locate("Sessão Codex aberta") }
+        _ = try wait("Codex pronto para preparar o projeto") { locate("Conversa pronta") }
         try press("Preparar projeto")
         _ = try wait("entradas preparadas pelo Codex") { locate("Entradas preparadas pelo Codex.") }
         try press("Continuar AI-DLC")
@@ -1093,6 +1224,19 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Revisar respostas")
         try press("Enviar respostas")
         _ = try wait("revisão aberta pelo Codex") { locate("Abrir requisitos") }
+        let pendingPID = app.processIdentifier
+        let promptsFile = probe.appendingPathComponent("codex-workflow-turns")
+        let submittedBeforeReopening = try Data(contentsOf: promptsFile)
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([pendingPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("aprovação pendente preservada após relançar") {
+            locate("Abrir requisitos") != nil && locate("Aprovar e continuar") != nil ? true : nil
+        }
+        guard try Data(contentsOf: promptsFile) == submittedBeforeReopening else {
+            throw RegressionFailure(message: "O relançamento enviou comandos durante a revisão pendente.")
+        }
         try press("Aprovar e continuar")
         do {
             _ = try wait("aprovação recebida no Codex") { locate("Aprovação recebida pelo Codex.") }
@@ -1109,7 +1253,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         app = try launch(onboarding: false, excluding: existing.union([previousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("Codex restaurado com a preferência salva") { locate("Sessão Codex aberta") }
+        _ = try wait("Codex restaurado com a preferência salva") { locate("Conversa pronta") }
         try press("Retomar etapa")
         _ = try wait("orientação do Codex na etapa existente") { locate("Etapa retomada pelo Codex.") }
         try press("workspace-tab-add", didAct: { locate("Kiro CLI") != nil })
@@ -1143,7 +1287,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             throw RegressionFailure(message: "Kiro real não concluiu \(description). Estado: \(status). Permissões atendidas: \(permits).")
         }
         try createFirstProject()
-        try expectKiro("a abertura da sessão de preparação") { locate("Sessão ACP aberta") != nil }
+        try expectKiro("a abertura da sessão de preparação") { locate("Conversa pronta") != nil }
         try enter("Teste em pasta descartável. Use as duas skills de preparação. Confirmo esta visão. Um time interno precisa de uma CLI que imprima uma saudação em português e termine com código 0. Devemos decidir explicitamente na Análise de Requisitos entre 'Olá' e 'Olá, mundo' e se haverá um argumento opcional. Confirme essas duas decisões como pendentes. Ambiente confirmado, Go e biblioteca padrão, sem rede e sem dependências externas. Grave vision.md e tech-env.md e pare.", into: "chat-composer")
         pressReturn()
         try expectKiro("a preparação") {
@@ -1181,26 +1325,21 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try createFirstProject()
         try press("Preparar projeto")
         _ = try wait("preparação concluída") { locate("Entradas criadas em meu-primeiro-projeto.") }
-        _ = try wait("sugestão após a resposta") { locate("chat-reply-suggestion") }
-        try enter("", into: "chat-composer")
-        pressKey(48)
-        Thread.sleep(forTimeInterval: 0.15)
-        guard let blankEditor = locate("chat-composer"),
-              (attribute(blankEditor, kAXValueAttribute) as? String ?? "").isEmpty else {
-            throw RegressionFailure(message: "Tab inseriu texto sem o usuário digitar um prefixo.")
-        }
-        try enter("qual", into: "chat-composer")
-        pressKey(124, modifiers: .maskCommand)
-        pressKey(48)
-        _ = try wait("Tab insere rascunho após a resposta") {
-            locate("chat-composer").flatMap {
-                attribute($0, kAXValueAttribute) as? String == "qual é o próximo passo para preparar este projeto?" ? $0 : nil
+        if codexMode == "workflow-fixture" {
+            _ = try wait("sugestão auxiliar após a resposta") { locate("chat-reply-suggestion") }
+            try enter("liste", into: "chat-composer")
+            pressKey(124, modifiers: .maskCommand)
+            pressKey(48)
+            _ = try wait("Tab insere um rascunho editável") {
+                locate("chat-composer").flatMap {
+                    attribute($0, kAXValueAttribute) as? String == "liste os documentos de preparação criados." ? $0 : nil
+                }
             }
+            guard try sqlite("SELECT count(*) FROM chats WHERE instr(lower(CAST(transcript AS TEXT)), 'liste os documentos de preparação criados.') > 0;") == "0" else {
+                throw RegressionFailure(message: "Aceitar a sugestão iniciou um turno.")
+            }
+            try enter("", into: "chat-composer")
         }
-        guard try sqlite("SELECT count(*) FROM chats WHERE instr(lower(CAST(transcript AS TEXT)), 'qual é o próximo passo para preparar este projeto?') > 0;") == "0" else {
-            throw RegressionFailure(message: "Aceitar a sugestão iniciou um turno.")
-        }
-        try enter("", into: "chat-composer")
         try press("Continuar AI-DLC")
         _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
         let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
@@ -1471,8 +1610,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Codex")
         try press("Usar agente")
         try press("Começar conversa")
-        try press("Chat livre", didAct: { locate("Sessão Codex aberta") != nil })
-        _ = try wait("sessão Codex") { locate("Sessão Codex aberta") }
+        try press("Chat livre", didAct: { locate("Conversa pronta") != nil })
+        _ = try wait("sessão Codex") { locate("Conversa pronta") }
         let chatWindow = try wait("janela do chat Codex") { children(element, kAXWindowsAttribute).first }
         func windowSize(_ window: AXUIElement) -> CGSize? {
             guard let value = attribute(window, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
@@ -1494,7 +1633,11 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("geração de imagem na trilha enquanto ocorre", seconds: fixture ? 20 : 85) { locate("Gerar imagem") }
         if fixture {
             _ = try wait("comentário público enquanto ocorre") { locate("Preparando o PNG.") }
-            _ = try wait("comando na trilha") { locate("chat-tool-command") }
+            _ = try wait("comando marcado como concluído enquanto o turno continua") {
+                locate("chat-tool-command").flatMap {
+                    attribute($0, kAXValueAttribute) as? String == "Concluído" ? $0 : nil
+                }
+            }
             try press("chat-tool-command", didAct: { locate("fixture concluído") != nil })
             _ = try wait("saída dentro do comando") { locate("fixture concluído") }
             try press("chat-tool-command", didAct: { locate("fixture concluído") == nil })
@@ -1555,7 +1698,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             try press("Chat livre", didAct: { locate("Histórico de conversas") != nil })
         }
         if locate("chat-artifact-open") == nil {
-            _ = try wait("nova sessão pronta após relançar") { locate("Sessão Codex aberta") }
+            _ = try wait("nova sessão pronta após relançar") { locate("Conversa pronta") }
             try press("Histórico de conversas", didAct: {
                 (try? wait("popover do histórico", seconds: 3) { locate("Conversas de Codex") }) != nil
             })
@@ -1564,9 +1707,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("imagem persistida após relançar") { locate("chat-artifact-open") }
         print("Codex \(codexMode): imagem reaberta após relançar")
         try press("Retomar", didAct: {
-            (try? wait("retomada solicitada", seconds: 3) { locate("Sessão Codex aberta") ?? locate("Retomando sessão ACP…") }) != nil
+            (try? wait("retomada solicitada", seconds: 3) { locate("Conversa pronta") ?? locate("Retomando conversa…") }) != nil
         })
-        _ = try wait("sessão original retomada") { locate("Sessão Codex aberta") }
+        _ = try wait("sessão original retomada") { locate("Conversa pronta") }
         try enter("Sem ferramentas, responda apenas RETOMADA_AX_OK", into: "chat-composer")
         pressReturn()
         _ = try wait("turno após retomar", seconds: 70) { locate("RETOMADA_AX_OK") }
@@ -1613,8 +1756,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
     try press("Começar conversa")
     _ = try wait("criação direta do primeiro projeto") { locate("Criar meu primeiro projeto") }
-    try press("Chat livre", didAct: { locate("Sessão ACP aberta") != nil })
-    _ = try wait("chat sem a ElevenLabs") { locate("Sessão ACP aberta") }
+    try press("Chat livre", didAct: { locate("Conversa pronta") != nil })
+    _ = try wait("chat sem a ElevenLabs") { locate("Conversa pronta") }
     guard locate("Falar") == nil else {
         throw RegressionFailure(message: "O chat de texto exibiu o controle de voz antes de cadastrar a chave.")
     }
@@ -1711,7 +1854,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     try enter("Segunda pergunta ao fixture", into: "chat-composer")
     try press("Enviar")
     _ = try wait("aprovação pendente") { locate("Permitir esta ação?") }
-    _ = try wait("sessão exibe espera pela permissão") { locate("Permissão de ferramenta pendente") }
+    _ = try wait("sessão exibe espera pela permissão") { locate("Sua aprovação é necessária") }
     _ = try wait("a decisão para pedidos futuros está em menu") { locate("Pedidos futuros…") }
     guard locate("Permitir também as próximas") == nil, locate("Recusar esta ação") != nil,
           locate("Cancelar pedido") != nil else {
@@ -1778,8 +1921,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     _ = try wait("reconexão disponível após a queda") { locate("Reconectar") }
     _ = try wait("trecho preservado após a queda") { locate("Resposta parcial antes da desconexão.") }
     try press("Reconectar")
-    _ = try wait("sessão aberta novamente") { locate("Sessão ACP aberta") }
-    _ = try wait("aviso de nova sessão") { locate("Nova sessão ACP. O agente começa sem o contexto anterior.") }
+    _ = try wait("sessão aberta novamente") { locate("Conversa pronta") }
+    _ = try wait("aviso de nova sessão") { locate("Nova sessão. O agente começa sem o contexto anterior.") }
     guard locate("Resposta parcial antes da desconexão.") != nil else {
         throw RegressionFailure(message: "A reconexão apagou o trecho da resposta anterior.")
     }
@@ -1787,10 +1930,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
     try press("Nova conversa", didAct: {
         (try? wait("nova sessão aberta") {
-            locate("Sessão ACP aberta") != nil && locate("Resposta do fixture 2") == nil ? true : nil
+            locate("Conversa pronta") != nil && locate("Resposta do fixture 2") == nil ? true : nil
         }) == true
     })
-    _ = try wait("nova sessão após limpar a conversa") { locate("Sessão ACP aberta") }
+    _ = try wait("nova sessão após limpar a conversa") { locate("Conversa pronta") }
     try press("Histórico de conversas", didAct: {
         (try? wait("menu de histórico") { locate("Conversas de Kiro CLI") }) != nil
     })

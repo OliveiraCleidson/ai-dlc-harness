@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -202,7 +203,16 @@ func runChat(chat func(context.Context) error) {
 	stopped := ctx.Err() != nil
 	stop()
 	if err != nil && !stopped {
-		_ = json.NewEncoder(os.Stdout).Encode(agents.ChatEvent{Kind: "error", Text: err.Error()})
+		event := agents.ChatEvent{Kind: "error", Text: err.Error()}
+		switch {
+		case errors.Is(err, agents.ErrAgentDisconnected):
+			event.Kind = "disconnected"
+		case errors.Is(err, agents.ErrTurnTimeout):
+			event.Detail = "turn_timeout"
+		case errors.Is(err, agents.ErrStopUnconfirmed):
+			event.Detail = "stop_unconfirmed"
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(event)
 		fail(err)
 	}
 }
