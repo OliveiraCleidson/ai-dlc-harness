@@ -156,7 +156,10 @@ func TestCodexInterrupt(t *testing.T) {
 	defer close(commandInput)
 	commands := chatCommands{input: commandInput}
 	finished := make(chan error, 1)
-	go func() { finished <- turn.run(t.Context(), chatSettings{}, "cancel this", &commands) }()
+	settings := chatSettings{model: chatSelect{Current: "reasoning-model"}, controls: []chatSelect{
+		{ID: "effort", Current: "high"}, {ID: "serviceTier", Current: "priority"},
+	}}
+	go func() { finished <- turn.run(t.Context(), settings, "cancel this", &commands) }()
 	requests := make(chan rpcMessage, 4)
 	go func() {
 		decoder := json.NewDecoder(in)
@@ -181,6 +184,11 @@ func TestCodexInterrupt(t *testing.T) {
 	start := nextRequest()
 	if start.Method != "turn/start" || start.JSONRPC != "" {
 		t.Fatalf("not a native request: %+v", start)
+	}
+	var options map[string]any
+	if err := json.Unmarshal(start.Params, &options); err != nil || options["model"] != "reasoning-model" ||
+		options["effort"] != "high" || options["serviceTierForTurn"] != "priority" {
+		t.Fatalf("turn did not receive the selected model, effort and service tier: %s", start.Params)
 	}
 	connection.inbox <- rpcMessage{ID: start.ID, Result: json.RawMessage(`{"turn":{"id":"turn"}}`)}
 	// A late request from another thread is cancelled before it reaches the UI.

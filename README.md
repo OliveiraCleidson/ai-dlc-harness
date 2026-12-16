@@ -93,6 +93,8 @@ Reopening a project brings back the last conversation in focus and its unsent te
 
 Type `/` to see commands advertised by the agent, use ↑ or ↓ to choose a matching command, and press Tab or Enter to complete it. Shift+Enter adds a newline.
 
+Open the model button beside the composer to change the model, effort, or speed options offered by the agent. A context ring appears when the session reports token usage and its context window. Click it to see token counts and whether the agent supplied an estimate.
+
 Open **Opções da conversa → Sugestões e títulos** to enable contextual suggestions and automatic titles. Choose the signed-in Codex CLI or an OpenAI API key, which the app stores in the macOS Keychain. The selected provider receives bounded excerpts of the conversation and its AI-DLC stage. Click a suggestion, or type its prefix and press Tab, to insert an editable draft. Enter sends the draft and Escape dismisses suggestions. Use **Renomear conversa** to set a title manually.
 
 When a connection drops, the app retries the same session up to three times when the agent supports resumption. An interrupted turn keeps its partial reply and indicates when its outcome could not be confirmed. Sending queued messages or confirming approvals after recovery requires an explicit action. **Opções da conversa → Diagnóstico** shows the last connection and turn timings. Operational events are also available in macOS Console under the app's bundle identifier and the `conversation` category.

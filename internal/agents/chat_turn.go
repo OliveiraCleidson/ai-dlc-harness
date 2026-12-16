@@ -384,9 +384,19 @@ func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
 		var options struct {
 			Values []json.RawMessage `json:"configOptions"`
 		}
-		if json.Unmarshal(update.Raw, &options) == nil {
+		if json.Unmarshal(update.Raw, &options) == nil && options.Values != nil {
+			oldModel := turn.settings.model.Current
 			turn.settings.update(options.Values)
-			return turn.output.Encode(turn.settings.event("models", ""))
+			if err := turn.output.Encode(turn.settings.event("models", "")); err != nil {
+				return err
+			}
+			if oldModel != turn.settings.model.Current && turn.settings.context != nil {
+				return turn.settings.context.clear(turn.settings.model.Current)
+			}
+		}
+	case "usage_update":
+		if turn.settings.context != nil {
+			return turn.settings.context.acp(update.Raw, turn.settings.model.Current)
 		}
 	}
 	return nil

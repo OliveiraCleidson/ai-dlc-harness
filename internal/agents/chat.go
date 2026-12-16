@@ -18,26 +18,29 @@ import (
 )
 
 type ChatEvent struct {
-	Kind            string          `json:"kind"`
-	Provider        string          `json:"provider,omitempty"`
-	Transport       string          `json:"transport,omitempty"`
-	Text            string          `json:"text,omitempty"`
-	ModelName       string          `json:"modelName,omitempty"`
-	ModelValue      string          `json:"modelValue,omitempty"`
-	Controls        []chatSelect    `json:"controls,omitempty"`
-	Models          []modelChoice   `json:"models,omitempty"`
-	Tool            *chatTool       `json:"tool,omitempty"`
-	Permission      *chatPermission `json:"permission,omitempty"`
-	Request         string          `json:"request,omitempty"`
-	ResumeID        string          `json:"resumeId,omitempty"`
-	ProfileRevision string          `json:"profileRevision,omitempty"`
-	Commands        []slashCommand  `json:"commands,omitempty"`
-	ItemID          string          `json:"itemId,omitempty"`
-	Replace         bool            `json:"replace,omitempty"`
-	Artifact        *chatArtifact   `json:"artifact,omitempty"`
-	Detail          string          `json:"detail,omitempty"`
-	Workspace       string          `json:"workspace,omitempty"`
-	ProjectRole     projectRole     `json:"projectRole,omitempty"`
+	Kind            string            `json:"kind"`
+	Provider        string            `json:"provider,omitempty"`
+	Transport       string            `json:"transport,omitempty"`
+	Text            string            `json:"text,omitempty"`
+	ModelName       string            `json:"modelName,omitempty"`
+	ModelValue      string            `json:"modelValue,omitempty"`
+	Controls        []chatSelect      `json:"controls,omitempty"`
+	Models          []modelChoice     `json:"models,omitempty"`
+	Tool            *chatTool         `json:"tool,omitempty"`
+	Permission      *chatPermission   `json:"permission,omitempty"`
+	Request         string            `json:"request,omitempty"`
+	ResumeID        string            `json:"resumeId,omitempty"`
+	ProfileRevision string            `json:"profileRevision,omitempty"`
+	Commands        []slashCommand    `json:"commands,omitempty"`
+	ItemID          string            `json:"itemId,omitempty"`
+	Replace         bool              `json:"replace,omitempty"`
+	Artifact        *chatArtifact     `json:"artifact,omitempty"`
+	Detail          string            `json:"detail,omitempty"`
+	Workspace       string            `json:"workspace,omitempty"`
+	ProjectRole     projectRole       `json:"projectRole,omitempty"`
+	SessionID       string            `json:"sessionId,omitempty"`
+	ContextRevision string            `json:"contextRevision,omitempty"`
+	ContextUsage    *chatContextUsage `json:"contextUsage,omitempty"`
 }
 
 var ErrResumeUnavailable = errors.New("a sessão anterior não está disponível")
@@ -236,9 +239,14 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 	encoder := json.NewEncoder(output)
 	// Replay from session/load is skipped because the UI already restored the local transcript.
 	var earlyCommands rpcMessage
+	var earlySettings []json.RawMessage
+	var earlySettingsSession string
 	if err := connection.call(startup, method, params, &session, func(message rpcMessage) error {
 		if _, ok := availableCommands(message, ""); ok {
 			earlyCommands = message
+		}
+		if id, options := sessionConfigUpdate(message); id != "" && options != nil {
+			earlySettingsSession, earlySettings = id, options
 		}
 		return nil
 	}); err != nil {
@@ -257,11 +265,15 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 	if kiroProfile && session.Modes.Current != profile.ID {
 		return fmt.Errorf("o Kiro não confirmou a ativação do perfil %s nesta sessão", profile.Name)
 	}
-	settings := chatSettings{fixedMode: profile != nil}
+	settings := chatSettings{fixedMode: profile != nil, context: &chatContextTracker{session: session.ID, output: encoder}}
 	settings.update(session.ConfigOptions)
+	if len(session.ConfigOptions) == 0 && earlySettingsSession == session.ID {
+		settings.update(earlySettings)
+	}
 	ready := settings.event("ready", "")
 	ready.Provider = provider
 	ready.Transport = "acp"
+	ready.SessionID = session.ID
 	if profile != nil {
 		ready.ProfileRevision = profile.Revision
 	}
@@ -290,7 +302,12 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 			return prompt.err
 		}
 		if prompt.Model != "" || prompt.Control != "" {
-			if err := setChatOption(ctx, connection, encoder, &settings, session.ID, prompt); err != nil {
+			if err := setChatOption(ctx, connection, encoder, &settings, session.ID, prompt, func(message rpcMessage) error {
+				if message.Method == "session/update" && len(message.ID) == 0 {
+					return idle.update(message, false)
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
 			continue
@@ -327,15 +344,16 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 }
 
 type chatCommand struct {
-	Intent     *harness.Intent `json:"intent,omitempty"`
-	Text       string          `json:"text"`
-	Model      string          `json:"model"`
-	Control    string          `json:"control"`
-	Value      string          `json:"value"`
-	Cancel     bool            `json:"cancel"`
-	Permission string          `json:"permission"`
-	Option     string          `json:"option"`
-	err        error
+	Intent        *harness.Intent `json:"intent,omitempty"`
+	Text          string          `json:"text"`
+	Model         string          `json:"model"`
+	Control       string          `json:"control"`
+	Value         string          `json:"value"`
+	Cancel        bool            `json:"cancel"`
+	Permission    string          `json:"permission"`
+	Option        string          `json:"option"`
+	OptionRequest string          `json:"optionRequest,omitempty"`
+	err           error
 }
 
 type chatCommands struct {

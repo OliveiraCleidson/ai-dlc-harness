@@ -10,8 +10,9 @@ import (
 )
 
 type modelChoice struct {
-	Value string `json:"value"`
-	Name  string `json:"name"`
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 type chatSelect struct {
@@ -33,11 +34,13 @@ type chatSettings struct {
 	model     chatSelect
 	controls  []chatSelect
 	fixedMode bool
+	context   *chatContextTracker
 }
 
 func (settings *chatSettings) update(options []json.RawMessage) {
 	next := readChatSettings(options)
 	next.fixedMode = settings.fixedMode
+	next.context = settings.context
 	if next.fixedMode {
 		next.controls = slices.DeleteFunc(next.controls, func(option chatSelect) bool { return option.Category == "mode" })
 	}
@@ -60,6 +63,15 @@ func readChatSettings(options []json.RawMessage) chatSettings {
 		}
 		switch config.Category {
 		case "model", "mode", "thought_level":
+		case "model_config":
+			switch config.ID {
+			case "fast", "fast-mode":
+				config.Category = "speed"
+			case "ultracode":
+				config.Category = "reasoning_mode"
+			default:
+				continue
+			}
 		default:
 			continue
 		}
@@ -83,18 +95,40 @@ func readChatSettings(options []json.RawMessage) chatSettings {
 	return settings
 }
 
+func sessionConfigUpdate(message rpcMessage) (string, []json.RawMessage) {
+	if message.Method != "session/update" || len(message.ID) != 0 {
+		return "", nil
+	}
+	var event struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			Kind    string            `json:"sessionUpdate"`
+			Options []json.RawMessage `json:"configOptions"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(message.Params, &event) != nil || event.Update.Kind != "config_option_update" {
+		return "", nil
+	}
+	return event.SessionID, event.Update.Options
+}
+
 func (settings chatSettings) event(kind, text string) ChatEvent {
 	return ChatEvent{Kind: kind, Text: text, ModelName: settings.model.currentName(),
 		ModelValue: settings.model.Current, Models: settings.model.Choices, Controls: settings.controls}
 }
 
 func setChatOption(ctx context.Context, connection *acpConnection, encoder *json.Encoder,
-	settings *chatSettings, sessionID string, command chatCommand) error {
+	settings *chatSettings, sessionID string, command chatCommand, notify func(rpcMessage) error) error {
+	result := func(text string) error {
+		event := settings.event("modelResult", text)
+		event.Request = command.OptionRequest
+		return encoder.Encode(event)
+	}
 	selection, value := settings.model, command.Model
 	if command.Control != "" {
 		index := slices.IndexFunc(settings.controls, func(control chatSelect) bool { return control.ID == command.Control })
 		if index < 0 {
-			return encoder.Encode(settings.event("modelResult", "Esta opção não está disponível nesta sessão."))
+			return result("Esta opção não está disponível nesta sessão.")
 		}
 		selection, value = settings.controls[index], command.Value
 	}
@@ -103,7 +137,7 @@ func setChatOption(ctx context.Context, connection *acpConnection, encoder *json
 		if command.Control == "" {
 			message = "Este modelo não está disponível nesta sessão."
 		}
-		return encoder.Encode(settings.event("modelResult", message))
+		return result(message)
 	}
 
 	request, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -112,13 +146,33 @@ func setChatOption(ctx context.Context, connection *acpConnection, encoder *json
 		ConfigOptions []json.RawMessage `json:"configOptions"`
 	}
 	params := map[string]string{"sessionId": sessionID, "configId": selection.ID, "value": value}
-	if err := connection.call(request, "session/set_config_option", params, &response, nil); err != nil {
+	if err := connection.call(request, "session/set_config_option", params, &response, notify); err != nil {
 		var failure *rpcError
 		if errors.As(err, &failure) {
-			return encoder.Encode(settings.event("modelResult", failure.Error()))
+			return result(failure.Error())
+		}
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if err := result("O agente não confirmou a opção a tempo. Confira a escolha após reconectar."); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w durante a alteração da opção", ErrAgentDisconnected)
 		}
 		return fmt.Errorf("alterar opção da sessão: %w", err)
 	}
-	settings.update(response.ConfigOptions)
-	return encoder.Encode(settings.event("modelResult", ""))
+	oldModel := settings.model.Current
+	if response.ConfigOptions != nil {
+		settings.update(response.ConfigOptions)
+	}
+	message := ""
+	if command.Control == "" && settings.model.Current != value || command.Control != "" &&
+		!slices.ContainsFunc(settings.controls, func(option chatSelect) bool { return option.ID == selection.ID && option.Current == value }) {
+		message = "O agente não confirmou o valor solicitado."
+	}
+	if err := result(message); err != nil {
+		return err
+	}
+	if oldModel != settings.model.Current && settings.context != nil {
+		return settings.context.clear(settings.model.Current)
+	}
+	return nil
 }

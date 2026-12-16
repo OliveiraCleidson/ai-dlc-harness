@@ -110,7 +110,7 @@ final class VoiceTurn: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard let text = response.text, !text.isEmpty else {
                     throw VoiceError("A transcrição está vazia. Grave novamente ou digite sua mensagem.")
                 }
-                if session.requiresExplicitSend {
+                if session.requiresExplicitSend || session.pendingOption != nil {
                     session.appendVoiceDraft(text)
                     removeRecording()
                     phase = .idle

@@ -27,11 +27,69 @@ struct ConversationRegression {
     static func main() async throws {
         try verifyNavigation()
         try verifyConnectionIsolation()
+        try verifySessionOptionsAndUsage()
         try verifyContextHistory()
         try verifyProjectFocusAndResume()
         try await verifyConnectionRecovery()
         try await verifyMetadata()
         try await verifyLateMetadata()
+    }
+
+    @MainActor
+    static func verifySessionOptionsAndUsage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = ChatHistoryStore(databaseURL: root.appendingPathComponent("chat.sqlite3"))
+        let fixture = TransportFixture()
+        let model = ConversationViewModel(history: history, transport: fixture)
+        let target = ConversationTarget.free(.codex)
+        let ready = #"{"kind":"ready","provider":"codex","transport":"codex-app-server","sessionId":"codex-app-server:s","resumeId":"codex-app-server:s","modelName":"A","modelValue":"a","models":[{"value":"a","name":"A"},{"value":"b","name":"B"}],"controls":[{"id":"effort","category":"thought_level","name":"Esforço","currentValue":"medium","choices":[{"value":"medium","name":"Médio"}]}]}"#
+        model.activate(target)
+        fixture.emit(ready, from: 0)
+        model.updateDraft("Preserve meu rascunho")
+        model.selectModel("b")
+        let request = model.pendingOption!
+        precondition(model.status == .ready && model.sendDraft() == nil && fixture.sent.count == 1)
+        fixture.emit(#"{"kind":"modelResult","request":"outro","modelValue":"b"}"#, from: 0)
+        precondition(model.pendingOption == request && model.modelValue == "a")
+        fixture.emit(#"{"kind":"modelResult","request":"\#(request)","text":"Modelo recusado","modelName":"A","modelValue":"a","models":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}"#, from: 0)
+        precondition(model.canSend && model.optionFeedback == "Modelo recusado" && model.draft == "Preserve meu rascunho")
+        model.selectModel("b")
+        let requested = model.pendingOption!
+        fixture.emit(#"{"kind":"modelResult","request":"\#(requested)","modelName":"B","modelValue":"b","controls":[{"id":"effort","category":"thought_level","name":"Esforço","currentValue":"high","choices":[{"value":"high","name":"Alto"}]}]}"#, from: 0)
+        precondition(model.optionsForNextTurn && model.controls.first?.currentValue == "high")
+        precondition(model.sendDraft() != nil)
+        fixture.emit(#"{"kind":"accepted"}"#, from: 0)
+        precondition(!model.optionsForNextTurn && model.status == .waiting)
+        let usage = #"{"kind":"contextUsage","contextUsage":{"used":9000,"window":10000,"model":"b","session":"codex-app-server:s","revision":"turn#"}}"#
+        fixture.emit(usage.replacingOccurrences(of: "9000", with: "8900"), from: 0)
+        precondition(model.contextUsage?.isCritical == false)
+        fixture.emit(usage.replacingOccurrences(of: "9000", with: "11000"), from: 0)
+        precondition(model.contextUsage?.percent == 100 && model.contextUsage?.used == 11000)
+        fixture.emit(usage, from: 0)
+        precondition(model.contextUsage?.percent == 90 && model.contextUsage?.isCritical == true)
+        fixture.emit(#"{"kind":"text","text":"Resposta"}"#, from: 0)
+        fixture.emit(#"{"kind":"done","text":"end_turn"}"#, from: 0)
+        let id = model.conversationID
+        let resumed = TransportFixture()
+        let reopened = ConversationViewModel(history: history, transport: resumed)
+        reopened.activate(target, restoreLatest: false)
+        precondition(reopened.restore(id, targeting: target))
+        precondition(reopened.contextUsage == nil)
+        reopened.reconnect()
+        precondition(resumed.arguments.count == 2)
+        resumed.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","sessionId":"codex-app-server:s","resumeId":"codex-app-server:s","modelValue":"b","contextRevision":"turn#"}"#, from: 1)
+        precondition(reopened.contextUsage?.isCritical == true)
+        resumed.emit(usage.replacingOccurrences(of: "codex-app-server:s", with: "foreign"), from: 1)
+        precondition(reopened.contextUsage?.used == 9000)
+        resumed.emit(usage.replacingOccurrences(of: "10000", with: "0"), from: 1)
+        precondition(reopened.contextUsage == nil)
+        let invalidated = try history.load(id, agent: target.historyKey)
+        precondition(invalidated.contextUsage == nil)
+        reopened.activate(.free(.kiro))
+        resumed.emit(usage, from: 1)
+        precondition(reopened.contextUsage == nil && reopened.status == .opening)
+        print("Opções e contexto: confirmação correlacionada, erro local, rascunho, uso crítico e restauração com fronteira verificada.")
     }
 
     @MainActor

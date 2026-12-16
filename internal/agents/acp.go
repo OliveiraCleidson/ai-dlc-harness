@@ -183,6 +183,13 @@ func (connection *acpConnection) call(ctx context.Context, method string, params
 	}
 	stopTimeout := context.AfterFunc(ctx, func() { _ = connection.stdin.Close() })
 	defer stopTimeout()
+	return connection.exchange(ctx, method, params, result, notify)
+}
+
+func (connection *acpConnection) exchange(ctx context.Context, method string, params any, result any, notify func(rpcMessage) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	id, err := connection.request(method, params)
 	if err != nil {
 		return err

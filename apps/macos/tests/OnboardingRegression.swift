@@ -1683,6 +1683,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         pressReturn()
         _ = try wait("geração de imagem na trilha enquanto ocorre", seconds: fixture ? 20 : 85) { locate("Gerar imagem") }
         if fixture {
+            let ring = try wait("90% de ocupação na conversa Codex") {
+                locate("chat-context-usage").flatMap { (attribute($0, kAXValueAttribute) as? String) == "90%, uso alto" ? $0 : nil }
+            }
+            guard attribute(ring, kAXEnabledAttribute) as? Bool == true else {
+                throw RegressionFailure(message: "A janela de contexto ficou indisponível durante uma resposta.")
+            }
+            try press("chat-context-usage", didAct: { locate("chat-context-tokens") != nil })
+            _ = try wait("detalhe da janela de contexto") { locate("Uso alto") }
+            pressKey(53)
             _ = try wait("comentário público enquanto ocorre") { locate("Preparando o PNG.") }
             _ = try wait("comando marcado como concluído enquanto o turno continua") {
                 locate("chat-tool-command").flatMap {
@@ -1722,9 +1731,25 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(app.processIdentifier)
         }
         _ = try wait("imagem fechada com Esc") { locate("Imagem gerada ampliada") == nil ? true : nil }
+        if fixture {
+            try press("chat-session-options", didAct: { locate("chat-model-search") != nil })
+            try enter("Raciocínio", into: "chat-model-search")
+            _ = try wait("modelo da segunda página encontrado na busca") { locate("Codex Raciocínio") }
+            pressReturn()
+            _ = try wait("seleção pelo teclado confirmada sem fechar opções") { locate("Seleção pronta para o próximo turno.") }
+            _ = try wait("seletor aberto e novo esforço disponível") { locate("Alto") }
+            _ = try wait("velocidade anunciada pelo modelo") { locate("chat-response-speed") }
+            pressKey(53)
+            _ = try wait("medição do modelo anterior invalidada") { locate("chat-context-usage") == nil ? true : nil }
+        }
         try enter("Sem ferramentas, responda apenas CONTINUIDADE_AX_OK", into: "chat-composer")
         pressReturn()
         _ = try wait("segundo turno na mesma conversa", seconds: 75) { locate("CONTINUIDADE_AX_OK") }
+        if fixture {
+            _ = try wait("ocupação após o fim do turno") {
+                locate("chat-context-usage").flatMap { (attribute($0, kAXValueAttribute) as? String) == "40%" ? $0 : nil }
+            }
+        }
         let identity = try sqlite("SELECT json_extract(CAST(transcript AS TEXT),'$.resumeID') FROM chats WHERE agent='codex';")
         let path = try sqlite("SELECT json_extract(CAST(transcript AS TEXT),'$.messages[1].artifacts[0].path') FROM chats WHERE agent='codex';")
         let artifact = URL(fileURLWithPath: path)
@@ -1761,6 +1786,11 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             (try? wait("retomada solicitada", seconds: 3) { locate("Conversa pronta") ?? locate("Retomando conversa…") }) != nil
         })
         _ = try wait("sessão original retomada") { locate("Conversa pronta") }
+        if fixture {
+            _ = try wait("ocupação retomada com a mesma fronteira") {
+                locate("chat-context-usage").flatMap { (attribute($0, kAXValueAttribute) as? String) == "40%" ? $0 : nil }
+            }
+        }
         try enter("Sem ferramentas, responda apenas RETOMADA_AX_OK", into: "chat-composer")
         pressReturn()
         _ = try wait("turno após retomar", seconds: 70) { locate("RETOMADA_AX_OK") }

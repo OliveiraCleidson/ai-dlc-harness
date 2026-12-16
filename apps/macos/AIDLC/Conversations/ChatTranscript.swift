@@ -36,8 +36,9 @@ struct ChatTranscript: Codable {
     private var turn: Turn?
     var resumeID: String?
     var profileRevision: String?
+    private(set) var contextUsage: ConversationContextUsage?
     private(set) var titleAnchor: UUID?
-    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor }
+    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor, contextUsage }
 
     var hasActiveTurn: Bool { turn != nil }
     var activeToolTitle: String? {
@@ -52,6 +53,13 @@ struct ChatTranscript: Codable {
     }
 
     var latestAnswer: String? { messages.last(where: { $0.role == .agent })?.text }
+
+    @discardableResult mutating func recordContext(_ usage: ConversationContextUsage?) -> Bool {
+        guard usage != contextUsage else { return false }
+        contextUsage = usage
+        revision += 1
+        return true
+    }
 
     mutating func rememberTitleSource(_ id: UUID) {
         if titleAnchor == nil { titleAnchor = id }
@@ -185,6 +193,7 @@ struct ChatTranscript: Codable {
         }
         resumeID = saved.resumeID
         profileRevision = saved.profileRevision
+        contextUsage = saved.contextUsage
         titleAnchor = saved.titleAnchor
         revision += 1
     }
@@ -195,6 +204,7 @@ struct ChatTranscript: Codable {
         activities.removeAll()
         resumeID = nil
         profileRevision = nil
+        contextUsage = nil
         titleAnchor = nil
         revision += 1
     }
@@ -202,6 +212,32 @@ struct ChatTranscript: Codable {
     private mutating func append(_ message: Message) {
         messages.append(message)
         revision += 1
+    }
+}
+
+struct ConversationContextUsage: Codable, Equatable {
+    struct Category: Codable, Equatable {
+        let name: String
+        let tokens: Int64
+        let onDemand: Bool?
+    }
+
+    let session: String
+    let model: String?
+    let revision: String?
+    let used: Int64
+    let window: Int64
+    let estimated: Bool?
+    let categories: [Category]?
+
+    var isValid: Bool { used >= 0 && window > 0 }
+    var fill: Double { isValid ? min(1, Double(used) / Double(window)) : 0 }
+    var percent: Int { Int((fill * 100 + 1e-9).rounded(.down)) }
+    var isCritical: Bool { percent >= 90 }
+
+    func isRestorable(session: String?, model: String?, revision: String?) -> Bool {
+        isValid && session == self.session && self.model != nil && self.model == model &&
+            self.revision?.isEmpty == false && self.revision == revision
     }
 }
 

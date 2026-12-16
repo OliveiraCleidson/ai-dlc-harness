@@ -220,17 +220,23 @@ case "$request" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 IFS= read -r request
 case "$request" in *'"method":"session/new"'*) ;; *) exit 2 ;; esac
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"test-session","configOptions":[{"id":"fast","category":"mode","type":"boolean","currentValue":true},{"id":"model","category":"model","type":"select","currentValue":"standard","options":[{"value":"standard","name":"Padrão"},{"group":"extra","options":[{"value":"other","name":"Alternativo"}]}]}]}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"standard","options":[{"value":"standard","name":"Padrão"},{"group":"extra","options":[{"value":"other","name":"Alternativo"}]}]}]}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"test-session"}}'
 IFS= read -r request
 case "$request" in *'"method":"session/set_config_option"'*'"value":"other"'*) ;; *) exit 5 ;; esac
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"model","category":"model","type":"select","currentValue":"other","options":[{"value":"standard","name":"Padrão"},{"value":"other","name":"Alternativo"}]}]}}'
-for turn in 4 5; do
+IFS= read -r request
+case "$request" in *'"method":"session/set_config_option"'*'"value":"standard"'*) ;; *) exit 6 ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Opção recusada"}}'
+for turn in 5 6; do
     IFS= read -r request
     case "$request" in *'"method":"session/prompt"'*'"sessionId":"test-session"'*) ;; *) exit 3 ;; esac
     printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{}}'
     IFS= read -r reply
     case "$reply" in *'"id":"permission"'*'"outcome":"cancelled"'*) ;; *) exit 4 ;; esac
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ignored"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"usage_update","used":3,"size":10}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"usage_update","used":7,"size":10}}}'
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Olá"}}}}'
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"!"}}}}'
     printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$turn"
@@ -242,7 +248,12 @@ done
 	}
 	defer connection.close()
 	var output bytes.Buffer
-	input := strings.NewReader("{\"model\":\"inexistente\"}\n{\"model\":\"other\"}\n{\"text\":\"um\"}\n{\"text\":\"dois\"}\n")
+	input := strings.NewReader(`{"model":"inexistente","optionRequest":"absent"}
+{"model":"other","optionRequest":"accepted"}
+{"model":"standard","optionRequest":"refused"}
+{"text":"um"}
+{"text":"dois"}
+`)
 	if err := runChat(t.Context(), connection, dir, "", input, &output, nil, "claude"); err != nil {
 		t.Fatal(err)
 	}
@@ -261,13 +272,18 @@ done
 	}
 	choices := []modelChoice{{Value: "standard", Name: "Padrão"}, {Value: "other", Name: "Alternativo"}}
 	want := []ChatEvent{
-		{Kind: "ready", Provider: "claude", Transport: "acp", ModelName: "Padrão", ModelValue: "standard", Models: choices},
-		{Kind: "modelResult", Text: "Este modelo não está disponível nesta sessão.", ModelName: "Padrão", ModelValue: "standard", Models: choices},
-		{Kind: "modelResult", ModelName: "Alternativo", ModelValue: "other", Models: choices},
+		{Kind: "ready", Provider: "claude", Transport: "acp", SessionID: "test-session", ModelName: "Padrão", ModelValue: "standard", Models: choices},
+		{Kind: "modelResult", Request: "absent", Text: "Este modelo não está disponível nesta sessão.", ModelName: "Padrão", ModelValue: "standard", Models: choices},
+		{Kind: "modelResult", Request: "accepted", ModelName: "Alternativo", ModelValue: "other", Models: choices},
+		{Kind: "modelResult", Request: "refused", Text: "Opção recusada (ACP -32602)", ModelName: "Alternativo", ModelValue: "other", Models: choices},
 	}
-	for range 2 {
-		want = append(want, ChatEvent{Kind: "notice", Text: "Pedido de permissão cancelado nesta conversa."},
-			ChatEvent{Kind: "text", Text: "Olá"}, ChatEvent{Kind: "text", Text: "!"}, ChatEvent{Kind: "done", Text: "end_turn"})
+	for index := range 2 {
+		want = append(want, ChatEvent{Kind: "notice", Text: "Pedido de permissão cancelado nesta conversa."})
+		if index == 0 {
+			want = append(want, ChatEvent{Kind: "contextUsage", ContextUsage: &chatContextUsage{
+				Session: "test-session", Model: "other", Used: 7, Window: 10, Estimated: true}})
+		}
+		want = append(want, ChatEvent{Kind: "text", Text: "Olá"}, ChatEvent{Kind: "text", Text: "!"}, ChatEvent{Kind: "done", Text: "end_turn"})
 	}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("unexpected events: %+v", events)
@@ -430,7 +446,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 		t.Fatal(err)
 	}
 	want := []ChatEvent{
-		{Kind: "ready", Provider: "claude", Transport: "acp", ResumeID: "saved"},
+		{Kind: "ready", Provider: "claude", Transport: "acp", ResumeID: "saved", SessionID: "saved"},
 		{Kind: "commands", Commands: []slashCommand{{Name: "help", Description: "Help"}}},
 		{Kind: "text", Text: "new answer"},
 		{Kind: "done", Text: "end_turn"},

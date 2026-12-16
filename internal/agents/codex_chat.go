@@ -52,6 +52,11 @@ type codexModel struct {
 	Efforts       []struct {
 		Value string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
+	ServiceTiers []struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	} `json:"serviceTiers"`
 }
 
 func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeID string, input io.Reader, output io.Writer, profile *workflow.Profile) error {
@@ -65,6 +70,7 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		CWD    string `json:"cwd"`
 		Model  string `json:"model"`
 		Effort string `json:"reasoningEffort"`
+		Tier   string `json:"serviceTier"`
 	}
 	method := "thread/start"
 	params := map[string]any{"approvalPolicy": "on-request", "sandbox": "workspace-write"}
@@ -111,22 +117,23 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 			break
 		}
 	}
-	var available struct {
-		Data []codexModel `json:"data"`
+	available, err := listCodexModels(startup, connection)
+	if err != nil {
+		return fmt.Errorf("obter modelos do Codex: %w", err)
 	}
-	if err := connection.call(startup, "model/list", map[string]any{"limit": 100}, &available, nil); err != nil {
-		var refused *rpcError
-		if !errors.As(err, &refused) {
-			return fmt.Errorf("obter modelos do Codex: %w", err)
-		}
-	}
-	cancel()
 	encoder := json.NewEncoder(output)
-	settings := codexChatSettings(available.Data, thread.Model, thread.Effort)
+	settings := codexChatSettings(available, thread.Model, thread.Effort, thread.Tier)
 	ready := settings.event("ready", "Sessão Codex aberta")
 	ready.Provider = "codex"
 	ready.Transport = "codex-app-server"
 	ready.ResumeID = codexResumePrefix + thread.Thread.ID
+	ready.SessionID = ready.ResumeID
+	usage := codexContext{thread: thread.Thread.ID, model: thread.Model,
+		tracker: chatContextTracker{session: ready.SessionID, output: encoder}}
+	if resumeID != "" && thread.Model != "" {
+		ready.ContextRevision = usage.resume(startup, connection)
+	}
+	cancel()
 	if profile != nil {
 		ready.ProfileRevision = profile.Revision
 	}
@@ -137,7 +144,12 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	defer stop()
 	commands := chatCommands{input: readChatCommands(inputContext, input)}
 	for {
-		command, ok := commands.next(ctx, connection, connection.replyUnhandled)
+		command, ok := commands.next(ctx, connection, func(message rpcMessage) error {
+			if handled, err := usage.handle(message); handled || err != nil {
+				return err
+			}
+			return connection.replyUnhandled(message)
+		})
 		if !ok {
 			return ctx.Err()
 		}
@@ -146,16 +158,27 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		}
 		if command.Model != "" || command.Control != "" {
 			label := ""
+			oldModel := settings.model.Current
 			if slices.ContainsFunc(settings.model.Choices, func(option modelChoice) bool { return option.Value == command.Model }) {
-				settings = codexChatSettings(available.Data, command.Model, "")
-			} else if command.Control == "effort" && len(settings.controls) != 0 &&
-				slices.ContainsFunc(settings.controls[0].Choices, func(option modelChoice) bool { return option.Value == command.Value }) {
-				settings.controls[0].Current = command.Value
+				settings = codexChatSettings(available, command.Model, "", "")
 			} else {
-				label = "Esta opção não está disponível no Codex."
+				index := slices.IndexFunc(settings.controls, func(option chatSelect) bool { return option.ID == command.Control })
+				if index >= 0 && slices.ContainsFunc(settings.controls[index].Choices, func(option modelChoice) bool { return option.Value == command.Value }) {
+					settings.controls[index].Current = command.Value
+				} else {
+					label = "Esta opção não está disponível no Codex."
+				}
 			}
-			if err := encoder.Encode(settings.event("modelResult", label)); err != nil {
+			event := settings.event("modelResult", label)
+			event.Request = command.OptionRequest
+			if err := encoder.Encode(event); err != nil {
 				return err
+			}
+			if oldModel != settings.model.Current {
+				usage.begin(settings.model.Current)
+				if err := usage.tracker.clear(settings.model.Current); err != nil {
+					return err
+				}
 			}
 		} else if strings.TrimSpace(command.Text) != "" {
 			if err := beginCoordinatorTurn(ctx, command); err != nil {
@@ -170,7 +193,7 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 			}
 			turn := codexTurn{connection: connection, output: encoder, threadID: thread.Thread.ID,
 				phases: make(map[string]string), permissions: make(map[string]codexPermission),
-				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox}
+				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox, contextUsage: &usage}
 			if err := turn.run(ctx, settings, text, &commands); err != nil {
 				return fmt.Errorf("turno do Codex: %w", err)
 			}
@@ -178,7 +201,33 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	}
 }
 
-func codexChatSettings(models []codexModel, current, effort string) chatSettings {
+func listCodexModels(ctx context.Context, connection *acpConnection) ([]codexModel, error) {
+	var models []codexModel
+	params := map[string]any{"limit": 100}
+	seen := make(map[string]bool)
+	for range 10 {
+		var page struct {
+			Data       []codexModel `json:"data"`
+			NextCursor string       `json:"nextCursor"`
+		}
+		if err := connection.call(ctx, "model/list", params, &page, nil); err != nil {
+			var refused *rpcError
+			if !errors.As(err, &refused) {
+				return nil, err
+			}
+			break
+		}
+		models = append(models, page.Data...)
+		if page.NextCursor == "" || seen[page.NextCursor] {
+			break
+		}
+		seen[page.NextCursor] = true
+		params["cursor"] = page.NextCursor
+	}
+	return models, nil
+}
+
+func codexChatSettings(models []codexModel, current, effort, tier string) chatSettings {
 	settings := chatSettings{model: chatSelect{ID: "model", Category: "model", Name: "Modelo", Current: current}}
 	for _, item := range models {
 		value := item.Model
@@ -188,22 +237,46 @@ func codexChatSettings(models []codexModel, current, effort string) chatSettings
 		if value == "" {
 			continue
 		}
+		if slices.ContainsFunc(settings.model.Choices, func(choice modelChoice) bool { return choice.Value == value }) {
+			continue
+		}
 		label := item.DisplayName
 		if label == "" {
 			label = value
 		}
 		settings.model.Choices = append(settings.model.Choices, modelChoice{Value: value, Name: label})
-		if value != current || len(item.Efforts) == 0 {
+		if value != current {
 			continue
 		}
 		selected := chatSelect{ID: "effort", Category: "thought_level", Name: "Esforço", Current: effort}
-		if selected.Current == "" {
-			selected.Current = item.DefaultEffort
-		}
 		for _, option := range item.Efforts {
 			selected.Choices = append(selected.Choices, modelChoice{Value: option.Value, Name: option.Value})
 		}
-		settings.controls = []chatSelect{selected}
+		if !slices.ContainsFunc(selected.Choices, func(choice modelChoice) bool { return choice.Value == selected.Current }) {
+			selected.Current = ""
+			if slices.ContainsFunc(selected.Choices, func(choice modelChoice) bool { return choice.Value == item.DefaultEffort }) {
+				selected.Current = item.DefaultEffort
+			}
+		}
+		if len(selected.Choices) != 0 {
+			settings.controls = append(settings.controls, selected)
+		}
+		if len(item.ServiceTiers) != 0 {
+			speed := chatSelect{ID: "serviceTier", Category: "speed", Name: "Velocidade", Current: "default",
+				Choices: []modelChoice{{Value: "default", Name: "Padrão"}}}
+			for _, service := range item.ServiceTiers {
+				if service.ID == "" || service.ID == "default" || service.Name == "" {
+					continue
+				}
+				speed.Choices = append(speed.Choices, modelChoice{Value: service.ID, Name: service.Name, Description: service.Description})
+				if service.ID == tier {
+					speed.Current = tier
+				}
+			}
+			if len(speed.Choices) > 1 {
+				settings.controls = append(settings.controls, speed)
+			}
+		}
 	}
 	return settings
 }
@@ -224,9 +297,14 @@ type codexTurn struct {
 	permissions         map[string]codexPermission
 	commandBytes        map[string]int
 	cancelled           bool
+	contextUsage        *codexContext
+	pendingUsage        []rpcMessage
 }
 
 func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) error {
+	if turn.contextUsage != nil {
+		turn.contextUsage.begin(settings.model.Current)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	cancelWrite := context.AfterFunc(ctx, func() { _ = turn.connection.stdin.Close() })
@@ -242,8 +320,16 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 	if settings.model.Current != "" {
 		params["model"] = settings.model.Current
 	}
-	if len(settings.controls) != 0 && settings.controls[0].Current != "" {
-		params["effort"] = settings.controls[0].Current
+	for _, option := range settings.controls {
+		if option.Current == "" {
+			continue
+		}
+		switch option.ID {
+		case "effort":
+			params["effort"] = option.Current
+		case "serviceTier":
+			params["serviceTierForTurn"] = option.Current
+		}
 	}
 	id, err := turn.connection.request("turn/start", params)
 	if err != nil {
@@ -289,6 +375,12 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 						if err := turn.output.Encode(ChatEvent{Kind: "accepted"}); err != nil {
 							return err
 						}
+						for _, pending := range turn.pendingUsage {
+							if _, err := turn.contextUsage.handle(pending); err != nil {
+								return err
+							}
+						}
+						turn.pendingUsage = nil
 					}
 				}
 			} else if len(msg.ID) != 0 {
@@ -336,6 +428,9 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 func (turn *codexTurn) setID(id string) {
 	if turn.turnID == "" && id != "" {
 		turn.turnID = id
+		if turn.contextUsage != nil {
+			turn.contextUsage.turn = id
+		}
 	}
 }
 
@@ -411,6 +506,23 @@ func (turn *codexTurn) answer(token, selection string) error {
 }
 
 func (turn *codexTurn) notification(msg rpcMessage) (bool, error) {
+	if turn.contextUsage != nil {
+		if turn.turnID == "" && msg.Method == "thread/tokenUsage/updated" {
+			var frame struct {
+				Thread string `json:"threadId"`
+			}
+			if json.Unmarshal(msg.Params, &frame) == nil && frame.Thread == turn.threadID {
+				if len(turn.pendingUsage) == 8 {
+					turn.pendingUsage = turn.pendingUsage[1:]
+				}
+				turn.pendingUsage = append(turn.pendingUsage, msg)
+			}
+			return false, nil
+		}
+		if handled, err := turn.contextUsage.handle(msg); handled || err != nil {
+			return false, err
+		}
+	}
 	var event struct {
 		ThreadID  string          `json:"threadId"`
 		TurnID    string          `json:"turnId"`

@@ -29,6 +29,9 @@ final class ConversationViewModel: ObservableObject {
         let detail: String?
         let workspace: String?
         let projectRole: ProjectRole?
+        let sessionId: String?
+        let contextRevision: String?
+        let contextUsage: ConversationContextUsage?
     }
 
     struct PermissionRequest: Decodable, Identifiable {
@@ -74,6 +77,7 @@ final class ConversationViewModel: ObservableObject {
         var cancel: Bool?
         var permission: String?
         var option: String?
+        var optionRequest: String?
         var intent: StageIntent?
     }
 
@@ -87,6 +91,7 @@ final class ConversationViewModel: ObservableObject {
     struct Model: Decodable, Identifiable {
         let name: String
         let value: String
+        let description: String?
         var id: String { value }
     }
 
@@ -221,6 +226,11 @@ final class ConversationViewModel: ObservableObject {
     }
 
     @Published private var capabilities = Capabilities()
+    @Published private(set) var pendingOption: String?
+    @Published private(set) var optionFeedback: String?
+    @Published private(set) var optionsForNextTurn = false
+    @Published private(set) var contextUsage: ConversationContextUsage?
+    private var contextSessionID: String?
     @Published private(set) var detail = "Sessão encerrada."
     var modelName: String? { capabilities.modelName }
     var modelValue: String? { capabilities.modelValue }
@@ -233,6 +243,7 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var connection: ConversationConnection?
 
     var status: Status { Self.status(of: connection) }
+    var canSend: Bool { status == .ready && pendingOption == nil }
 
     var statusChanges: AnyPublisher<Status, Never> {
         $connection.map(Self.status(of:)).removeDuplicates().eraseToAnyPublisher()
@@ -285,7 +296,7 @@ final class ConversationViewModel: ObservableObject {
     var readyAttempt: UUID? { status == .ready ? connection?.attempt : nil }
 
     func workflowIdentity(for projectID: UUID) -> String? {
-        guard target?.project?.project.id == projectID, requiresExplicitSend, status == .ready else { return nil }
+        guard target?.project?.project.id == projectID, requiresExplicitSend, canSend else { return nil }
         return transcript.resumeID ?? conversationID.uuidString
     }
 
@@ -426,6 +437,7 @@ final class ConversationViewModel: ObservableObject {
 
     private func resetCapabilities() {
         capabilities = Capabilities()
+        optionsForNextTurn = false
     }
 
     private func open(resuming resumeID: String? = nil) {
@@ -479,7 +491,7 @@ final class ConversationViewModel: ObservableObject {
     func removeAttachment() { attachment = nil }
 
     func send(_ text: String, intent: StageIntent? = nil, userInitiated: Bool = false) -> UUID? {
-        guard !text.isEmpty, status == .ready, projectConnectionAllowed else { return nil }
+        guard !text.isEmpty, canSend, projectConnectionAllowed else { return nil }
         guard text.utf8.count <= 12_000 else {
             detail = "A mensagem é longa demais para enviar de uma vez."
             return nil
@@ -561,18 +573,24 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func selectModel(_ value: String) {
-        guard status == .ready, value != modelValue, models.contains(where: { $0.value == value }),
-              write(Command(model: value)) else { return }
-        beginWork()
-        detail = "Alterando modelo…"
+        guard value != modelValue, models.contains(where: { $0.value == value }) else { return }
+        requestOption(Command(model: value))
     }
 
     func select(_ control: Control, value: String) {
-        guard status == .ready, value != control.currentValue,
-              controls.contains(where: { $0.id == control.id && $0.choices.contains { $0.value == value } }),
-              write(Command(control: control.id, value: value)) else { return }
-        beginWork()
-        detail = "Alterando opção do agente…"
+        guard let current = controls.first(where: { $0.id == control.id }), value != current.currentValue,
+              current.choices.contains(where: { $0.value == value }) else { return }
+        requestOption(Command(control: current.id, value: value))
+    }
+
+    private func requestOption(_ command: Command) {
+        guard canSend else { return }
+        var request = command
+        let id = UUID().uuidString
+        request.optionRequest = id
+        pendingOption = id
+        optionFeedback = nil
+        if !write(request) { pendingOption = nil }
     }
 
     func cancelTurn() {
@@ -734,6 +752,7 @@ final class ConversationViewModel: ObservableObject {
         titleOverride = nil
         suggestionsRequestedFor = nil
         suggestions = []
+        optionFeedback = nil
         workflow = nil
         needsWorkflowRefresh = false
     }
@@ -758,6 +777,10 @@ final class ConversationViewModel: ObservableObject {
         checkpoint?.cancel()
         checkpoint = nil
         connection = nil
+        if pendingOption != nil { optionFeedback = "A conexão foi interrompida durante a alteração. Confira a opção ao reconectar." }
+        pendingOption = nil
+        contextSessionID = nil
+        contextUsage = nil
         transportClient.close()
         transcript.interrupt()
         permissions.removeAll()
@@ -818,6 +841,13 @@ final class ConversationViewModel: ObservableObject {
         }
         switch event.kind {
         case "ready", "models", "modelResult":
+            if event.kind == "modelResult" {
+                guard let pendingOption, event.request == pendingOption else { return }
+                self.pendingOption = nil
+                optionFeedback = event.text.flatMap { $0.isEmpty ? nil : $0 }
+                if optionFeedback == nil { optionsForNextTurn = current.transport == .codexAppServer }
+            }
+            let previousModel = modelValue
             capabilities = Capabilities(modelName: event.modelName, modelValue: event.modelValue,
                                          models: event.models ?? [], controls: event.controls ?? [],
                                          commands: commands)
@@ -825,21 +855,31 @@ final class ConversationViewModel: ObservableObject {
                 applyRecovery(.ready(at: recoveryClock()))
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
+                contextSessionID = event.sessionId ?? event.resumeId
+                if let saved = transcript.contextUsage,
+                   saved.isRestorable(session: contextSessionID, model: modelValue, revision: event.contextRevision) {
+                    contextUsage = saved
+                } else if transcript.recordContext(nil) {
+                    saveHistoryIfNeeded(force: true)
+                }
                 if target?.project != nil { saveHistoryIfNeeded(force: true) }
                 diagnostics.transport = event.transport
                 diagnostics.workspace = event.workspace
                 diagnostics.projectRole = event.projectRole
                 diagnostics.openingDuration = diagnostics.openedAt.map { Date.now.timeIntervalSince($0) }
                 Self.logger.notice("Conversa pronta \(attempt, privacy: .public) em \(self.diagnostics.openingDuration ?? 0, privacy: .public) s")
-            }
-            if event.kind != "models" {
                 detail = "Conversa pronta"
-                if let confirmed {
-                    connection = confirmed
-                } else {
-                    transition(.finishWork(attempt))
-                }
+                if let confirmed { connection = confirmed }
+            } else if previousModel != modelValue {
+                receiveContext(nil)
             }
+        case "contextUsage":
+            guard let usage = event.contextUsage, usage.session == contextSessionID,
+                  usage.model == nil || usage.model == modelValue else { return }
+            receiveContext(usage.isValid ? usage : nil)
+            return
+        case "accepted":
+            optionsForNextTurn = false
         case "text":
             transcript.receiveText(event.text ?? "", itemID: event.itemId, replacing: event.replace == true)
         case "progress":
@@ -880,6 +920,7 @@ final class ConversationViewModel: ObservableObject {
             Self.logger.notice("Fim do turno \(attempt, privacy: .public)")
             transition(.finishWork(attempt))
             completedTurn = turn
+            transcript.recordContext(contextUsage)
             saveHistoryIfNeeded()
             requestMetadata()
             if !turn.cancelled && !turn.failed && !wasStopping && !requiresExplicitSend && !heldQueue { sendNextQueued() }
@@ -914,6 +955,13 @@ final class ConversationViewModel: ObservableObject {
                 self.checkpoint = nil
                 self.saveHistoryIfNeeded()
             }
+        }
+    }
+
+    private func receiveContext(_ usage: ConversationContextUsage?) {
+        if contextUsage != usage { contextUsage = usage }
+        if (status == .ready || usage == nil), transcript.recordContext(usage) {
+            saveHistoryIfNeeded(force: true)
         }
     }
 

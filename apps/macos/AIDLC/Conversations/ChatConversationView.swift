@@ -174,7 +174,15 @@ struct ChatConversationView: View {
                     modePicker
 
                     Spacer(minLength: 4)
-                    modelPicker
+                    ConversationOptionsControls(
+                        agent: agent, model: session.modelName, selected: session.modelValue, models: session.models,
+                        effort: session.controls.first { $0.category == "thought_level" },
+                        advanced: session.controls.filter { $0.category == "speed" || $0.category == "reasoning_mode" },
+                        canEdit: session.canSend, pending: session.pendingOption != nil,
+                        feedback: session.optionFeedback, nextTurn: session.optionsForNextTurn, usage: session.contextUsage,
+                        pickModel: session.selectModel, pickOption: session.select
+                    )
+                    .id(session.conversationID)
 
                     if let voice, voice.hasKey, voiceTurn.phase == .idle {
                         Button {
@@ -183,12 +191,12 @@ struct ChatConversationView: View {
                         } label: {
                             Image(systemName: "mic").frame(width: 20, height: 25)
                         }
-                        .disabled(session.status != .ready)
+                        .disabled(!session.canSend)
                         .accessibilityLabel("Falar")
                         .help("Falar")
                     }
 
-                    primaryButton
+                    primaryButton.layoutPriority(1)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -420,51 +428,13 @@ struct ChatConversationView: View {
             .menuStyle(.borderlessButton)
             .frame(maxWidth: 116)
             .font(AppTypography.detail)
-            .disabled(session.status != .ready)
+            .disabled(!session.canSend)
             .accessibilityLabel("Modo do agente")
             .help(mode.currentName)
         } else {
             Image(systemName: "shield")
                 .help("Pedidos de permissão aparecem na conversa")
                 .accessibilityLabel("Permissões")
-                .font(AppTypography.detail)
-        }
-    }
-
-    @ViewBuilder
-    private var modelPicker: some View {
-        let effort = session.controls.first { $0.category == "thought_level" }
-        if session.models.count > 1 || effort != nil {
-            Menu {
-                ForEach(session.models) { model in
-                    Button {
-                        session.selectModel(model.value)
-                    } label: {
-                        if model.value == session.modelValue {
-                            Label(model.name, systemImage: "checkmark")
-                        } else {
-                            Text(model.name)
-                        }
-                    }
-                }
-                if let effort {
-                    Menu(effort.name.isEmpty ? "Esforço" : effort.name) {
-                        agentChoices(effort)
-                    }
-                }
-            } label: {
-                Text(session.modelName ?? "Modelo padrão").lineLimit(1)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
-            .frame(maxWidth: 140)
-            .disabled(session.status != .ready)
-            .accessibilityLabel("Modelo da conversa")
-            .help(session.modelName ?? "Modelo padrão")
-            .font(AppTypography.detail)
-        } else {
-            Text(session.modelName ?? "Modelo padrão")
-                .lineLimit(1)
                 .font(AppTypography.detail)
         }
     }
@@ -635,7 +605,7 @@ struct ChatConversationView: View {
     }
 
     private var sendEnabled: Bool {
-        session.status == .ready && voiceTurn.phase == .idle &&
+        session.canSend && voiceTurn.phase == .idle &&
             (!session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.attachment != nil)
     }
 

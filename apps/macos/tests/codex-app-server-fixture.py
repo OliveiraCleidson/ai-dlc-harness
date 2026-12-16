@@ -22,6 +22,8 @@ portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
 import_review = False
 plan_review = False
+model_state = probe / "codex-context-model"
+context_turn = probe / "codex-context-turn"
 
 def emit(**message):
     print(json.dumps(message), flush=True)
@@ -121,10 +123,23 @@ for line in sys.stdin:
             emit(id=request["id"], error={"code": -32602, "message": "Sessão anterior indisponível"})
             continue
         (probe / "codex-resumed").touch()
-        reply(request, thread={"id": conversation, "cwd": str(workspace)}, model="fixture-model", reasoningEffort="medium")
+        resumed_model = model_state.read_text() if model_state.exists() else "fixture-model"
+        reply(request, thread={"id": conversation, "cwd": str(workspace)}, model=resumed_model,
+              reasoningEffort="high" if resumed_model == "fixture-reasoning" else "medium")
+    elif method == "thread/turns/list":
+        assert params == {"threadId": conversation, "sortDirection": "desc", "limit": 1, "itemsView": "full"}
+        entries = [{"id": context_turn.read_text(), "status": "completed", "itemsView": "full", "items": []}] if context_turn.exists() else []
+        reply(request, data=entries)
     elif method == "model/list":
-        reply(request, data=[{"model": "fixture-model", "displayName": "Codex Fixture", "defaultReasoningEffort": "medium",
-                              "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}])
+        if params.get("cursor") == "next-models":
+            reasoning = {"model": "fixture-reasoning", "displayName": "Codex Raciocínio",
+                         "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                         "serviceTiers": [{"id": "priority", "name": "Fast", "description": "Velocidade adicional"}]}
+            additional = [{"model": f"extra-{i}", "displayName": f"Modelo auxiliar {i}"} for i in range(1, 7)]
+            reply(request, data=[reasoning, *additional])
+        else:
+            reply(request, data=[{"model": "fixture-model", "displayName": "Codex Fixture", "defaultReasoningEffort": "medium",
+                                  "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}], nextCursor="next-models")
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
         log = probe / "codex-restore-turns"
@@ -165,6 +180,10 @@ for line in sys.stdin:
         elif portable_workflow and "Esta sessão auxilia em leitura" not in prompt:
             text(turn, "final", "final_answer", workflow_turn(prompt))
         elif "Gere um PNG" in prompt:
+            notify("thread/tokenUsage/updated", turnId=turn, tokenUsage={"last": {"totalTokens": 9000},
+                   "total": {"totalTokens": 88000}, "modelContextWindow": 10000})
+            emit(method="thread/tokenUsage/updated", params={"threadId": "foreign", "turnId": turn,
+                 "tokenUsage": {"last": {"totalTokens": 1}, "modelContextWindow": 10000}})
             text(turn, "progress", "commentary", "Preparando o PNG.")
             item("item/started", turn, "command", "commandExecution", status="inProgress", command="printf fixture")
             notify("item/commandExecution/outputDelta", turnId=turn, itemId="command", delta="fixture")
@@ -178,4 +197,12 @@ for line in sys.stdin:
             text(turn, "final", "final_answer", "IMAGEM_AX_OK")
         else:
             text(turn, "final", "final_answer", "CONTINUIDADE_AX_OK" if "CONTINUIDADE" in prompt else "RETOMADA_AX_OK")
+        tracked = "Gere um PNG" in prompt or "Sem ferramentas, responda apenas CONTINUIDADE_AX_OK" in prompt
+        if tracked:
+            context_turn.write_text(turn)
+            model_state.write_text(params["model"])
         notify("turn/completed", turn={"id": turn, "status": "completed"})
+        if tracked and "CONTINUIDADE_AX_OK" in prompt:
+            assert params["model"] == "fixture-reasoning" and params["effort"] == "high" and params["serviceTierForTurn"] == "default"
+            notify("thread/tokenUsage/updated", turnId=turn, tokenUsage={"last": {"totalTokens": 4000},
+                   "modelContextWindow": 10000})
