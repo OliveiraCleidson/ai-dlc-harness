@@ -34,7 +34,7 @@ jobs:
 
           plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "aidlc-checks.json").read_text())
           layers = plan["layers"]
-          macos = any(layers[name] for name in ("go", "swift", "cli", "build", "presentation"))
+          macos = any(layers[name] for name in ("go", "swift", "cli", "contracts", "build", "presentation"))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"macos={str(macos).lower()}", file=output)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -47,6 +47,7 @@ jobs:
                   print("\nGUI scenarios require an interactive macOS session. Run the selected GUI layer locally.", file=summary)
           if layers["selector"]:
               subprocess.run(["python3", "scripts/test_check.py"], check=True)
+              subprocess.run(["python3", "scripts/test_verify_contracts.py"], check=True)
           PY
 
   macos:
@@ -68,7 +69,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 scripts/check.py --base "$BASE_SHA" --layer go --layer swift --layer cli --layer build --layer presentation
+          python3 scripts/check.py --base "$BASE_SHA" --layer go --layer swift --layer cli --layer contracts --layer build --layer presentation
 
   result:
     name: Affected headless checks

@@ -28,6 +28,7 @@ SUITES = {
     "go": ("packages",),
     "swift": SWIFT,
     "cli": ("lifecycle", "import"),
+    "contracts": ("chat",),
     "build": ("macos",),
     "gui": GUI,
     "presentation": ("replay", "performance", "mcp"),
@@ -45,12 +46,23 @@ BUILD = checks("build")
 GUI_ALL = checks("gui")
 SWIFT_ALL = checks("swift")
 SELECTOR = checks("selector")
+CONTRACTS = checks("contracts")
 
 DOCS = ("docs/*", ".agents/*", "README.md", "CONTRIBUTING.md", "CHANGELOG.md",
         "AGENTS.md", "CLAUDE.md", "LICENSE", ".gitignore", "apps/macos/PresentationLab/README.md")
 
 # Every matching rule contributes suites. Shared contracts can select multiple layers.
 RULES = (
+    (("contracts/aidlc-cli/*", "scripts/verify_contracts.py", "scripts/test_verify_contracts.py",
+      MAC_TESTS + "Contracts/*", "scripts/check.py", ".github/workflows/checks.yml",
+      "cmd/aidlc/main.go", "go.mod", "go.sum", APP + "App/AIDLCHelper.swift"), CONTRACTS),
+    ((MAC_TESTS + "Presentation/Contracts/*", MAC_TESTS + "Presentation/TransportFixture.swift",
+      MAC_TESTS + "verify-headless.sh", MAC_TESTS + "codex-app-server-fixture.py",
+      APP + "Conversations/Conversation*.swift", APP + "Conversations/ChatQuestions.swift",
+      APP + "Conversations/ChatHistoryStore.swift", APP + "Conversations/ChatTranscript.swift",
+      APP + "Conversations/ComposerPolicy.swift", "internal/agents/acp*.go",
+      "internal/agents/chat*.go", "internal/agents/codex*.go"), checks("contracts", "chat")),
+    (("internal/agents/acp_questions.go",), checks("swift", "conversation")),
     (("scripts/check.py", "scripts/test_check.py", ".github/workflows/checks.yml"), SELECTOR),
     ((APP + "*", "apps/macos/AIDLC.xcodeproj/*", "apps/macos/build-go-helper.sh", "apps/macos/package-release.sh",
       "apps/macos/distribution.entitlements", ".github/workflows/release.yml"), BUILD),
@@ -285,12 +297,13 @@ def run_presentation(plan, env):
             run("scripts/aidlc-ui", "test", "--suite", suite, *([scope] if scope else []), env=env)
 
 
-def run_plan(plan, packages):
+def run_plan(plan, packages, *, base=None):
     # Selection honors the invoking Git index. Test fixtures use their own repositories.
     local_git_vars = set(output("git", "rev-parse", "--local-env-vars").decode().splitlines())
     env = {key: value for key, value in os.environ.items() if key not in local_git_vars}
     if ("selector", "selection") in plan:
         run(sys.executable, "scripts/test_check.py", env=env)
+        run(sys.executable, "scripts/test_verify_contracts.py", env=env)
     if packages:
         run("go", "test", "-race", *packages, env=env)
         run("go", "vet", *packages, env=env)
@@ -304,6 +317,9 @@ def run_plan(plan, packages):
             run("go", "build", "-o", helper, "./cmd/aidlc", env=env)
             for name in cli_suites:
                 run(MAC_TESTS + f"verify-{name}.sh", env={**env, "AIDLC_TEST_HELPER": helper})
+    for family in selected_names(plan, "contracts"):
+        reference = ["--base", base] if base else []
+        run(sys.executable, "scripts/verify_contracts.py", "--family", family, *reference, env=env)
     run_presentation(plan, env)
     gui_suites = selected_names(plan, "gui")
     if gui_suites:
@@ -358,9 +374,9 @@ def main():
     if packages:
         print("Go packages:", ", ".join(packages), flush=True)
     if not args.explain and plan:
-        if sys.platform != "darwin" and any(layers[layer] for layer in ("swift", "cli", "build", "gui", "presentation", "presentation-gui")):
+        if sys.platform != "darwin" and any(layers[layer] for layer in ("swift", "cli", "contracts", "build", "gui", "presentation", "presentation-gui")):
             parser.error("selected suites require macOS; use --layer go or run the full selection on macOS")
-        run_plan(plan, packages)
+        run_plan(plan, packages, base=args.base)
 
 
 if __name__ == "__main__":

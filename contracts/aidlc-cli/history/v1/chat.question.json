@@ -1,0 +1,95 @@
+{
+  "revision": "3309893a44daec0c133238f411e9a390718a0d6b",
+  "case": "chat.question.v1",
+  "records": {
+    "events.jsonl": [
+      {
+        "kind": "ready",
+        "provider": "codex",
+        "transport": "codex-app-server",
+        "nativeQuestions": true
+      },
+      {
+        "kind": "accepted",
+        "turnId": "turn"
+      },
+      {
+        "kind": "question",
+        "question": {
+          "version": 1,
+          "id": "test-question",
+          "turn": "turn",
+          "timeout": 120,
+          "fields": [
+            {
+              "id": "format",
+              "header": "Formato",
+              "prompt": "Qual formato devemos usar?",
+              "options": [
+                {
+                  "label": "Curto",
+                  "description": "Duas seções"
+                },
+                {
+                  "label": "Completo",
+                  "description": "Quatro seções"
+                }
+              ],
+              "custom": false
+            },
+            {
+              "id": "notes",
+              "header": "Observação",
+              "prompt": "O que devemos incluir?",
+              "options": [],
+              "custom": true
+            }
+          ]
+        }
+      }
+    ],
+    "command.jsonl": [
+      {
+        "questionResponse": {
+          "version": 1,
+          "id": "test-question",
+          "turn": "turn",
+          "values": {
+            "format": "Curto",
+            "notes": "Resumo"
+          }
+        }
+      }
+    ],
+    "rpc.jsonl": [
+      {
+        "id": "isolated-rpc",
+        "result": {
+          "answers": {
+            "format": {
+              "answers": [
+                "Curto"
+              ]
+            },
+            "notes": {
+              "answers": [
+                "Resumo"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "result.jsonl": [
+      {
+        "kind": "questionResult",
+        "request": "test-question",
+        "text": "written"
+      },
+      {
+        "kind": "done",
+        "text": "end_turn"
+      }
+    ]
+  }
+}

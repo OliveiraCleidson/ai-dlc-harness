@@ -94,6 +94,7 @@ class TestSelection(unittest.TestCase):
         contract = "apps/macos/tests/Presentation/Contracts/codex-question-v1.json"
         plan = check.plan_for([contract])
         self.assertEqual(check.selected_names(plan, "go"), ["packages"])
+        self.assertEqual(check.selected_names(plan, "contracts"), ["chat"])
         self.assertEqual(check.selected_names(plan, "swift"), ["conversation"])
         self.assertEqual(check.selected_names(plan, "gui"), ["codex-fixture"])
 

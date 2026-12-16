@@ -16,13 +16,18 @@ final class ProcessACPTransport: ACPTransport {
         var pending = Data()
     }
 
+    private let makeProcess: ([String]) throws -> Process
     private var process: Process?
     private var input: FileHandle?
     private var output: Output?
 
+    init(makeProcess: @escaping ([String]) throws -> Process = AIDLCHelper.process) {
+        self.makeProcess = makeProcess
+    }
+
     func start(_ arguments: [String], receive: @escaping (Data) -> Void, ended: @escaping (String) -> Void) throws {
         close()
-        let child = try AIDLCHelper.process(arguments)
+        let child = try makeProcess(arguments)
         let input = Pipe()
         let output = Pipe()
         child.standardInput = input

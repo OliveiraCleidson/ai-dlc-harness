@@ -103,6 +103,8 @@ for line in sys.stdin:
     method = request.get("method")
     params = request.get("params", {})
     if question_contract and request.get("id") == question_contract["request"]["id"]:
+        with (probe / "native-question-rpcs.jsonl").open("a") as records:
+            records.write(json.dumps(request) + "\n")
         assert pending_question_turn is not None and question_count == 0
         assert request["result"] == {"answers": {
             field: {"answers": [value]} for field, value in question_contract["response"]["values"].items()
@@ -173,6 +175,12 @@ for line in sys.stdin:
         reply(request, turn={"id": turn})
         if prompt == "Exercite uma pergunta nativa":
             assert question_contract is not None
+            with (probe / "native-question-prompts").open("a") as prompts:
+                prompts.write(prompt + "\n")
+            if os.environ.get("AIDLC_NATIVE_QUESTIONS") == "0":
+                text(turn, "question-disabled", "final_answer", "PERGUNTA_NATIVA_DESABILITADA")
+                notify("turn/completed", turn={"id": turn, "status": "completed"})
+                continue
             question = question_contract["request"]
             pending_question_turn = turn
             emit(id=question["id"], method="item/tool/requestUserInput",

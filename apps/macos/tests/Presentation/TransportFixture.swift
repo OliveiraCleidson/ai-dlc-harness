@@ -21,6 +21,7 @@ final class TransportFixture: ACPTransport {
     }
     func close() { closes += 1 }
 
-    func emit(_ record: String, from attempt: Int) { receivers[attempt](Data(record.utf8)) }
+    func emit(_ record: String, from attempt: Int) { emit(Data(record.utf8), from: attempt) }
+    func emit(_ record: Data, from attempt: Int) { receivers[attempt](record) }
     func end(_ message: String, from attempt: Int) { endings[attempt](message) }
 }

@@ -48,8 +48,13 @@ if "$conversation"; then
         apps/macos/AIDLC/Conversations/ConversationMetadata.swift apps/macos/AIDLC/App/AIDLCHelper.swift \
         apps/macos/AIDLC/Onboarding/AgentSetupService.swift apps/macos/AIDLC/Conversations/ChatQuestions.swift apps/macos/AIDLC/Conversations/ChatHistoryStore.swift \
         apps/macos/AIDLC/Conversations/ChatTranscript.swift apps/macos/tests/Presentation/TransportFixture.swift apps/macos/tests/ConversationRegression.swift \
+        apps/macos/tests/Contracts/ChatContractRegression.swift \
         -o "$test_root/conversation"
-    "$test_root/conversation"
+    if [ -n "${AIDLC_CONTRACT_DIR:-}" ]; then
+        "$test_root/conversation" "$AIDLC_CONTRACT_CASE" "$AIDLC_CONTRACT_DIR"
+    else
+        "$test_root/conversation"
+    fi
 fi
 
 if "$presentation_core"; then
