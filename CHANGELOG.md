@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [0.7.0] - 2026-12-16
+
+### Added
+
+- A native Presentation Lab for synthetic chat scenarios, off-screen captures, replay, and local agent inspection.
+- Bounded, static text previews for project artifacts linked in chat.
+- Opt-in native questions and ACP forms with local delivery receipts.
+
+### Changed
+
+- Adapt the model picker to the available screen space and preserve long model names. Use consistent agent logos across setup and chat.
+- Keep detailed tool activity collapsed until expanded and show elapsed time in the conversation timeline.
+- Select regression tests from changed paths and document Presentation Lab and SwiftUI verification in the agent skills.
+
+### Fixed
+
+- Preserve confirmed question delivery when SQLite is unavailable. Retry saving the local receipt without sending the answer again.
+- Capture presentation scenarios with fractional layout heights and compare the full answer emitted by question cards.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added
@@ -146,6 +165,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.7.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.7.0
 [0.6.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.6.0
 [0.5.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.5.0
 [0.4.2]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.2
