@@ -618,12 +618,95 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("project-document-relatorio.html", didAct: { locate("workspace-tab-file-relatorio.html") != nil })
         try press("Visualizar relatório", didAct: { locate("workspace-tab-report-relatorio.html") != nil })
         _ = try wait("HTML local na aba de navegador") { locate("Relatório do shell") }
+        func selectedControl(_ id: String) -> AXUIElement? {
+            locate(id).flatMap { attribute($0, kAXSelectedAttribute) as? Bool == true ? $0 : nil }
+        }
+        _ = try wait("relatório ativo seleciona o arquivo correspondente") {
+            selectedControl("project-document-relatorio.html")
+        }
         pressKey(18, modifiers: .maskCommand)
         _ = try wait("conversa original do projeto") { locate(shellConversation) }
+        guard selectedControl("project-document-relatorio.html") == nil else {
+            throw RegressionFailure(message: "Voltar ao chat manteve o arquivo marcado como ativo.")
+        }
         pressKey(123, modifiers: [.maskAlternate, .maskCommand])
         _ = try wait("atalho anterior volta ao relatório") { locate("Relatório do shell") }
         pressKey(124, modifiers: [.maskAlternate, .maskCommand])
         _ = try wait("atalho seguinte retorna à conversa") { locate(shellConversation) }
+
+        let notes = custom.appendingPathComponent("notas.md")
+        let notesContent = Data("# Notas da revisão\n".utf8)
+        let secondPreview = custom.appendingPathComponent("rascunho.md")
+        let secondContent = Data("# Rascunho da revisão\n".utf8)
+        try notesContent.write(to: notes)
+        try secondContent.write(to: secondPreview)
+        try FileManager.default.createDirectory(at: custom.appendingPathComponent("vazia"), withIntermediateDirectories: false)
+        try press("Atualizar arquivos")
+        try press("project-folder-vazia")
+        _ = try wait("pasta carregada e realmente vazia") { locate("Pasta vazia") }
+        try press("project-document-notas.md")
+        _ = try wait("a seleção acompanha a primeira prévia") { selectedControl("project-document-notas.md") }
+        try press("Ver fonte")
+        try press("Fixar prévia")
+        let otherRow = try wait("segunda prévia disponível no painel") { locate("project-document-rascunho.md") }
+        guard let rowOrigin = position(of: "project-document-rascunho.md"),
+              let size = attribute(otherRow, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID() else {
+            throw RegressionFailure(message: "A linha de arquivo está sem área para o ponteiro.")
+        }
+        var rowSize = CGSize.zero
+        guard AXValueGetValue(size as! AXValue, .cgSize, &rowSize) else {
+            throw RegressionFailure(message: "Não foi possível medir a linha de arquivo.")
+        }
+        let pointerPosition = CGPoint(x: rowOrigin.x + rowSize.width / 2, y: rowOrigin.y + rowSize.height / 2)
+        let previousPointer = CGEvent(source: nil)?.location
+        do {
+            defer { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } }
+            CGWarpMouseCursorPosition(pointerPosition)
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pointerPosition, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.2)
+            guard selectedControl("project-document-notas.md") != nil,
+                  selectedControl("project-document-rascunho.md") == nil,
+                  locate("workspace-tab-file-rascunho.md") == nil else {
+                throw RegressionFailure(message: "Passar o ponteiro sobre um arquivo mudou a seleção.")
+            }
+        }
+        try press("project-document-rascunho.md")
+        _ = try wait("a segunda prévia assume a seleção") { selectedControl("project-document-rascunho.md") }
+        guard selectedControl("project-document-notas.md") == nil else {
+            throw RegressionFailure(message: "Duas linhas ficaram selecionadas ao trocar a prévia.")
+        }
+        try press("workspace-tab-file-notas.md")
+        _ = try wait("aba fixa preserva o modo fonte e reassume a linha") {
+            locate("Ler documento") == nil ? nil : selectedControl("project-document-notas.md")
+        }
+        try press("Fixar prévia")
+        _ = try wait("fixar uma aba em segundo plano preserva o arquivo ativo") {
+            guard let pinned = locate("workspace-tab-file-rascunho.md"),
+                  attribute(pinned, kAXValueAttribute) as? String == "Fixado" else { return nil as AXUIElement? }
+            return selectedControl("project-document-notas.md")
+        }
+        try press("workspace-tab-file-rascunho.md-close")
+        _ = try wait("fechar a prévia inativa preserva a seleção") {
+            locate("workspace-tab-file-rascunho.md") == nil ? selectedControl("project-document-notas.md") : nil
+        }
+        guard try Data(contentsOf: notes) == notesContent, try Data(contentsOf: secondPreview) == secondContent else {
+            throw RegressionFailure(message: "Abrir, fixar ou visualizar a fonte alterou o arquivo no disco.")
+        }
+        let updatedNotes = Data("# Notas atualizadas externamente\n".utf8)
+        try updatedNotes.write(to: notes, options: .atomic)
+        try press("Atualizar andamento")
+        try press("Ler documento")
+        _ = try wait("a prévia reflete a edição externa no mesmo arquivo") {
+            selectedControl("project-document-notas.md") == nil ? nil : locate("Notas atualizadas externamente")
+        }
+        try press("workspace-tab-file-notas.md-close")
+        _ = try wait("fechar a aba ativa atualiza a seleção para o relatório") {
+            selectedControl("project-document-relatorio.html")
+        }
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("conversa principal depois de navegar pelos arquivos") { locate(shellConversation) }
+        print("Arquivos: seleção segue abas e relatórios, fixação preserva modo e conteúdo, atualização reflete edição externa.")
 
         try press("workspace-tab-more", didAct: { locate("Abrir navegador") != nil })
         try press("Abrir navegador", didAct: { locate("workspace-browser-address") != nil })

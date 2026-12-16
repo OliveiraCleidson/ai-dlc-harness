@@ -14,14 +14,14 @@ struct WorkspaceTabBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 3) {
                         ForEach(tabs.tabs(in: scope)) { tab in
-                            tabItem(tab).id(tab.id)
+                            tabItem(tab, selected: tab.id == active).id(tab.id)
                         }
                     }
                 }
                 .onAppear { scroll.scrollTo(active) }
                 .onChange(of: active) { scroll.scrollTo($0) }
-                .onChange(of: scope) { _ in scroll.scrollTo(active) }
             }
+            .id(scope)
             Menu {
                 Section("Nova conversa") {
                     ForEach(SetupAgent.allCases, id: \.self) { agent in
@@ -63,38 +63,53 @@ struct WorkspaceTabBar: View {
 
     let openChat: (SetupAgent) -> Void
 
-    private func tabItem(_ tab: WorkspaceTabs.Tab) -> some View {
-        let selected = tabs.active(in: scope).id == tab.id
+    private func tabItem(_ tab: WorkspaceTabs.Tab, selected: Bool) -> some View {
         let (title, symbol) = label(for: tab.content)
-        return HStack(spacing: 5) {
+        let document = switch tab.content {
+        case .file(let document): document
+        default: nil as WorkspaceDocument?
+        }
+        return HStack(spacing: 2) {
             Button { tabs.select(tab.id, in: scope) } label: {
                 Label(title, systemImage: symbol).lineLimit(1)
                     .frame(maxWidth: 175, alignment: .leading)
+                    .frame(minHeight: 20)
+                    .fontWeight(selected ? .semibold : .regular)
             }
+            .buttonStyle(WorkspaceButtonStyle(selected: selected))
             .accessibilityLabel(title)
+            .accessibilityValue(document.map { $0.fixed ? "Fixado" : "Prévia" } ?? "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier(identifier(for: tab.id))
-            .help(title)
-            if case .file(let document) = tab.content, !document.fixed, selected {
-                Button {
-                    tabs.openFile(document.path, in: scope, fixed: true)
-                } label: {
-                    Image(systemName: "pin")
+            .help(tab.documentPath ?? title)
+            if let document {
+                if document.fixed {
+                    Image(systemName: "pin.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 28)
+                        .accessibilityHidden(true)
+                } else {
+                    Button {
+                        tabs.pinFile(document.path, in: scope)
+                    } label: {
+                        Image(systemName: "pin").frame(width: 12, height: 20)
+                    }
+                    .buttonStyle(WorkspaceButtonStyle())
+                    .accessibilityLabel("Fixar prévia")
+                    .help("Fixar prévia")
                 }
-                .accessibilityLabel("Fixar prévia")
-                .help("Fixar prévia")
             }
             if tab.id != .main {
-                Button { tabs.close(tab.id, in: scope) } label: { Image(systemName: "xmark") }
-                    .accessibilityLabel("Fechar \(title)")
+                Button { tabs.close(tab.id, in: scope) } label: {
+                    Image(systemName: "xmark").frame(width: 12, height: 20)
+                }
+                .buttonStyle(WorkspaceButtonStyle())
+                .accessibilityLabel("Fechar \(title)")
+                .accessibilityIdentifier("\(identifier(for: tab.id))-close")
+                .help("Fechar \(title)")
             }
         }
         .font(AppTypography.detail)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 27)
-        .background(selected ? Color.accentColor.opacity(0.16) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func label(for content: WorkspaceTabs.Content) -> (String, String) {

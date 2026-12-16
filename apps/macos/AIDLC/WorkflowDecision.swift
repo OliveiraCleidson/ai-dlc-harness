@@ -740,13 +740,8 @@ struct WorkflowDecisionCard: View {
                             Button { decision.choose(option, for: question) } label: {
                                 Label(option.label, systemImage: selected ? "largecircle.fill.circle" : "circle")
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Color.accentColor.opacity(0.15) : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(WorkspaceButtonStyle(selected: selected))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("workflow-option-\(option.id)")
                         }

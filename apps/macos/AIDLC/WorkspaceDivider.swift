@@ -29,11 +29,9 @@ struct WorkspaceDivider: View {
                     .frame(width: hovering || dragging ? 2 : 1)
             }
             .frame(width: WorkspacePanelLimits.divider)
+            .background(ResizeCursorRegion())
             .contentShape(Rectangle())
-            .onHover { inside in
-                hovering = inside
-                if inside { NSCursor.resizeLeftRight.set() } else if !dragging { NSCursor.arrow.set() }
-            }
+            .onHover { hovering = $0 }
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .updating($dragging) { _, state, _ in state = true }
                 .onChanged { gesture in
@@ -42,9 +40,8 @@ struct WorkspaceDivider: View {
                 }
                 .onEnded { _ in
                     startWidth = nil
-                    if !hovering { NSCursor.arrow.set() }
                 })
-            .onDisappear { if hovering { NSCursor.arrow.set() } }
+            .onChange(of: dragging) { if !$0 { startWidth = nil } }
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(width)) pontos")
@@ -55,5 +52,19 @@ struct WorkspaceDivider: View {
                 @unknown default: break
                 }
             }
+    }
+}
+
+private struct ResizeCursorRegion: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { CursorView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class CursorView: NSView {
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(visibleRect, cursor: .resizeLeftRight)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

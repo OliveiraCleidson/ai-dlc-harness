@@ -326,17 +326,14 @@ struct ChatConversationView: View {
         } label: {
             HStack(spacing: 8) {
                 Label(text, systemImage: "arrow.turn.down.right")
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer(minLength: 4)
                 Text(replySuggestion?.completion == nil ? "Inserir" : "Tab").padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(AppTypography.secondaryText)
+        .buttonStyle(WorkspaceButtonStyle())
         .font(AppTypography.detail)
         .background(colors.surface, in: RoundedRectangle(cornerRadius: 7))
         .accessibilityLabel("Sugestão de próxima mensagem: \(text)")
@@ -355,20 +352,15 @@ struct ChatConversationView: View {
                     composerInput.accept("/\(command.name) ", extending: session.draft)
                 } label: {
                     HStack {
-                        Text("/\(command.name)").fontWeight(.medium)
+                        Text("/\(command.name)").fontWeight(.medium).layoutPriority(1)
                         Text(command.description).foregroundStyle(AppTypography.secondaryText).lineLimit(2)
-                        if selected {
-                            Text("Tab").foregroundStyle(AppTypography.secondaryText)
-                                .accessibilityHidden(true)
-                        }
+                        Spacer(minLength: 4)
+                        Text("Tab").foregroundStyle(AppTypography.secondaryText)
+                            .opacity(selected ? 1 : 0)
+                            .accessibilityHidden(true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WorkspaceButtonStyle(selected: selected))
                 .accessibilityLabel("/\(command.name)")
                 .accessibilityHint(command.description)
                 .accessibilityAddTraits(selected ? .isSelected : [])

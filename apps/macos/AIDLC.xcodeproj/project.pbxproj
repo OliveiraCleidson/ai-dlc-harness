@@ -41,6 +41,7 @@
 		C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000012 /* WorkspaceBrowser.swift */; };
 		C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000013 /* WorkspaceDivider.swift */; };
 		C71D1C000000000000000024 /* WorkspaceTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000014 /* WorkspaceTabBar.swift */; };
+		C71D1C000000000000000025 /* WorkspaceButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -79,6 +80,7 @@
 		C71D1C000000000000000012 /* WorkspaceBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowser.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000013 /* WorkspaceDivider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDivider.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000014 /* WorkspaceTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBar.swift; sourceTree = "<group>"; };
+		C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceButtonStyle.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -125,6 +127,7 @@
 				C71D1C000000000000000012 /* WorkspaceBrowser.swift */,
 				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
 				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
+				C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */,
 				A1D1C0000000000000000053 /* WorkflowDecision.swift */,
 				A1D1C0000000000000000051 /* ProjectDocuments.swift */,
 			);
@@ -213,6 +216,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C71D1C000000000000000024 /* WorkspaceTabBar.swift in Sources */,
+				C71D1C000000000000000025 /* WorkspaceButtonStyle.swift in Sources */,
 				C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */,
 				C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */,
 				C71D1C000000000000000021 /* WorkspaceTabs.swift in Sources */,
@@ -255,9 +259,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.2.1;
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -270,9 +274,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.2.1;
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;

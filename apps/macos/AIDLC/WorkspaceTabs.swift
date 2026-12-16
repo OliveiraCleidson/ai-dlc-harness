@@ -45,6 +45,14 @@ final class WorkspaceTabs: ObservableObject {
     struct Tab: Identifiable {
         let id: ID
         var content: Content
+
+        var documentPath: String? {
+            switch content {
+            case .file(let document): document.path
+            case .report(let path): path
+            default: nil
+            }
+        }
     }
 
     private struct Stack {
@@ -116,26 +124,43 @@ final class WorkspaceTabs: ObservableObject {
 
     func openFile(_ path: String, in scope: Scope, fixed: Bool = false) {
         let id = ID.file(path)
-        if let existing = stacks[scope]?.tabs.first(where: { $0.id == id }) {
-            if fixed, case .file(var document) = existing.content {
+        var stack = stacks[scope] ?? Stack()
+        if let index = stack.tabs.firstIndex(where: { $0.id == id }) {
+            if fixed, case .file(var document) = stack.tabs[index].content, !document.fixed {
                 document.fixed = true
-                update(document, in: scope)
+                stack.tabs[index].content = .file(document)
+            } else if stack.active == id {
+                return
             }
-            select(id, in: scope)
-            return
-        }
-        if !fixed {
-            stacks[scope, default: Stack()].tabs.removeAll {
-                if case .file(let document) = $0.content { return !document.fixed }
-                return false
+        } else {
+            if !fixed {
+                stack.tabs.removeAll {
+                    if case .file(let document) = $0.content { return !document.fixed }
+                    return false
+                }
             }
+            stack.tabs.append(Tab(id: id, content: .file(WorkspaceDocument(path: path, fixed: fixed))))
         }
-        append(Tab(id: id, content: .file(WorkspaceDocument(path: path, fixed: fixed))), in: scope)
+        stack.active = id
+        stacks[scope] = stack
     }
 
-    func update(_ document: WorkspaceDocument, in scope: Scope) {
-        guard let index = stacks[scope]?.tabs.firstIndex(where: { $0.id == .file(document.path) }) else { return }
-        stacks[scope]?.tabs[index].content = .file(document)
+    func setFileMode(_ mode: WorkspaceDocument.Mode, path: String, in scope: Scope) {
+        updateFile(path, in: scope) { $0.mode = mode }
+    }
+
+    func pinFile(_ path: String, in scope: Scope) {
+        updateFile(path, in: scope) { $0.fixed = true }
+    }
+
+    private func updateFile(_ path: String, in scope: Scope, change: (inout WorkspaceDocument) -> Void) {
+        guard var stack = stacks[scope], let index = stack.tabs.firstIndex(where: { $0.id == .file(path) }),
+              case .file(let original) = stack.tabs[index].content else { return }
+        var document = original
+        change(&document)
+        guard document != original else { return }
+        stack.tabs[index].content = .file(document)
+        stacks[scope] = stack
     }
 
     func close(_ id: ID, in scope: Scope) {

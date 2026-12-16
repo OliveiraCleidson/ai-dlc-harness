@@ -4,7 +4,7 @@ AI-DLC Harness is a native macOS app for running the AI-Driven Development Life 
 
 The desktop app uses SwiftUI. A Go helper handles agent connections, project inspection, and workflow state. Xcode bundles the helper inside the macOS app, and the helper also builds as a standalone CLI.
 
-Current version **v0.2.0**. [Changelog](CHANGELOG.md)
+Current version **v0.2.1**. [Changelog](CHANGELOG.md)
 
 ## Preview
 
@@ -75,6 +75,8 @@ When an adapter is available for installation, **Install ACP** (`Instalar ACP`) 
 - **Hand off or build.** After the applicable Inception reviews, use **Exit with Artifacts** (`Encerrar com artefatos`) to save a handoff in `aidlc-docs/handoff.md`, or use **Start Construction** (`Iniciar Construction`) to authorize implementation. During preparation and Inception, the project agent works in an isolated copy and the helper publishes workflow artifacts back to the project.
 
 Filter the artifact panel by title or path, then press Enter when one match remains. Use **Files** (`Arquivos`) in the same panel to browse the project tree.
+
+The selected row follows the active document or report tab. Pin a preview to keep its tab and its reading mode while you open other files.
 
 If the workflow is waiting for answers while the question document is missing, use **Ask Agent for Questions** (`Pedir perguntas ao agente`) in the decision card.
 

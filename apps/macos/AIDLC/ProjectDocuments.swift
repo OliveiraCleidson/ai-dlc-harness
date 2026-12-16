@@ -25,7 +25,7 @@ enum ProjectDocuments {
         let next: Int?
     }
 
-    struct File: Decodable {
+    struct File: Decodable, Equatable {
         let path: String
         let mimeType: String
         let data: Data
@@ -151,6 +151,8 @@ private final class ProjectPreviewModel: ObservableObject {
     }
 
     @Published private(set) var state = State.loading
+    @Published private(set) var refreshing = false
+    private var requestID = UUID()
 
     var file: ProjectDocuments.File? {
         if case .loaded(let file) = state { return file }
@@ -163,20 +165,30 @@ private final class ProjectPreviewModel: ObservableObject {
     }
 
     func load(_ path: String, project: ChatHistoryStore.Project, expected: String?) async {
+        guard !Task.isCancelled else { return }
+        let request = UUID()
+        requestID = request
+        refreshing = file != nil
+        if !refreshing { state = .loading }
+        defer { if requestID == request { refreshing = false } }
         do {
             let loaded = try await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, [path])
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, requestID == request else { return }
             if let expected, loaded.checksum != expected {
                 throw ProjectDocuments.Failure(message: "O arquivo mudou. Atualize o andamento e abra a revisão atual.")
             }
-            state = .loaded(loaded)
+            if loaded != file { state = .loaded(loaded) }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, requestID == request else { return }
             state = .failed(error.localizedDescription)
         }
     }
 
-    func fail(_ message: String) { state = .failed(message) }
+    func fail(_ message: String) {
+        requestID = UUID()
+        refreshing = false
+        state = .failed(message)
+    }
 }
 
 struct ArtifactSearchRequest: Equatable {
@@ -188,13 +200,14 @@ struct ProjectDocumentsPane: View {
     let project: ChatHistoryStore.Project
     let artifacts: [ProjectDocuments.Artifact]
     let revision: Int
+    let activeDocumentPath: String?
     @ObservedObject var treeState: ProjectFileTree
     @Binding var searchRequest: ArtifactSearchRequest?
     let openFile: (String, Bool) -> Void
     let openReport: (String) -> Void
     let close: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appearsActive) private var windowActive
     @State private var localRevision = 0
     @StateObject private var model = ProjectFilesModel()
     @FocusState private var artifactFilterFocused: Bool
@@ -212,20 +225,19 @@ struct ProjectDocumentsPane: View {
         let fileRevision: Int? = browsingFiles ? revision + localRevision : nil
         let visibleArtifacts = matchingArtifacts
         VStack(spacing: 0) {
-            HStack {
-                Picker("Documentos", selection: Binding(get: { treeState.browsingFiles(project.id) },
-                                                       set: { treeState.browse($0, project: project.id) })) {
-                    Text("Artefatos").tag(false)
-                    Text("Arquivos").tag(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    documentModePicker
+                    Spacer(minLength: 0)
+                    panelActions(browsingFiles: browsingFiles)
                 }
-                .labelsHidden().pickerStyle(.segmented)
-                if browsingFiles {
-                    Button { localRevision += 1 } label: { Image(systemName: "arrow.clockwise") }
-                        .help("Atualizar arquivos").accessibilityLabel("Atualizar arquivos")
+                VStack(alignment: .trailing, spacing: 6) {
+                    documentModePicker
+                    panelActions(browsingFiles: browsingFiles)
                 }
-                Button("Fechar painel", systemImage: "sidebar.right", action: close).labelStyle(.iconOnly)
             }
-            .padding(12)
+            .controlSize(.small)
+            .padding(8)
             if !browsingFiles && !artifacts.isEmpty {
                 artifactFilter
             }
@@ -265,6 +277,28 @@ struct ProjectDocumentsPane: View {
         }
     }
 
+    private var documentModePicker: some View {
+        Picker("Documentos", selection: Binding(get: { treeState.browsingFiles(project.id) },
+                                                set: { treeState.browse($0, project: project.id) })) {
+            Text("Artefatos").tag(false)
+            Text("Arquivos").tag(true)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private func panelActions(browsingFiles: Bool) -> some View {
+        HStack(spacing: 4) {
+            if browsingFiles {
+                Button { localRevision += 1 } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Atualizar arquivos").accessibilityLabel("Atualizar arquivos")
+            }
+            Button("Fechar painel", systemImage: "sidebar.right", action: close).labelStyle(.iconOnly)
+        }
+        .fixedSize()
+    }
+
     private var artifactFilter: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -294,7 +328,7 @@ struct ProjectDocumentsPane: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WorkspaceButtonStyle())
                 .accessibilityLabel("Limpar filtro de artefatos")
             }
         }
@@ -302,6 +336,12 @@ struct ProjectDocumentsPane: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            if artifactFilterFocused && windowActive {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -331,7 +371,9 @@ struct ProjectDocumentsPane: View {
                 rows.append(contentsOf: tree(entry.path, depth: depth + 1))
             }
         }
-        if page.next != nil || folderErrors[path] != nil { rows.append(TreeRow(entry: nil, folder: path, depth: depth)) }
+        if page.entries.isEmpty || page.next != nil || folderErrors[path] != nil {
+            rows.append(TreeRow(entry: nil, folder: path, depth: depth))
+        }
         return rows
     }
 
@@ -346,18 +388,24 @@ struct ProjectDocumentsPane: View {
                             Task { await model.load(entry.path, project: project) }
                         }
                     } label: {
-                        Label(entry.name, systemImage: expanded ? "folder.fill" : "folder")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 5) {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 10)
+                            Label(entry.name, systemImage: "folder")
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WorkspaceButtonStyle())
                     .accessibilityLabel(expanded ? "Recolher \(entry.name)" : "Expandir \(entry.name)")
                     .accessibilityIdentifier("project-folder-\(entry.path)")
                 } else {
                     fileButton(entry.path, title: entry.name)
                 }
-            } else if loading.contains(row.folder) {
-                ProgressView().controlSize(.small)
+            } else if loading.contains(row.folder) || (pages[row.folder] == nil && folderErrors[row.folder] == nil) {
+                ProgressView("Carregando arquivos…").controlSize(.small)
             } else if let error = folderErrors[row.folder] {
                 VStack(alignment: .leading) {
                     Text(error).foregroundStyle(.secondary)
@@ -373,14 +421,21 @@ struct ProjectDocumentsPane: View {
     }
 
     private func fileButton(_ path: String, title: String) -> some View {
-        Button {
+        let selected = activeDocumentPath == path
+        return Button {
             openArtifact(path)
         } label: {
-            Label(title, systemImage: WorkspaceDocument.isDiagram(path) ? "point.3.connected.trianglepath.dotted" : "doc.text")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Label(title, systemImage: WorkspaceDocument.isDiagram(path) ? "point.3.connected.trianglepath.dotted" : "doc.text")
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").font(AppTypography.metadata)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceButtonStyle(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("project-document-\(path)")
         .help(path)
         .contextMenu {
@@ -412,6 +467,7 @@ struct ProjectDocumentReader: View {
     var onPresented: (() -> Void)? = nil
     var artifacts: [String: String]? = nil
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appearsActive) private var windowActive
     @StateObject private var preview = ProjectPreviewModel()
     private var file: ProjectDocuments.File? { preview.file }
     private var failure: String? { preview.failure }
@@ -424,6 +480,9 @@ struct ProjectDocumentReader: View {
             HStack {
                 Text(document.path).font(AppTypography.label).lineLimit(1).help(document.path)
                 Spacer(minLength: 4)
+                if preview.refreshing {
+                    ProgressView().controlSize(.small).accessibilityLabel("Atualizando documento")
+                }
                 if file != nil && (["md", "markdown"].contains(ext) || WorkspaceDocument.isDiagram(document.path)) {
                     Button(document.mode == .source ? "Ler documento" : "Ver fonte") {
                         onMode(document.mode == .source ? .preview : .source)
@@ -460,6 +519,7 @@ struct ProjectDocumentReader: View {
         .task(id: revision + retry) {
             await preview.load(document.path, project: project, expected: artifacts?[document.path])
         }
+        .onChange(of: windowActive) { if $0 { retry += 1 } }
     }
 
     @ViewBuilder private func reader(_ file: ProjectDocuments.File) -> some View {

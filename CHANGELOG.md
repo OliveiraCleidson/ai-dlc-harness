@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.1] - 2026-12-16
+
+### Changed
+
+- Use consistent pointer, pressed, keyboard focus, and selection feedback in the workspace, command suggestions, and AI-DLC question choices.
+- Highlight the file behind the active document or report tab in both Artifacts and Files. Mark pinned tabs so their state stays visible as you switch between documents.
+
+### Fixed
+
+- Keep the active tab and preview in sync when opening, pinning, or closing a file. A pinned tab retains its Preview or Source mode while you open other files.
+- Distinguish folders that are loading from empty folders. Refresh the active document when the window regains focus and surface read failures with a retry.
+- Let AppKit manage the resize cursor over the workspace dividers.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
@@ -38,5 +51,6 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.2.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.1
 [0.2.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.0
 [0.1.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.1.0

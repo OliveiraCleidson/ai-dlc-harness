@@ -147,38 +147,50 @@ struct ProjectWorkspace: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 4) {
                 Text("Projetos").font(AppTypography.itemTitle)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 if !projects.isEmpty || showingFreeChat { newProject.labelStyle(.iconOnly) }
                 openFolder.labelStyle(.iconOnly)
             }
-            .padding(.horizontal, 4)
+            .controlSize(.small)
             List {
                 ForEach(projects) { project in
                     Button { model.select(project) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label(project.name, systemImage: "folder")
-                                .font(AppTypography.label).lineLimit(1)
-                            if let item = progress[project.id] {
-                                Text(item.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
-                            } else if errors[project.id] != nil {
-                                Text("Pasta indisponível").font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label(project.name, systemImage: "folder")
+                                    .font(AppTypography.label).lineLimit(1)
+                                if errors[project.id] != nil && progress[project.id] == nil {
+                                    Text("Pasta indisponível").font(AppTypography.metadata)
+                                        .foregroundStyle(AppTypography.secondaryText)
+                                } else if loading.contains(project.id) && progress[project.id] == nil {
+                                    Text("Verificando projeto…").font(AppTypography.metadata)
+                                        .foregroundStyle(AppTypography.secondaryText)
+                                } else if let item = progress[project.id] {
+                                    Text(item.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                                }
                             }
+                            Spacer(minLength: 0)
+                            Image(systemName: "checkmark").font(AppTypography.metadata)
+                                .opacity(selected == project ? 1 : 0)
+                                .accessibilityHidden(true)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WorkspaceButtonStyle(selected: selected == project))
+                    .accessibilityAddTraits(selected == project ? .isSelected : [])
+                    .accessibilityValue(selected == project ? "Projeto ativo" : "")
                     .accessibilityIdentifier("project-\(project.id.uuidString)")
-                    .listRowBackground(RoundedRectangle(cornerRadius: 6)
-                        .fill(selected == project ? Color.accentColor.opacity(0.18) : .clear))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                     .disabled(!canChangeProject)
                     .help(project.path)
                 }
             }
-            .listStyle(.sidebar)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             Divider()
             if legacyEntry {
@@ -229,7 +241,8 @@ struct ProjectWorkspace: View {
     @ViewBuilder
     private func detail(width: Double) -> some View {
         let compact = width < WorkspacePanelLimits.contentMinimum + WorkspacePanelLimits.right.lowerBound + WorkspacePanelLimits.divider
-        let showsMain = tabs.active(in: scope).id == .main && (!compact || !documentsVisible || selected == nil)
+        let active = tabs.active(in: scope)
+        let showsMain = active.id == .main && (!compact || !documentsVisible || selected == nil)
         VStack(spacing: 0) {
             if let selected {
                 projectHeader(selected, compact: compact)
@@ -259,6 +272,7 @@ struct ProjectWorkspace: View {
                     }
                     ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
                                          revision: model.state.documentRevisions[selected.id, default: 0],
+                                         activeDocumentPath: active.documentPath,
                                          treeState: model.fileTree, searchRequest: $artifactSearchRequest, openFile: { path, fixed in
                         tabs.openFile(path, in: .project(selected.id), fixed: fixed)
                         if compact { documentsVisible = false }
@@ -367,9 +381,7 @@ struct ProjectWorkspace: View {
                     ProjectDocumentReader(project: selected, document: document,
                                           revision: model.state.documentRevisions[selected.id, default: 0],
                                           onMode: { mode in
-                        var updated = document
-                        updated.mode = mode
-                        tabs.update(updated, in: .project(selected.id))
+                        tabs.setFileMode(mode, path: document.path, in: .project(selected.id))
                     }, onOpenReport: {
                         tabs.openReport(document.path, in: .project(selected.id))
                     }, onOpenSource: {}, onLink: {
