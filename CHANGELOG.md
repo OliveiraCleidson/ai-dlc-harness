@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- Add a searchable model and effort picker to the chat composer, with a compact agent icon and speed or reasoning options where the agent offers them.
+- Show context window usage and token counts in the composer for Codex App Server and compatible ACP agents. Flag usage at 90% and restore the saved reading when the resumed session, model, and context can be verified.
+- Show the effective project folder and the conversation's access role in diagnostics.
+
+### Changed
+
+- Open the main conversation and auxiliary chats in the selected project folder so they share the same Git branch, local edits, and artifacts.
+- Give auxiliary chats read-only access to the checkout. During Preparation and Inception, stage and validate workflow artifacts before publishing them. Require explicit authorization for Construction.
+- Preserve the history and drafts of conversations started in cached project copies. Offer to continue in a new conversation in the project folder when the original session cannot be resumed there.
+- Document how to update the changelog and publish a tag while GitHub Actions builds and publishes the installer in the background.
+
+### Fixed
+
+- Render HTML previews directly in file tabs, with controls to switch to source or open the report in the workspace browser. Explain when a JavaScript-based page needs the project's server to render.
+- Show rejected model or effort changes beside the picker. Keep the draft available and separate option changes from the state of a running response.
+- Clear context readings that are no longer valid after a model change or compaction, and discard readings from other conversations or earlier connection attempts.
+
 ## [0.4.2] - 2026-12-16
 
 ### Changed
@@ -106,6 +127,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.5.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.5.0
 [0.4.2]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.2
 [0.4.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.1
 [0.3.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.3.0
