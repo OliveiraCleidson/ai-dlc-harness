@@ -3,7 +3,6 @@ package harness
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -173,48 +172,27 @@ type PlanningWorkspace struct {
 	base   map[string][]byte
 }
 
-func (store *Store) Planning(provider string) (*PlanningWorkspace, error) {
-	if strings.ContainsAny(provider, "/\\:") || provider == "." || provider == ".." || provider == "" {
-		return nil, errors.New("agente inválido")
-	}
-	config, err := os.UserCacheDir()
+// OpenPlanningArtifacts stages only AI-DLC output. The provider runs from the
+// real project and publishes these documents through the existing lease.
+func (store *Store) OpenPlanningArtifacts() (*PlanningWorkspace, error) {
+	stage, err := os.MkdirTemp("", "aidlc-planning-artifacts-")
 	if err != nil {
 		return nil, err
 	}
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(store.root)))
-	stage := filepath.Join(config, "AI DLC", "planning", hash, provider, filepath.Base(store.root))
-	if err := os.MkdirAll(stage, 0o700); err != nil {
-		return nil, err
-	}
-	stage, err = filepath.EvalSymlinks(stage)
+	canonical, err := filepath.EvalSymlinks(stage)
 	if err != nil {
+		_ = os.RemoveAll(stage)
 		return nil, err
 	}
-	working := &PlanningWorkspace{Path: stage, source: store.root}
-	if _, err := os.Stat(filepath.Join(stage, ".aidlc-interface", "resources.json")); errors.Is(err, fs.ErrNotExist) {
-		canonical, err := os.OpenRoot(store.root)
-		if err != nil {
-			return nil, err
-		}
-		managed := false
-		if entry, err := canonical.Lstat(".aidlc-interface/project-layout"); err == nil && entry.Mode().IsRegular() {
-			managed = true
-		}
-		canonical.Close()
-		if managed {
-			err = workflow.Initialize(stage)
-		} else {
-			err = workflow.Prepare(stage)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if err := working.copySource(); err != nil {
-			return nil, err
-		}
+	working := &PlanningWorkspace{Path: canonical, source: store.root}
+	if err := workflow.Prepare(canonical); err != nil {
+		working.Close()
+		return nil, err
 	}
-	return working, working.Refresh()
+	return working, nil
 }
+
+func (working *PlanningWorkspace) Close() { _ = os.RemoveAll(working.Path) }
 
 // Refresh makes answers or external edits visible to an existing provider
 // session. Only this scoped set ever flows back to the canonical project.
@@ -252,6 +230,14 @@ func (working *PlanningWorkspace) Refresh() error {
 }
 
 func (working *PlanningWorkspace) Publish() error {
+	return working.publish(false)
+}
+
+func (working *PlanningWorkspace) PublishPreparation() error {
+	return working.publish(true)
+}
+
+func (working *PlanningWorkspace) publish(preparation bool) error {
 	updated, err := collectPlanning(working.Path)
 	if err != nil {
 		return err
@@ -274,6 +260,9 @@ func (working *PlanningWorkspace) Publish() error {
 		before, hadBefore := working.base[name]
 		if hadBefore && bytes.Equal(before, data) {
 			continue
+		}
+		if preparation && name != workflow.VisionPath && name != workflow.EnvironmentPath {
+			return fmt.Errorf("a Preparação só pode publicar vision.md e tech-env.md: %s", name)
 		}
 		now, exists := current[name]
 		if hadBefore != exists || exists && !bytes.Equal(before, now) {
@@ -308,60 +297,4 @@ func (working *PlanningWorkspace) Publish() error {
 		}
 	}
 	return nil
-}
-
-// Planning gets a bounded snapshot for brownfield discovery. Local credentials,
-// repository metadata and build caches are omitted from the provider copy.
-func (working *PlanningWorkspace) copySource() error {
-	source, err := os.OpenRoot(working.source)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	target, err := os.OpenRoot(working.Path)
-	if err != nil {
-		return err
-	}
-	defer target.Close()
-	const maximumFiles = 2000
-	const maximumBytes = 48 << 20
-	count, total := 0, 0
-	return fs.WalkDir(source.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if name == "." {
-			return nil
-		}
-		if strings.HasPrefix(entry.Name(), ".") || slices.Contains([]string{"node_modules", "target", "build", "DerivedData", "vendor", "tmp", "aidlc-docs"}, entry.Name()) {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() || slices.Contains([]string{"vision.md", "tech-env.md", "id_rsa", "id_ed25519"}, entry.Name()) ||
-			slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, strings.ToLower(path.Ext(name))) {
-			return nil
-		}
-		if count >= maximumFiles || total >= maximumBytes {
-			return fs.SkipAll
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Size() > 1<<20 || info.Size() > int64(maximumBytes-total) {
-			return nil
-		}
-		data, err := readRegular(source, name, 1<<20)
-		if err != nil {
-			return err
-		}
-		count++
-		total += len(data)
-		return writeFile(target, name, data)
-	})
 }

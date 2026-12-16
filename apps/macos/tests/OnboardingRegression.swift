@@ -904,11 +904,13 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Opções da conversa", didAct: { locate("Diagnóstico") != nil })
         try press("Diagnóstico", didAct: { locate("Diagnóstico da conversa") != nil })
         _ = try wait("transporte disponível no diagnóstico") { locate("Transporte · codex-app-server") }
+        _ = try wait("pasta de trabalho disponível no diagnóstico") { locate("conversation-workspace-path") }
+        _ = try wait("permissão da consulta disponível no diagnóstico") { locate("Consulta · somente leitura") }
         pressKey(53)
         let workingDirectory = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
         let resolved = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
-        guard resolved != custom.resolvingSymlinksInPath().path, resolved.hasSuffix("/codex-consult/\(custom.lastPathComponent)") else {
-            throw RegressionFailure(message: "A consulta abriu \(resolved) fora da cópia isolada do projeto.")
+        guard resolved == custom.resolvingSymlinksInPath().path else {
+            throw RegressionFailure(message: "A consulta abriu \(resolved) em vez da pasta do projeto.")
         }
         try enter("CONTINUIDADE", into: "chat-composer")
         pressReturn()

@@ -15,6 +15,7 @@ import (
 type chatTool struct {
 	ID      string        `json:"toolCallId"`
 	Title   string        `json:"title,omitempty"`
+	Kind    string        `json:"kind,omitempty"`
 	Status  string        `json:"status,omitempty"`
 	Content []toolContent `json:"content"`
 	Output  *string       `json:"output,omitempty"`
@@ -71,6 +72,8 @@ type promptTurn struct {
 	sessionID  string
 	pending    map[string]pendingPermission
 	cancelled  bool
+	readOnly   bool
+	provider   string
 }
 
 func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Encoder, settings *chatSettings,
@@ -89,6 +92,11 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 
 	turn := promptTurn{connection: connection, output: output, settings: settings, sessionID: sessionID,
 		pending: make(map[string]pendingPermission)}
+	session, _ := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	if session != nil {
+		turn.readOnly = session.role == consultation
+		turn.provider = session.provider
+	}
 	var cancelTimer *time.Timer
 	var cancelDeadline <-chan time.Time
 	defer func() {
@@ -233,8 +241,28 @@ func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
 		var request struct {
 			SessionID string `json:"sessionId"`
 			chatPermission
+			Meta struct {
+				Kiro struct {
+					Consent struct {
+						Capability string `json:"capability"`
+					} `json:"consent"`
+				} `json:"kiro"`
+			} `json:"_meta"`
 		}
-		if err := json.Unmarshal(message.Params, &request); err != nil || !interactive || turn.cancelled ||
+		if err := json.Unmarshal(message.Params, &request); err != nil {
+			return turn.connection.replyUnhandled(message)
+		}
+		if turn.readOnly {
+			request.Tool.Kind = consultationToolKind(turn.provider, request.Tool.Kind, request.Meta.Kiro.Consent.Capability)
+			if request.Tool.Kind == "read" || request.Tool.Kind == "search" {
+				request.Options = slices.DeleteFunc(request.Options, func(option permissionOption) bool {
+					return option.Kind != "allow_once" && option.Kind != "reject_once"
+				})
+			} else {
+				request.Options = nil
+			}
+		}
+		if !interactive || turn.cancelled ||
 			request.SessionID != turn.sessionID || request.Tool.ID == "" || len(request.Options) == 0 {
 			if err := turn.connection.replyUnhandled(message); err != nil {
 				return err
@@ -362,6 +390,14 @@ func (turn *promptTurn) update(message rpcMessage, interactive bool) error {
 		}
 	}
 	return nil
+}
+
+func consultationToolKind(provider, kind, kiroCapability string) string {
+	// Kiro reports file reads in the consent extension and omits ACP's kind.
+	if provider == "kiro" && kind == "" && kiroCapability == "fs_read" {
+		return "read"
+	}
+	return kind
 }
 
 func publishChatImage(connection *acpConnection, output *json.Encoder, source imageContent) error {

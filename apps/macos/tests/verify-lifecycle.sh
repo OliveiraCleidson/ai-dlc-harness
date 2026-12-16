@@ -3,8 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/../../.."
 mkdir -p .build
-repo="$(pwd)"
-test_root="$(mktemp -d "$repo/.build/lifecycle-regression.XXXXXX")"
+test_root="$(mktemp -d "${TMPDIR:-/tmp}/aidlc-lifecycle-regression.XXXXXX")"
 mkdir "$test_root/bin" "$test_root/workspace" "$test_root/probe"
 cp apps/macos/tests/kiro-fixture.py "$test_root/bin/kiro-cli"
 cp apps/macos/tests/codex-app-server-fixture.py "$test_root/bin/codex"
@@ -18,7 +17,7 @@ import subprocess
 import sys
 
 base = Path(sys.argv[1])
-root = base / "workspace"
+root = (base / "workspace").resolve()
 probe = base / "probe"
 helper = base / "aidlc"
 env = {**os.environ, "PATH": str(base / "bin") + ":/usr/bin:/bin",
@@ -35,6 +34,7 @@ def status():
     return run(["status"])[0]
 
 run(["init"])
+subprocess.run(["/usr/bin/git", "-C", root, "init", "-q", "-b", "shared"], check=True)
 (root / "aidlc-docs").mkdir()
 (root / "vision.md").write_text("# Visão aprovada\n")
 (root / "tech-env.md").write_text("# Ambiente\n")
@@ -44,7 +44,8 @@ run(["init"])
     "- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Workflow Planning\n- **Status**: Ready to proceed\n"
 )
 conversation = ["coordinate", "aidlc-execucao-v1", "kiro"]
-run(conversation, {"text": "Confira o andamento atual"})
+planning = run(conversation, {"text": "Confira o andamento atual"})[0]
+assert (planning["workspace"], planning["projectRole"]) == (str(root), "planning"), planning
 before = status()
 assert before["gate"] == "design"
 assert not (root / "code/tentativa-da-fixture.txt").exists()
@@ -60,6 +61,9 @@ approval = {"text": f"Aprovo explicitamente o design da aplicação. {marker}",
                        "revision": revision, "operation": "approve"}}
 first = run(conversation, approval, allowed=(1,))[0]
 assert first["kind"] == "ready" and status()["gate"] == "design"
+legacy_revision = first["profileRevision"].split(":", 2)[-1]
+legacy = run([*conversation, first["resumeId"], legacy_revision], approval, allowed=(1,))
+assert legacy[0].get("detail") == "resume_unavailable" and status()["gate"] == "design", legacy
 recovered = run([*conversation, first["resumeId"], first["profileRevision"]], approval)
 assert recovered[-1]["text"] == "end_turn", recovered
 assert marker in (root / "aidlc-docs/audit.md").read_text()
@@ -80,7 +84,21 @@ assert not (root / "code/tentativa-da-fixture.txt").exists()
 run(["decide"], {"id": "reopen", "action": "reopen", "revision": revision})
 assert run(["decide"], {"id": "authorize", "action": "authorize", "revision": revision})[0]["boundary"]["mode"] == "authorized"
 assert not (probe / "construction-started").exists()
-run(conversation, {"text": "Inicie a fase Construction autorizada pela pessoa"})
+construction = run(conversation, {"text": "Inicie a fase Construction autorizada pela pessoa"})[0]
+assert (construction["workspace"], construction["projectRole"]) == (str(root), "construction"), construction
 assert status()["phase"] == "construction" and (probe / "construction-started").exists()
+plan = root / "aidlc-docs/construction/plans/workspace-probe.md"
+plan.parent.mkdir(parents=True, exist_ok=True)
+for revision in ("plano inicial", "edição local posterior"):
+    plan.write_text(revision)
+    for operation, provider, role in (("coordinate", "kiro", "construction"),
+                                     ("consult", "kiro", "consultation"),
+                                     ("consult", "codex", "consultation")):
+        events = run([operation, "aidlc-execucao-v1", provider], {"text": "Leia a branch e o plano de teste no checkout"})
+        assert (events[0]["workspace"], events[0]["projectRole"]) == (str(root), role), events[0]
+        assert any(event["kind"] == "text" and f"ref: refs/heads/shared {revision}" in event["text"]
+                   for event in events), events
+        assert events[-1]["text"] == "end_turn", events[-1]
+print("Workspace: execução e duas consultas veem a mesma branch e a edição local do plano.")
 print("AI-DLC: design isolado, segunda revisão, queda e retry, exit, handoff e Construction sob autorização.")
 PY

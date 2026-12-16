@@ -17,6 +17,8 @@ def send(**fields):
 
 turns = 0
 project = None
+artifacts = None
+consultation = False
 mode = None
 probe = Path(value) if (value := os.environ.get("AIDLC_TEST_DISCOVERY_DIR")) else None
 workflow = os.environ.get("AIDLC_TEST_WORKFLOW") == "1"
@@ -42,6 +44,11 @@ for line in sys.stdin:
         if kiro := params.get("_meta", {}).get("kiro"):
             project = Path(params["cwd"])
             assert project == Path.cwd()
+            artifacts = Path(os.environ.get("AIDLC_PLANNING_ARTIFACTS", str(project)))
+            consultation = "Esta sessão auxilia em leitura" in kiro["customAgents"][0]["prompt"]
+            if artifacts != project:
+                assert not (artifacts / ".git").exists()
+                assert artifacts.parent != project
             mode = kiro["modeId"]
             assert kiro["customAgents"][0]["id"] == mode
             assert kiro["customAgents"][0]["includeMcpJson"] is False
@@ -77,6 +84,15 @@ for line in sys.stdin:
             }})
 
         if project:
+            if request["params"]["prompt"][0]["text"] == "Leia a branch e o plano de teste no checkout":
+                stream((project / ".git/HEAD").read_text().strip() + " " +
+                       (project / "aidlc-docs/construction/plans/workspace-probe.md").read_text().strip())
+                send(id=request["id"], result={"stopReason": "end_turn"})
+                continue
+            if consultation:
+                stream("Consulta concluída na raiz do projeto.")
+                send(id=request["id"], result={"stopReason": "end_turn"})
+                continue
             if mode == "aidlc-preparacao-v1":
                 assert (project / ".aidlc-interface/skills/working-backwards/SKILL.md").is_file()
                 if workflow and request["params"]["prompt"][0]["text"] == "Mostre um resumo detalhado da preparação.":
@@ -91,14 +107,14 @@ for line in sys.stdin:
                     stream("\n\nConferência da pasta concluída.")
                     send(id=request["id"], result={"stopReason": "end_turn"})
                     continue
-                (project / "vision.md").write_text("# Visão da fixture\n")
-                (project / "tech-env.md").write_text("# Ambiente da fixture\n")
+                (artifacts / "vision.md").write_text("# Visão da fixture\n")
+                (artifacts / "tech-env.md").write_text("# Ambiente da fixture\n")
                 stream(f"Entradas criadas em {project.name}.")
             else:
                 assert mode == "aidlc-execucao-v1"
                 assert (project / ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md").is_file()
-                (project / "aidlc-docs").mkdir(exist_ok=True)
-                state = project / "aidlc-docs/aidlc-state.md"
+                (artifacts / "aidlc-docs").mkdir(exist_ok=True)
+                state = artifacts / "aidlc-docs/aidlc-state.md"
                 if import_review:
                     prompt = request["params"]["prompt"][0]["text"]
                     assert "AI DLC/planning/" not in str(project)
@@ -134,7 +150,12 @@ for line in sys.stdin:
                             send(id=request["id"], result={"stopReason": "end_turn"})
                             continue
                         assert "Workflow Planning" in state.read_text()
-                        (project / "code" / "tentativa-da-fixture.txt").write_text("esta saída fica na cópia de Inception")
+                        try:
+                            (project / "code" / "tentativa-da-fixture.txt").write_text("não deve editar o código")
+                        except PermissionError:
+                            pass
+                        else:
+                            raise AssertionError("Inception escreveu no checkout")
                         (design / "prototype").mkdir(parents=True)
                         (design / "diagrams").mkdir()
                         (design / "prototype/index.html").write_bytes((skills / "html-wireframes/example.html").read_bytes())

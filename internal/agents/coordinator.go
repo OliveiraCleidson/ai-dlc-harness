@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"aidlc/internal/harness"
 	"aidlc/internal/projectimport"
@@ -18,13 +19,16 @@ type turnScopeKey struct{}
 type readOnlyKey struct{}
 
 type coordinatorSession struct {
-	store        *harness.Store
-	planning     *harness.PlanningWorkspace
-	writer       io.Writer
-	release      func()
-	intent       *harness.Intent
-	construction bool
-	observer     bool
+	store     *harness.Store
+	planning  *harness.PlanningWorkspace
+	writer    io.Writer
+	release   func()
+	intent    *harness.Intent
+	role      projectRole
+	profile   string
+	provider  string
+	protected []string
+	turnHead  checkoutHead
 }
 
 func ProjectCoordinator(ctx context.Context, workspace, profile, provider, resume, revision string, input io.Reader, output io.Writer) error {
@@ -45,29 +49,35 @@ func coordinateProject(ctx context.Context, workspace, profile, provider, resume
 	if err != nil {
 		return err
 	}
-	if mode == "closed" {
-		return errors.New("o projeto foi encerrado com artefatos. Reabra a execução na interface")
+	role, err := roleForProject(mode, observer)
+	if err != nil {
+		return err
 	}
-	session := &coordinatorSession{store: store, writer: output, construction: mode == "construction" && !observer, observer: observer}
+	session := &coordinatorSession{store: store, writer: output, role: role, profile: profile, provider: provider}
 	defer session.finish()
-	if !session.construction {
-		release, err := store.Lease(ctx)
+	if role != construction {
+		if !canRestrictProjectAgent() {
+			return fmt.Errorf("%w: a proteção do macOS está indisponível", ErrProjectAccessUnavailable)
+		}
+		session.protected, err = restrictedCheckoutPaths(ctx, store.Root())
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrProjectAccessUnavailable, err)
 		}
-		copyKey := provider
-		if observer {
-			copyKey += "-consult"
-		}
-		session.planning, err = store.Planning(copyKey)
-		release()
-		if err != nil {
-			return err
-		}
-		workspace = session.planning.Path
 	}
 	ctx = context.WithValue(ctx, turnScopeKey{}, session)
-	return ProjectWorkflow(ctx, workspace, profile, provider, resume, revision, input, session)
+	if len(session.protected) != 0 {
+		if err := verifyProjectProtection(ctx, store.Root()); err != nil {
+			return err
+		}
+	}
+	if role == planning {
+		session.planning, err = store.OpenPlanningArtifacts()
+		if err != nil {
+			return err
+		}
+		defer session.planning.Close()
+	}
+	return ProjectWorkflow(ctx, store.Root(), profile, provider, resume, revision, input, session)
 }
 
 func beginCoordinatorTurn(ctx context.Context, command chatCommand) error {
@@ -81,20 +91,29 @@ func beginCoordinatorTurn(ctx context.Context, command chatCommand) error {
 	}
 	session.release = release
 	session.intent = command.Intent
-	if !session.observer {
-		err = session.store.AdmitTurn(ctx, session.construction, command.Intent, command.Text)
+	if session.role == consultation && command.Intent != nil {
+		err = errors.New("a consulta não pode registrar decisões do AI-DLC")
+	} else if session.role != consultation {
+		err = session.store.AdmitTurn(ctx, session.role == construction, command.Intent, command.Text)
 	}
 	if err != nil {
 		session.finish()
 		return err
 	}
 	if session.planning != nil {
+		if len(session.protected) > 1 {
+			session.turnHead, err = currentCheckoutHead(ctx, session.store.Root())
+			if err != nil {
+				session.finish()
+				return fmt.Errorf("conferir a branch e o commit do projeto: %w", err)
+			}
+		}
 		if err = session.planning.Refresh(); err != nil {
 			session.finish()
 			return err
 		}
 	}
-	if session.construction {
+	if session.role == construction {
 		if err := session.store.MarkConstructionStarted(); err != nil {
 			session.finish()
 			return err
@@ -114,20 +133,29 @@ func (session *coordinatorSession) finish() {
 
 func (session *coordinatorSession) Write(data []byte) (int, error) {
 	var event ChatEvent
-	if session.release == nil || json.Unmarshal(data, &event) != nil || event.Kind != "done" {
+	if json.Unmarshal(data, &event) != nil {
+		return session.writer.Write(data)
+	}
+	if event.Kind == "ready" {
+		event.Workspace = session.store.Root()
+		event.ProjectRole = session.role
+		encoded, err := json.Marshal(event)
+		if err != nil {
+			return 0, err
+		}
+		_, err = session.writer.Write(append(encoded, '\n'))
+		return len(data), err
+	}
+	if session.release == nil || event.Kind != "done" {
 		return session.writer.Write(data)
 	}
 	defer session.finish()
 	if event.Text == "end_turn" {
 		var err error
-		if session.planning != nil && !session.observer {
-			if session.intent != nil && session.intent.Operation == harness.PrepareQuestionsOperation {
-				err = session.store.PublishPreparedQuestions(session.planning.Path, session.intent.Revision)
-			} else {
-				err = session.planning.Publish()
-			}
+		if session.planning != nil {
+			err = session.publishPlanning()
 		}
-		if err == nil && !session.observer {
+		if err == nil && session.role != consultation {
 			if confirmErr := session.store.ConfirmTurn(session.intent); confirmErr != nil {
 				notice, _ := json.Marshal(ChatEvent{Kind: "notice", Text: confirmErr.Error()})
 				if _, writeErr := session.writer.Write(append(notice, '\n')); writeErr != nil {
@@ -146,14 +174,41 @@ func (session *coordinatorSession) Write(data []byte) (int, error) {
 	return session.writer.Write(data)
 }
 
+func (session *coordinatorSession) publishPlanning() error {
+	if len(session.protected) > 1 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		head, err := currentCheckoutHead(ctx, session.store.Root())
+		if err != nil || head != session.turnHead {
+			return errors.New("a branch ou o commit do projeto mudou durante o turno. Atualize o andamento antes de publicar os artefatos")
+		}
+	}
+	if session.intent != nil && session.intent.Operation == harness.PrepareQuestionsOperation {
+		return session.store.PublishPreparedQuestions(session.planning.Path, session.intent.Revision)
+	}
+	if session.profile == workflow.PreparationProfile {
+		return session.planning.PublishPreparation()
+	}
+	return session.planning.Publish()
+}
+
 func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.Profile {
 	session, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession)
-	if ok && session.observer {
-		profile.Prompt += " Esta sessão auxiliar consulta uma cópia do projeto. Responda com observações sobre o AI-DLC e indique as evidências. O agente responsável pela execução registra as decisões."
-	} else if ok && profile.ID == workflow.PreparationProfile {
-		profile.Prompt += " Prepare somente vision.md e tech-env.md nesta cópia. Aguarde a ação da pessoa no aplicativo para iniciar Inception."
-	} else if ok && session.planning != nil {
-		profile.Prompt += " Nesta sessão conduza somente a preparação e Inception. Trabalhe na cópia fornecida pelo app. " +
+	if !ok {
+		return profile
+	}
+	if session.role != construction {
+		// Profile revisions already bind remote sessions to their directory. Include
+		// the policy as well, without binding resumes to a temporary staging path.
+		profile.Revision = "shared-v1:" + string(session.role) + ":" + profile.Revision
+	}
+	if session.role == consultation {
+		profile.Prompt += " Esta sessão auxilia em leitura na pasta real do projeto. Confira o Git e os arquivos atuais quando forem relevantes. Indique as evidências. O agente responsável pela execução registra as decisões."
+		profile.Tools = []string{"read"}
+	} else if profile.ID == workflow.PreparationProfile {
+		profile.Prompt += " Prepare somente vision.md e tech-env.md no diretório de artefatos indicado. Aguarde a ação da pessoa no aplicativo para iniciar Inception."
+	} else if session.planning != nil {
+		profile.Prompt += " Nesta sessão conduza somente a preparação e Inception. Leia o projeto na pasta atual. " +
 			"Use aidlc-docs/inception/ para os artefatos, e atualize aidlc-docs/aidlc-state.md e aidlc-docs/audit.md. " +
 			"Salve as perguntas de Requirements Analysis em " + workflow.QuestionsPath + ", de User Stories em " + workflow.StoryPlanPath +
 			", de Application Design em " + workflow.DesignPlanPath + " e de Units Generation em " + workflow.UnitsPlanPath + ". " +
@@ -162,9 +217,12 @@ func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.
 			"No bloco '## Current Status', mantenha 'Lifecycle Phase: INCEPTION' e registre 'Status: Ready for handoff' somente após concluir a última revisão aplicável. " +
 			"Pare antes de Construction, inclusive após aprovar requisitos, plano ou design. A autorização para implementar é uma ação separada no aplicativo. " +
 			"Leia o código somente como contexto; concentre a saída nos artefatos de Inception."
-	} else if ok {
+	} else {
 		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia. " +
 			"Quando o estado indicar uma revisão pendente, identifique o artefato e aguarde uma decisão explícita antes de avançar."
+	}
+	if session.planning != nil {
+		profile.Prompt += fmt.Sprintf(" O checkout atual fica em leitura. Para criar ou editar um artefato, use o caminho absoluto dentro de %q, preservando seu caminho relativo. Edições e respostas humanas já registradas estão disponíveis nesse diretório a cada turno. Leia o código e as skills na pasta atual. O Harness publica somente os artefatos admitidos depois que o turno termina.", session.planning.Path)
 	}
 	return profile
 }

@@ -20,7 +20,11 @@ import (
 const codexResumePrefix = "codex-app-server:"
 
 func startCodex(ctx context.Context, env []string, executable string) (*acpConnection, error) {
-	connection, err := startAgentRPC(ctx, env, os.TempDir(), executable, []string{"app-server", "--listen", "stdio://"}, true)
+	directory := os.TempDir()
+	if project, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession); ok {
+		directory = project.store.Root()
+	}
+	connection, err := startAgentRPC(ctx, env, directory, executable, []string{"app-server", "--listen", "stdio://"}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +69,9 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	method := "thread/start"
 	params := map[string]any{"approvalPolicy": "on-request", "sandbox": "workspace-write"}
 	readOnly, _ := ctx.Value(readOnlyKey{}).(bool)
-	if readOnly {
+	project, _ := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	externalSandbox := project != nil && len(project.protected) != 0
+	if readOnly || externalSandbox {
 		params["approvalPolicy"], params["sandbox"] = "never", "read-only"
 	}
 	if resumeID != "" {
@@ -87,14 +93,16 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	if thread.Thread.ID == "" {
 		return errors.New("o Codex não confirmou a conversa solicitada")
 	}
-	if resumeID != "" && workspace != "" {
+	if workspace != "" && (resumeID != "" || project != nil) {
 		directory := thread.CWD
 		if !filepath.IsAbs(directory) {
 			directory = thread.Thread.CWD
 		}
-		resolved, err := filepath.EvalSymlinks(directory)
-		if err != nil || resolved != workspace {
-			return fmt.Errorf("%w: a conversa do Codex pertence a outra pasta", ErrResumeUnavailable)
+		if directory != "" || resumeID != "" {
+			resolved, err := filepath.EvalSymlinks(directory)
+			if err != nil || resolved != workspace {
+				return fmt.Errorf("%w: a conversa do Codex pertence a outra pasta", ErrResumeUnavailable)
+			}
 		}
 	}
 	for _, directory := range []string{thread.CWD, thread.Thread.CWD, workspace} {
@@ -161,7 +169,8 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 				text = profile.TurnPrompt(text)
 			}
 			turn := codexTurn{connection: connection, output: encoder, threadID: thread.Thread.ID,
-				phases: make(map[string]string), permissions: make(map[string]codexPermission), readOnly: readOnly}
+				phases: make(map[string]string), permissions: make(map[string]codexPermission),
+				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox}
 			if err := turn.run(ctx, settings, text, &commands); err != nil {
 				return fmt.Errorf("turno do Codex: %w", err)
 			}
@@ -205,15 +214,16 @@ type codexPermission struct {
 }
 
 type codexTurn struct {
-	readOnly     bool
-	connection   *acpConnection
-	output       *json.Encoder
-	threadID     string
-	turnID       string
-	phases       map[string]string
-	permissions  map[string]codexPermission
-	commandBytes map[string]int
-	cancelled    bool
+	readOnly            bool
+	externallySandboxed bool
+	connection          *acpConnection
+	output              *json.Encoder
+	threadID            string
+	turnID              string
+	phases              map[string]string
+	permissions         map[string]codexPermission
+	commandBytes        map[string]int
+	cancelled           bool
 }
 
 func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) error {
@@ -224,6 +234,11 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 	params := map[string]any{"threadId": turn.threadID, "input": []map[string]any{
 		{"type": "text", "text": text, "text_elements": []any{}},
 	}}
+	if turn.externallySandboxed {
+		// The App Server and its children already inherit the host's write restrictions.
+		// A second Seatbelt sandbox cannot be applied inside the first on macOS.
+		params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "enabled"}
+	}
 	if settings.model.Current != "" {
 		params["model"] = settings.model.Current
 	}

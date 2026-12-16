@@ -27,6 +27,8 @@ final class ConversationViewModel: ObservableObject {
         let replace: Bool?
         let artifact: ChatArtifact?
         let detail: String?
+        let workspace: String?
+        let projectRole: ProjectRole?
     }
 
     struct PermissionRequest: Decodable, Identifiable {
@@ -113,9 +115,23 @@ final class ConversationViewModel: ObservableObject {
     private var needsWorkflowRefresh = false
     private var metadataPreference: AnyCancellable?
 
+    enum ProjectRole: String, Decodable {
+        case consultation, planning, construction
+
+        var title: String {
+            switch self {
+            case .consultation: "Consulta · somente leitura"
+            case .planning: "Planejamento · publicação de artefatos"
+            case .construction: "Construction · execução autorizada"
+            }
+        }
+    }
+
     struct Diagnostics {
         var attempt: UUID?
         var transport: String?
+        var workspace: String?
+        var projectRole: ProjectRole?
         var openedAt: Date?
         var openingDuration: TimeInterval?
         var turnStartedAt: Date?
@@ -123,6 +139,7 @@ final class ConversationViewModel: ObservableObject {
         var lastEvent: String?
         var lastEventAt: Date?
         var failure: String?
+        var projectAccessUnavailable = false
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.cleidsonoliveira.aidlc",
@@ -243,6 +260,7 @@ final class ConversationViewModel: ObservableObject {
     var activityLabel: String? {
         if isRecovering { return "Retomando conversa…" }
         if resumeUnavailable && status == .closed { return "A sessão anterior está indisponível." }
+        if diagnostics.projectAccessUnavailable && status == .closed { return detail }
         if stopping { return "Interrompendo resposta…" }
         if !permissions.isEmpty { return "Sua aprovação é necessária" }
         return switch status {
@@ -809,6 +827,8 @@ final class ConversationViewModel: ObservableObject {
                 transcript.profileRevision = event.profileRevision
                 if target?.project != nil { saveHistoryIfNeeded(force: true) }
                 diagnostics.transport = event.transport
+                diagnostics.workspace = event.workspace
+                diagnostics.projectRole = event.projectRole
                 diagnostics.openingDuration = diagnostics.openedAt.map { Date.now.timeIntervalSince($0) }
                 Self.logger.notice("Conversa pronta \(attempt, privacy: .public) em \(self.diagnostics.openingDuration ?? 0, privacy: .public) s")
             }
@@ -873,6 +893,9 @@ final class ConversationViewModel: ObservableObject {
             if event.detail == "resume_unavailable" {
                 applyRecovery(.sessionRejected)
                 fail(message, reason: "sessão anterior indisponível")
+            } else if event.detail == "project_access_unavailable" {
+                diagnostics.projectAccessUnavailable = true
+                fail(message, reason: "proteção de escrita indisponível")
             } else if event.detail == "turn_timeout" || event.detail == "stop_unconfirmed" ||
                         (recovery.hasRetried && status == .opening) {
                 connectionLost(message, reason: reason)

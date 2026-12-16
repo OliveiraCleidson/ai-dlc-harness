@@ -36,9 +36,12 @@ type ChatEvent struct {
 	Replace         bool            `json:"replace,omitempty"`
 	Artifact        *chatArtifact   `json:"artifact,omitempty"`
 	Detail          string          `json:"detail,omitempty"`
+	Workspace       string          `json:"workspace,omitempty"`
+	ProjectRole     projectRole     `json:"projectRole,omitempty"`
 }
 
 var ErrResumeUnavailable = errors.New("a sessão anterior não está disponível")
+var ErrProjectAccessUnavailable = errors.New("não foi possível proteger a escrita nesta sessão do projeto")
 
 func resumeError(err error) error {
 	var response *rpcError
@@ -151,10 +154,11 @@ func ProjectWorkflow(ctx context.Context, workspace, profileID, provider, resume
 	if err != nil {
 		return err
 	}
-	if resumeID != "" && savedRevision != "" && savedRevision != profile.Revision {
-		return fmt.Errorf("%w: os recursos ou as instruções do perfil mudaram", ErrResumeUnavailable)
-	}
 	profile = coordinatorProfile(ctx, profile)
+	_, coordinated := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	if resumeID != "" && (coordinated || savedRevision != "") && savedRevision != profile.Revision {
+		return fmt.Errorf("os recursos, a pasta ou as permissões do perfil mudaram. Continue em uma nova conversa: %w", ErrResumeUnavailable)
+	}
 	if provider != "kiro" {
 		return chatWithDirectory(ctx, provider, resumeID, workspace, input, output, &profile)
 	}

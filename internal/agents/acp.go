@@ -73,6 +73,7 @@ var ErrAgentDisconnected = errors.New("o agente encerrou a conexão")
 
 func startAgentRPC(parent context.Context, env []string, dir, executable string, arguments []string, native bool) (*acpConnection, error) {
 	ctx, cancel := context.WithCancel(parent)
+	executable, arguments, env = restrictProjectAgent(parent, executable, arguments, env)
 	command := exec.CommandContext(ctx, executable, arguments...)
 	command.Dir = dir
 	command.Env = env

@@ -127,6 +127,8 @@ func openDatabase(root, filename string) (*sql.DB, error) {
 
 func (store *Store) Close() { _ = store.db.Close() }
 
+func (store *Store) Root() string { return store.root }
+
 // A separate database keeps the turn lease independent of status reads and
 // releases the write authority if the coordinator process exits.
 func (store *Store) Lease(ctx context.Context) (func(), error) {

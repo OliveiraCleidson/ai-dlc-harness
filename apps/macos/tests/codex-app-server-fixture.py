@@ -17,6 +17,7 @@ if sys.argv[1:] != ["app-server", "--listen", "stdio://"]:
 probe = Path(os.environ["AIDLC_TEST_DISCOVERY_DIR"])
 conversation = "native-codex-fixture"
 workspace = None
+artifact_stage = os.environ.get("AIDLC_PLANNING_ARTIFACTS")
 portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
 import_review = False
@@ -52,6 +53,7 @@ def wait_for(name):
         time.sleep(0.05)
 
 def workflow_turn(prompt):
+    artifacts = Path(artifact_stage) if artifact_stage else workspace
     context, message = prompt.split("\n\nMensagem da pessoa:\n", 1)
     with (probe / "codex-workflow-turns").open("a") as turns:
         turns.write(message + "\n")
@@ -59,8 +61,8 @@ def workflow_turn(prompt):
     if message.startswith("Vamos preparar"):
         skill = ".aidlc-interface/skills/working-backwards/SKILL.md"
         assert skill in context and (workspace / skill).is_file()
-        (workspace / "vision.md").write_text("# Visão da fixture Codex\n")
-        (workspace / "tech-env.md").write_text("# Ambiente da fixture Codex\n")
+        (artifacts / "vision.md").write_text("# Visão da fixture Codex\n")
+        (artifacts / "tech-env.md").write_text("# Ambiente da fixture Codex\n")
         return "Entradas preparadas pelo Codex."
 
     rule = ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md"
@@ -69,7 +71,7 @@ def workflow_turn(prompt):
     for skill in ("excalidraw-diagrams", "html-wireframes"):
         path = f".aidlc-interface/skills/{skill}/SKILL.md"
         assert path in context and (workspace / path).is_file()
-    state = workspace / "aidlc-docs/aidlc-state.md"
+    state = artifacts / "aidlc-docs/aidlc-state.md"
     requirements = state.parent / "inception/requirements"
     requirements.mkdir(parents=True, exist_ok=True)
     questions = requirements / "requirement-verification-questions.md"
@@ -98,7 +100,7 @@ for line in sys.stdin:
         reply(request, userAgent="codex-app-server-fixture")
     elif method == "thread/start":
         workspace = Path(params["cwd"])
-        artifact_review = params.get("sandbox") == "read-only"
+        artifact_review = params.get("sandbox") == "read-only" and not (workspace / ".aidlc-interface/resources.json").exists()
         import_review = artifact_review and (workspace / "aidlc-state.md").is_file()
         plan_review = artifact_review and (workspace / "plano-atual.md").is_file()
         if artifact_review:
@@ -130,6 +132,8 @@ for line in sys.stdin:
             with log.open("a") as out:
                 out.write("turn/start\n")
         turn = str(request["id"])
+        if artifact_stage or "Esta sessão auxilia em leitura" in prompt:
+            assert params["sandboxPolicy"]["type"] == "externalSandbox"
         reply(request, turn={"id": turn})
         if plan_review:
             assert "Revisão do plano de Construction" in prompt and not (workspace / "aidlc-docs").exists()
@@ -154,7 +158,11 @@ for line in sys.stdin:
         elif artifact_review:
             assert "Confira os artefatos de Inception" in prompt
             text(turn, "final", "final_answer", "Conferência concluída. O protótipo cobre RF-01.")
-        elif portable_workflow:
+        elif "Leia a branch e o plano de teste no checkout" in prompt:
+            branch = (workspace / ".git/HEAD").read_text().strip()
+            plan = (workspace / "aidlc-docs/construction/plans/workspace-probe.md").read_text().strip()
+            text(turn, "final", "final_answer", f"{branch} {plan}")
+        elif portable_workflow and "Esta sessão auxilia em leitura" not in prompt:
             text(turn, "final", "final_answer", workflow_turn(prompt))
         elif "Gere um PNG" in prompt:
             text(turn, "progress", "commentary", "Preparando o PNG.")

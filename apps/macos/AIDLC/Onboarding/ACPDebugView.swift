@@ -188,6 +188,14 @@ struct ConversationWorkspace: View {
         let info = session.diagnostics
         return VStack(alignment: .leading, spacing: 8) {
             Text("Diagnóstico da conversa").font(AppTypography.sectionTitle)
+            if let workspace = info.workspace {
+                Text("Pasta de trabalho · \(workspace)")
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(workspace)
+                    .accessibilityIdentifier("conversation-workspace-path")
+            }
+            if let role = info.projectRole { Text(role.title) }
             if let transport = info.transport { Text("Transporte · \(transport)") }
             if let attempt = info.attempt { Text("Tentativa · \(attempt.uuidString)") }
             if let duration = info.openingDuration { Text("Abertura · \(duration, specifier: "%.1f") s") }
