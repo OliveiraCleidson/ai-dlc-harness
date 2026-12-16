@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## [0.4.0] - 2026-12-16
+## [0.4.1] - 2026-12-16
 
 ### Added
 
@@ -95,7 +95,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
-[0.4.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.0
+[0.4.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.1
 [0.3.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.3.0
 [0.2.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.1
 [0.2.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.0
