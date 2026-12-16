@@ -16,3 +16,5 @@ AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [REA
 - For workflow or import changes, also run `apps/macos/tests/verify-lifecycle.sh` or `apps/macos/tests/verify-import.sh` as appropriate. These use disposable projects and local fixtures.
 - For macOS changes, build the `AIDLC` scheme and run the relevant [GUI regression](CONTRIBUTING.md#run-the-checks). Use the fixture modes for changes that can be verified without a provider account.
 - Keep generated builds, local plans, provider credentials, and real project data out of commits. Use [CONTRIBUTING](CONTRIBUTING.md#prepare-a-change) for commit conventions and [CHANGELOG.md](CHANGELOG.md) for releases.
+
+Use the [pull request skill](.agents/skills/aidlc-pull-request/SKILL.md) to prepare, open, or update GitHub PRs.
