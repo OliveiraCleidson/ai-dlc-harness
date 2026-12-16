@@ -106,6 +106,262 @@ func TestExitAndExplicitConstructionAuthorization(t *testing.T) {
 	}
 }
 
+func TestImportedConstructionPlanRequiresReviewOfCurrentRevision(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectFiles(t, root, "- [x] Units Generation")
+	put(t, root, statePath, "# AI-DLC State Tracking\n\n## Current Status\n"+
+		"- **Lifecycle Phase**: CONSTRUCTION\n- **Current Unit**: U3 Orders (3 of 6)\n"+
+		"- **Current Stage**: Code Generation (Parte 1 — plano)\n"+
+		"- **Status**: Plano da U3 aguardando aprovação\n")
+	const current = "aidlc-docs/construction/plans/u3-orders-code-generation-plan.md"
+	put(t, root, current, "# Current plan\n")
+	put(t, root, "aidlc-docs/construction/plans/u30-other-code-generation-plan.md", "# Unrelated plan\n")
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	state, err := workflow.ProjectState(root)
+	if err != nil || state.Gate != workflow.ConstructionPlanGate || state.GateDocument != current || state.GateRevision == "" {
+		t.Fatalf("pending review: %+v %v", state, err)
+	}
+	progress, err := store.progress(state)
+	if err != nil || progress.Boundary == nil || progress.Boundary.Mode != "ready" {
+		t.Fatalf("unexpected mode before authorization: %+v %v", progress.Boundary, err)
+	}
+	approval := &Intent{ID: "human-review", Gate: state.Gate, Revision: state.GateRevision, Operation: "approve"}
+	if err := store.AdmitTurn(ctx, true, approval, "Approved"); err == nil {
+		t.Fatal("accepted approval before opening an authorized session")
+	}
+	if err := store.decide(ctx, Decision{ID: "review-session", Action: "authorize", Revision: progress.Boundary.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdmitTurn(ctx, true, nil, "Start implementing"); err == nil {
+		t.Fatal("the session authorization silently approved the Construction plan")
+	}
+	adjust := &Intent{ID: "adjust-plan", Gate: state.Gate, Revision: state.GateRevision, Operation: "adjust"}
+	if err := store.AdmitTurn(ctx, true, adjust, "Change the plan"); err == nil {
+		t.Fatal("accepted a plan adjustment in the writable Construction session")
+	}
+	put(t, root, current, "# Revised plan\n")
+	if err := store.AdmitTurn(ctx, true, approval, "Approved"); err == nil {
+		t.Fatal("accepted a stale review after the plan changed")
+	}
+	state, err = workflow.ProjectState(root)
+	if err != nil || state.GateRevision == approval.Revision {
+		t.Fatalf("changed plan was not recognized: %+v %v", state, err)
+	}
+	approval.Revision = state.GateRevision
+	if err := store.AdmitTurn(ctx, true, approval, "Approved"); err != nil {
+		t.Fatalf("current explicit approval rejected: %v", err)
+	}
+	if err := store.AdmitTurn(ctx, true, approval, "Approved"); err == nil {
+		t.Fatal("dispatched the same Construction approval twice")
+	}
+	if err := store.ConfirmTurn(approval); err == nil {
+		t.Fatal("confirmed approval while the stage still reports it as pending")
+	}
+	progress, err = store.progress(state)
+	if err != nil || !progress.GateApprovalStarted {
+		t.Fatalf("an uncertain dispatch must stay visible after reconnecting: %+v %v", progress, err)
+	}
+	put(t, root, current, "# Revised plan after reviewing audit\n")
+	state, err = workflow.ProjectState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err = store.progress(state)
+	if err != nil || progress.GateApprovalStarted || progress.GateRevision == approval.Revision {
+		t.Fatalf("a new plan revision inherited an earlier approval: %+v %v", progress, err)
+	}
+}
+
+func TestUnresolvedConstructionReviewKeepsUserDirectedRecovery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectFiles(t, root, "- [x] Units Generation")
+	put(t, root, statePath, "# AI-DLC State Tracking\n\n## Current Status\n"+
+		"- **Lifecycle Phase**: CONSTRUCTION\n- **Current Unit**: Unit 2 - Payments\n"+
+		"- **Current Stage**: Code Generation\n- **Status**: Awaiting approval\n")
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	state, err := workflow.ProjectState(root)
+	if err != nil || state.Gate != "" || state.GateIssue == "" || state.GateRevision != "" {
+		t.Fatalf("ambiguous status must surface an issue without approving a document: %+v %v", state, err)
+	}
+	progress, err := store.progress(state)
+	if err != nil || progress.Boundary == nil || progress.Boundary.Mode != "ready" {
+		t.Fatalf("missing explicit session authorization: %+v %v", progress, err)
+	}
+	const clarification = "Identifique o artefato pendente e aguarde a revisão."
+	if err := store.AdmitTurn(ctx, true, nil, clarification); err == nil {
+		t.Fatal("opened a writable session before authorization")
+	}
+	authorization := Decision{ID: "read-status", Action: "authorize", Revision: progress.Boundary.Revision}
+	if err := store.decide(ctx, authorization); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdmitTurn(ctx, true, nil, clarification); err != nil {
+		t.Fatalf("the user cannot clarify the ambiguous review in their session: %v", err)
+	}
+	resume := &Intent{ID: "automatic-start", Gate: "construction", Revision: progress.Boundary.Revision, Operation: resumeConstructionOperation}
+	if err := store.AdmitTurn(ctx, true, resume, "Resume"); err == nil {
+		t.Fatal("automatically resumed while the current state still reports an unresolved review")
+	}
+	approval := &Intent{ID: "unknown", Gate: workflow.ConstructionPlanGate, Revision: "unidentified", Operation: "approve"}
+	if err := store.AdmitTurn(ctx, true, approval, "Approve"); err == nil {
+		t.Fatal("accepted approval for an unidentified revision")
+	}
+	put(t, root, statePath, "# AI-DLC State Tracking\n\n## Current Status\n"+
+		"- **Lifecycle Phase**: CONSTRUCTION\n- **Current Stage**: Build and Test\n- **Status**: Ready to proceed\n")
+	state, err = workflow.ProjectState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err = store.progress(state)
+	if err != nil || progress.Boundary == nil || progress.Boundary.Revision != resume.Revision {
+		t.Fatalf("a status-only update changed the authorization revision: %+v %v", progress.Boundary, err)
+	}
+	if err := store.AdmitTurn(ctx, true, resume, "Resume"); err != nil {
+		t.Fatalf("failed to resume the authorized phase with no pending review: %v", err)
+	}
+}
+
+func TestAnswerWriteSharesProjectTurnLease(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	put(t, root, statePath, "# AI-DLC State Tracking\n\n## Current Status\n"+
+		"- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Units Generation\n- **Status**: Awaiting answers\n")
+	const original = "# Plan\n\n## Question 1\nWhat is the scope?\n\nA) Small\nB) Large\n\n[Answer]:\n"
+	put(t, root, workflow.UnitsPlanPath, original)
+	// A helper killed before v0.2 could leave this file behind.
+	put(t, root, "aidlc-docs/inception/plans/.aidlc-question-write/answers", "old interrupted write")
+	batch, err := workflow.ProjectQuestions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submission := workflow.QuestionSubmission{Document: batch.Document, Revision: batch.Revision,
+		Answers: []workflow.QuestionAnswer{{ID: "1", Option: "B"}}}
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	release, err := store.Lease(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, blocked := SaveAnswers(ctx, root, submission)
+	release()
+	if blocked == nil || blocked.Error() != "há outro turno AI-DLC em andamento neste projeto" {
+		t.Fatalf("expected the current turn lease to block the write, got %v", blocked)
+	}
+	data, err := os.ReadFile(filepath.Join(root, workflow.UnitsPlanPath))
+	if err != nil || string(data) != original {
+		t.Fatalf("modified the plan under an active lease: %v", err)
+	}
+	saved, err := SaveAnswers(ctx, root, submission)
+	if err != nil || len(saved.Questions) != 1 || saved.Questions[0].Answer != "B" {
+		t.Fatalf("the remaining file from an old process blocked a fresh submission: %+v %v", saved, err)
+	}
+}
+
+func TestMissingQuestionDocumentAdmitsOnlyRecoveryForTheCurrentStage(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const status = "# AI-DLC State Tracking\n\n## Current Status\n" +
+		"- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: User Stories - Planning\n- **Status**: Waiting for user answers\n"
+	const assessment = "aidlc-docs/inception/plans/user-stories-assessment.md"
+	put(t, root, statePath, status)
+	put(t, root, assessment, "# Assessment\n\nUser Stories is applicable.\n")
+	state, err := workflow.ProjectState(root)
+	if err != nil || state.Gate != "questions" || state.GateDocument != workflow.StoryPlanPath ||
+		state.GateRevision != "" || state.QuestionRecoveryRevision == "" {
+		t.Fatalf("the assessment cannot substitute for the missing question document: %+v %v", state, err)
+	}
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	recovery := &Intent{ID: "request-story-questions", Gate: "questions", Revision: state.QuestionRecoveryRevision, Operation: PrepareQuestionsOperation}
+	if err := store.AdmitTurn(ctx, false, nil, "Continue without answers"); err == nil {
+		t.Fatal("the absent questions did not protect the current review")
+	}
+	answer := *recovery
+	answer.Operation = "answer"
+	if err := store.AdmitTurn(ctx, false, &answer, "I choose A"); err == nil {
+		t.Fatal("a recovery revision was accepted as an answer revision")
+	}
+	answer.Revision = ""
+	if err := store.AdmitTurn(ctx, false, &answer, "I choose A"); err == nil {
+		t.Fatal("a missing revision was accepted as an answer revision")
+	}
+	if err := store.AdmitTurn(ctx, false, recovery, "Prepare the User Stories plan with questions"); err != nil {
+		t.Fatalf("the user could not request the missing question document: %v", err)
+	}
+	if err := store.ConfirmTurn(recovery); err != nil {
+		t.Fatal(err)
+	}
+	planning := t.TempDir()
+	const draft = "# Story plan\n\n## Question 1\nWhich persona?\n\nA) Operator\nB) Maintainer\n\n[Answer]:\n"
+	put(t, planning, workflow.StoryPlanPath, draft)
+	working := &PlanningWorkspace{Path: planning, source: root}
+	if err := working.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PublishPreparedQuestions(planning, recovery.Revision); err == nil {
+		t.Fatal("recovery accepted questions from a previous unpublished turn")
+	}
+	recovery.ID = "request-story-questions-again"
+	if err := store.AdmitTurn(ctx, false, recovery, "Prepare the missing questions again"); err != nil {
+		t.Fatalf("the user could not retry after an incomplete recovery: %v", err)
+	}
+	put(t, planning, workflow.StoryPlanPath, strings.Replace(draft, "[Answer]:", "[Answer]: A", 1))
+	if err := store.PublishPreparedQuestions(planning, recovery.Revision); err == nil {
+		t.Fatal("the agent filled in an answer on behalf of the user")
+	}
+	put(t, planning, workflow.StoryPlanPath, draft)
+	put(t, planning, statePath, "# Unexpected state edit\n")
+	put(t, planning, assessment, "# Unexpected assessment edit\n")
+	put(t, planning, workflow.AuditPath, "# Unexpected approval\n")
+	put(t, root, statePath, strings.Replace(status, "User Stories - Planning", "Units Generation", 1))
+	if err := store.AdmitTurn(ctx, false, recovery, "Prepare the old plan"); err == nil {
+		t.Fatal("a stale button was allowed to request the previous stage")
+	}
+	if err := store.PublishPreparedQuestions(planning, recovery.Revision); err == nil {
+		t.Fatal("published questions for a stage that changed during the turn")
+	}
+	put(t, root, statePath, status)
+	if err := store.PublishPreparedQuestions(planning, recovery.Revision); err != nil {
+		t.Fatalf("could not publish the valid plan: %v", err)
+	}
+	for name, want := range map[string]string{statePath: status, assessment: "# Assessment\n\nUser Stories is applicable.\n"} {
+		got, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(got) != want {
+			t.Fatalf("recovery modified %s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, workflow.AuditPath)); !os.IsNotExist(err) {
+		t.Fatal("recovery copied an unsolicited approval")
+	}
+	if err := store.AdmitTurn(ctx, false, recovery, "Overwrite the existing plan"); err == nil {
+		t.Fatal("a stale button was allowed to recreate an existing question document")
+	}
+	batch, err := workflow.ProjectQuestions(root)
+	if err != nil || batch.Document != workflow.StoryPlanPath || len(batch.Questions) != 1 {
+		t.Fatalf("the recovered document did not open as a question form: %+v %v", batch, err)
+	}
+	state, err = workflow.ProjectState(root)
+	if err != nil || state.Gate != "questions" || state.GateRevision != batch.Revision || state.QuestionRecoveryRevision != "" {
+		t.Fatalf("the recovered project did not replace recovery with the current form: %+v %v", state, err)
+	}
+}
+
 func TestPlanningPublishesOnlyScopedArtifacts(t *testing.T) {
 	root, copy := t.TempDir(), t.TempDir()
 	projectFiles(t, root, "- [ ] Units Generation")

@@ -29,22 +29,25 @@ struct ChatConversationView: View {
     @State private var speech = AVSpeechSynthesizer()
     @State private var choosingFile = false
     @State private var attachmentError: String?
+    @State private var dismissedCommandDraft: String?
+    @State private var selectedCommandID: String?
+    @State private var dismissedReply: UUID?
+    @State private var composerInput = ChatComposerInput()
     @StateObject private var imageViewer = ChatImageViewer()
 
     private let endID = "end-of-transcript"
     private var colors: ChatColors { ChatColors(dark: colorScheme == .dark) }
 
     var body: some View {
+        let centersDecision = showsComposer && gate != nil && session.transcript.messages.isEmpty
         VStack(spacing: 0) {
-            transcript.frame(maxHeight: .infinity)
-            if showsComposer {
-                composer
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: ChatColors.width)
-                    .frame(maxWidth: .infinity)
+            if centersDecision {
+                Spacer(minLength: 0)
+            } else {
+                transcript.frame(maxHeight: .infinity)
             }
+            if showsComposer { composerSurface }
+            if centersDecision { Spacer(minLength: 0) }
         }
         .background(colors.pane)
         .onDisappear {
@@ -54,6 +57,24 @@ struct ChatConversationView: View {
         }
         .onChange(of: voiceTurn.phase) { phase in
             if phase != .idle { speech.stopSpeaking(at: .immediate) }
+        }
+        .onChange(of: session.draft) { _ in
+            dismissedCommandDraft = nil
+            selectedCommandID = nil
+        }
+        .onChange(of: session.conversationID) { _ in
+            dismissedCommandDraft = nil
+            selectedCommandID = nil
+            dismissedReply = nil
+        }
+        .onChange(of: matchingCommands.first?.id) { _ in
+            guard let first = matchingCommands.first else { return }
+            composerInput.announce("Comando sugerido: /\(first.name). \(first.description) Use Tab ou Enter para inserir.")
+        }
+        .onChange(of: session.permissions.first?.id) { _ in
+            guard let request = session.permissions.first else { return }
+            let title = request.toolCall.title ?? "ação do agente"
+            composerInput.announce("Permissão solicitada: \(title)", priority: .high)
         }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.text]) { result in
             do {
@@ -65,6 +86,15 @@ struct ChatConversationView: View {
         }
     }
 
+    private var composerSurface: some View {
+        composer
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .frame(maxWidth: ChatColors.width)
+            .frame(maxWidth: .infinity)
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let request = session.permissions.first {
@@ -73,8 +103,8 @@ struct ChatConversationView: View {
             if let gate, let decision, let openArtifact {
                 WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact)
                     .id(gate.kind)
-                if session.status == .closed || session.status == .opening {
-                    HStack(spacing: 6) { sessionStatus }
+                if session.status != .ready || decision.busy {
+                    connectionFeedback
                 }
             } else {
                 normalComposer
@@ -91,7 +121,11 @@ struct ChatConversationView: View {
                 Text(attachmentError).font(AppTypography.detail)
             }
             if !session.queue.isEmpty { queuedMessages }
-            if !matchingCommands.isEmpty { commandSuggestions }
+            if !matchingCommands.isEmpty {
+                commandSuggestions
+            } else if let replySuggestion {
+                suggestedReply(replySuggestion.text)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 if let attachment = session.attachment {
@@ -111,7 +145,9 @@ struct ChatConversationView: View {
                 }
 
                 ChatComposer(placeholder: session.commands.isEmpty ? "Pergunte a \(agentName)" : "Pergunte ou digite / para comandos",
-                             text: Binding(get: { session.draft }, set: session.updateDraft), send: send)
+                             text: Binding(get: { session.draft }, set: session.updateDraft), send: send, input: composerInput,
+                             suggestion: composerSuggestion,
+                             dismissSuggestion: dismissSuggestion, moveSuggestion: moveCommand)
                     .padding(.horizontal, 3)
                     .padding(.top, 2)
 
@@ -151,20 +187,37 @@ struct ChatConversationView: View {
                 RoundedRectangle(cornerRadius: 11).strokeBorder(colors.line).allowsHitTesting(false)
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) { sessionStatus }
-                VStack(alignment: .leading, spacing: 4) { sessionStatus }
-            }
-            .padding(.horizontal, 3)
+            connectionFeedback
         }
+    }
+
+    private var connectionFeedback: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) { sessionStatus }
+            VStack(alignment: .leading, spacing: 5) { sessionStatus }
+        }
+        .padding(.horizontal, 3)
     }
 
     @ViewBuilder
     private var sessionStatus: some View {
-        Text(session.detail)
-            .font(AppTypography.detail)
-            .foregroundStyle(AppTypography.secondaryText)
-            .textSelection(.enabled)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if !session.permissions.isEmpty && !session.stopping {
+                Image(systemName: "shield").accessibilityHidden(true)
+            } else if session.status == .opening || (session.status == .waiting && !session.stopping) || decision?.busy == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: session.stopping ? "stop.circle" : session.status == .ready ? "checkmark.circle" : "bolt.slash")
+                    .accessibilityHidden(true)
+            }
+            Text(sessionStatusText)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("chat-session-status")
+        }
+        .font(AppTypography.detail)
+        .foregroundStyle(AppTypography.secondaryText)
         if session.status == .closed {
             Button(session.transcript.resumeID == nil ? "Reconectar" : "Retomar") { session.reconnect() }
                 .buttonStyle(.link)
@@ -175,6 +228,12 @@ struct ChatConversationView: View {
                     .font(AppTypography.detail)
             }
         }
+    }
+
+    private var sessionStatusText: String {
+        if !session.permissions.isEmpty && !session.stopping { return "Permissão de ferramenta pendente" }
+        if decision?.busy == true && session.status == .ready { return "Registrando decisão…" }
+        return session.detail
     }
 
     private var queuedMessages: some View {
@@ -204,25 +263,115 @@ struct ChatConversationView: View {
 
     private var matchingCommands: [ConversationViewModel.SlashCommand] {
         let draft = session.draft
-        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
+        guard gate == nil, session.status == .ready, session.permissions.isEmpty, draft != dismissedCommandDraft,
+              draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
         let query = draft.dropFirst()
         return Array(session.commands.filter { query.isEmpty || $0.name.hasPrefix(query) }.prefix(5))
     }
 
+    private var selectedCommand: ConversationViewModel.SlashCommand? {
+        let commands = matchingCommands
+        return commands.first { $0.id == selectedCommandID } ?? commands.first
+    }
+
+    private func composerSuggestion() -> ChatComposer.Suggestion? {
+        if let selectedCommand {
+            return .init(text: "/\(selectedCommand.name) ", acceptsReturn: true)
+        }
+        return replySuggestion?.completion.map { .init(text: $0, acceptsReturn: false) }
+    }
+
+    private func moveCommand(_ offset: Int) -> String? {
+        let commands = matchingCommands
+        guard commands.count > 1, let selectedCommand,
+              let selected = commands.firstIndex(where: { $0.id == selectedCommand.id }) else { return nil }
+        let position = (selected + offset + commands.count) % commands.count
+        let command = commands[position]
+        selectedCommandID = command.id
+        return "\(position + 1) de \(commands.count). /\(command.name). \(command.description)"
+    }
+
+    private var replySuggestion: (id: UUID, text: String, completion: String?)? {
+        guard gate == nil, followsLatest, session.status == .ready, session.attachment == nil,
+              session.queue.isEmpty, session.permissions.isEmpty, voiceTurn.phase == .idle,
+              let target = session.target?.project, !target.observer,
+              let turn = session.completedTurn, turn.id != dismissedReply, !turn.cancelled, !turn.failed,
+              !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let text = if target.profile == .preparation {
+            "Qual é o próximo passo para preparar este projeto?"
+        } else {
+            "Resuma o andamento do AI-DLC e indique a próxima decisão humana."
+        }
+        let draft = session.draft
+        if draft.isEmpty { return (turn.id, text, nil) }
+        guard draft.count >= 2, let prefix = text.range(of: draft, options: [.anchored, .caseInsensitive]),
+              prefix.upperBound != text.endIndex else { return nil }
+        return (turn.id, text, draft + text[prefix.upperBound...])
+    }
+
+    private func dismissSuggestion() -> Bool {
+        if !matchingCommands.isEmpty {
+            dismissedCommandDraft = session.draft
+            return true
+        }
+        guard let replySuggestion else { return false }
+        dismissedReply = replySuggestion.id
+        return true
+    }
+
+    private func suggestedReply(_ text: String) -> some View {
+        Button {
+            guard let replySuggestion, replySuggestion.text == text else { return }
+            composerInput.accept(replySuggestion.completion ?? text, extending: session.draft)
+        } label: {
+            HStack(spacing: 8) {
+                Label(text, systemImage: "arrow.turn.down.right")
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(replySuggestion?.completion == nil ? "Inserir" : "Tab").padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppTypography.secondaryText)
+        .font(AppTypography.detail)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityLabel("Sugestão de próxima mensagem: \(text)")
+        .accessibilityHint("Insere um rascunho editável.")
+        .accessibilityIdentifier("chat-reply-suggestion")
+        .help("Clique para inserir. Ao digitar o início do texto, Tab completa a sugestão. Esc para dispensar.")
+    }
+
     private var commandSuggestions: some View {
         VStack(alignment: .leading, spacing: 6) {
+            let selectedID = selectedCommand?.id
             ForEach(matchingCommands) { command in
+                let selected = command.id == selectedID
                 Button {
-                    session.updateDraft("/\(command.name) ")
+                    guard matchingCommands.contains(where: { $0.id == command.id }) else { return }
+                    composerInput.accept("/\(command.name) ", extending: session.draft)
                 } label: {
                     HStack {
                         Text("/\(command.name)").fontWeight(.medium)
                         Text(command.description).foregroundStyle(AppTypography.secondaryText).lineLimit(2)
+                        if selected {
+                            Text("Tab").foregroundStyle(AppTypography.secondaryText)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("/\(command.name)")
+                .accessibilityHint(command.description)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("chat-command-\(command.name)")
             }
         }
@@ -326,8 +475,17 @@ struct ChatConversationView: View {
 
     private func permissionCard(_ request: ConversationViewModel.PermissionRequest) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Permitir esta ação?", systemImage: "shield")
-                .font(AppTypography.itemTitle)
+            HStack {
+                Label("Permitir esta ação?", systemImage: "shield")
+                    .font(AppTypography.itemTitle)
+                    .accessibilityAddTraits(.isHeader)
+                if session.permissions.count > 1 {
+                    Spacer()
+                    Text("\(session.permissions.count) solicitações pendentes")
+                        .font(AppTypography.metadata)
+                        .foregroundStyle(AppTypography.secondaryText)
+                }
+            }
             Text(request.toolCall.title ?? request.toolCall.id)
                 .font(AppTypography.detail)
                 .textSelection(.enabled)
@@ -354,11 +512,22 @@ struct ChatConversationView: View {
 
     @ViewBuilder
     private func permissionOptions(_ request: ConversationViewModel.PermissionRequest) -> some View {
-        ForEach(request.options) { option in
+        let broaderKinds = ["allow_always", "reject_always"]
+        let broader = request.options.filter { broaderKinds.contains($0.kind) }
+        ForEach(request.options.filter { !broaderKinds.contains($0.kind) }) { option in
             Button(option.name) { session.answer(request, option: option) }
                 .accessibilityIdentifier("chat-permission-\(option.kind)")
         }
-        Button("Dispensar") { session.answer(request, option: nil) }
+        if !broader.isEmpty {
+            Menu("Pedidos futuros…") {
+                ForEach(broader) { option in
+                    Button(option.name) { session.answer(request, option: option) }
+                        .accessibilityIdentifier("chat-permission-\(option.kind)")
+                }
+            }
+            .help("Responde a este pedido. O agente pode aplicar a mesma decisão a pedidos futuros.")
+        }
+        Button("Cancelar pedido") { session.answer(request, option: nil) }
     }
 
     private var transcript: some View {

@@ -17,6 +17,29 @@ type Intent struct {
 	Operation string `json:"operation"`
 }
 
+const (
+	resumeConstructionOperation = "resume-construction"
+	PrepareQuestionsOperation   = "prepare-questions"
+)
+
+func SaveAnswers(ctx context.Context, workspace string, submission workflow.QuestionSubmission) (workflow.QuestionBatch, error) {
+	store, err := Open(workspace)
+	if err != nil {
+		return workflow.QuestionBatch{}, err
+	}
+	defer store.Close()
+	release, err := store.Lease(ctx)
+	if err != nil {
+		return workflow.QuestionBatch{}, err
+	}
+	defer release()
+	return workflow.SaveProjectAnswers(store.root, submission)
+}
+
+func (store *Store) PublishPreparedQuestions(planningPath, revision string) error {
+	return workflow.PublishQuestionDocument(store.root, planningPath, revision)
+}
+
 func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *Intent, text string) error {
 	state, err := workflow.ProjectState(store.root)
 	if err != nil {
@@ -40,6 +63,20 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	} else if construction {
 		return errors.New("a autorização de Construction perdeu a validade. Revise os artefatos")
 	}
+	if intent != nil && intent.Operation == resumeConstructionOperation {
+		if !construction || intent.Gate != "construction" || intent.ID == "" || progress.Boundary == nil ||
+			intent.Revision != progress.Boundary.Revision || state.Gate != "" || state.GateIssue != "" {
+			return errors.New("o andamento de Construction mudou. Confira a decisão atual antes de retomar")
+		}
+		return nil
+	}
+	if intent != nil && intent.Operation == PrepareQuestionsOperation {
+		if construction || intent.Gate != "questions" || state.Gate != "questions" || intent.ID == "" ||
+			state.QuestionRecoveryRevision == "" || intent.Revision != state.QuestionRecoveryRevision {
+			return errors.New("a etapa de perguntas mudou. Atualize o andamento para conferir o documento atual")
+		}
+		return nil
+	}
 	if state.Gate == "" && intent == nil {
 		return nil
 	}
@@ -54,6 +91,9 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	case "approve", "adjust":
 		if intent.Gate == "questions" {
 			return errors.New("o gate atual exige respostas")
+		}
+		if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "adjust" {
+			return errors.New("ajuste o plano antes de autorizar sua execução")
 		}
 	default:
 		return errors.New("decisão de etapa desconhecida")
@@ -79,6 +119,9 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 		if status == "accepted" {
 			return errors.New("a decisão já foi confirmada")
 		}
+		if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "approve" {
+			return errors.New("o envio da aprovação deste plano já foi iniciado. Confira a auditoria e o andamento")
+		}
 		return nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -102,7 +145,7 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 }
 
 func (store *Store) ConfirmTurn(intent *Intent) error {
-	if intent == nil {
+	if intent == nil || intent.Operation == resumeConstructionOperation || intent.Operation == PrepareQuestionsOperation {
 		return nil
 	}
 	state, err := workflow.ProjectState(store.root)

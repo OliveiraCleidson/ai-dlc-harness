@@ -49,6 +49,8 @@ const (
 	RequirementsPath  = "aidlc-docs/inception/requirements/requirements.md"
 	AuditPath         = "aidlc-docs/audit.md"
 	ExecutionPlanPath = "aidlc-docs/inception/plans/execution-plan.md"
+	StoryPlanPath     = "aidlc-docs/inception/plans/story-generation-plan.md"
+	DesignPlanPath    = "aidlc-docs/inception/plans/application-design-plan.md"
 	UnitsPath         = "aidlc-docs/inception/application-design/unit-of-work.md"
 	UnitsPlanPath     = "aidlc-docs/inception/plans/unit-of-work-plan.md"
 )
@@ -68,6 +70,8 @@ func projectArtifacts(root *os.Root) []Artifact {
 		{RequirementsPath, "Requisitos", "Análise de requisitos"},
 		{"aidlc-docs/inception/user-stories/stories.md", "Histórias de usuário", "Planejamento"},
 		{ExecutionPlanPath, "Plano do workflow", "Planejamento"},
+		{StoryPlanPath, "Plano de histórias de usuário", "Planejamento"},
+		{DesignPlanPath, "Plano de design da aplicação", "Planejamento"},
 		{UnitsPath, "Unidades de trabalho", "Planejamento"},
 		{UnitsPlanPath, "Plano de divisão em unidades", "Planejamento"},
 		{stateSource, "Estado do AI-DLC", "Andamento"},

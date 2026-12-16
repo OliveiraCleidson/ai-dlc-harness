@@ -13,11 +13,14 @@ struct ProjectWorkspace: View {
     let onConfigure: () -> Void
     let onFreeChat: () -> Void
 
+    @Environment(\.appearsActive) private var appearsActive
     @State private var creatingProjectSheet = false
     @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
     @AppStorage("workspace.artifactsSidebarWidth") private var artifactsWidth = 320.0
     @State private var documentsVisible = false
+    @State private var artifactSearchRequest: ArtifactSearchRequest?
     @State private var phasesVisible = false
+    @State private var seenProjectTurn: UUID?
 
     private var legacyEntry: Bool { model.legacyEntry }
     private var canChangeProject: Bool { model.canChangeProject }
@@ -50,10 +53,16 @@ struct ProjectWorkspace: View {
                         Menu {
                             if legacyEntry { Button("Chat livre", action: onFreeChat) }
                             ForEach(projects) { project in
-                                Button(project.name) { model.select(project) }
+                                Button { model.select(project) } label: {
+                                    if selected == project {
+                                        Label(project.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(project.name)
+                                    }
+                                }
                             }
                         } label: {
-                            Label(selected?.name ?? "Projetos", systemImage: "sidebar.left")
+                            Label("Projetos", systemImage: "sidebar.left")
                         }
                         .disabled(!canChangeProject)
                         Spacer()
@@ -86,6 +95,10 @@ struct ProjectWorkspace: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.state.registrationError ?? "")
+        }
+        .onChange(of: selected?.id) { _ in artifactSearchRequest = nil }
+        .onChange(of: documentsVisible) { visible in
+            if !visible { artifactSearchRequest = nil }
         }
     }
 
@@ -216,6 +229,7 @@ struct ProjectWorkspace: View {
     @ViewBuilder
     private func detail(width: Double) -> some View {
         let compact = width < WorkspacePanelLimits.contentMinimum + WorkspacePanelLimits.right.lowerBound + WorkspacePanelLimits.divider
+        let showsMain = tabs.active(in: scope).id == .main && (!compact || !documentsVisible || selected == nil)
         VStack(spacing: 0) {
             if let selected {
                 projectHeader(selected, compact: compact)
@@ -245,7 +259,7 @@ struct ProjectWorkspace: View {
                     }
                     ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
                                          revision: model.state.documentRevisions[selected.id, default: 0],
-                                         treeState: model.fileTree, openFile: { path, fixed in
+                                         treeState: model.fileTree, searchRequest: $artifactSearchRequest, openFile: { path, fixed in
                         tabs.openFile(path, in: .project(selected.id), fixed: fixed)
                         if compact { documentsVisible = false }
                     }, openReport: { path in
@@ -257,6 +271,57 @@ struct ProjectWorkspace: View {
                 }
             }
         }
+        .focusedSceneValue(\.workspaceMenu, workspaceMenu(compact: compact))
+        .onAppear {
+            if showsMain { seenProjectTurn = session.completedTurn?.id }
+        }
+        .onChange(of: showsMain) { visible in
+            if visible { seenProjectTurn = session.completedTurn?.id }
+        }
+        .onChange(of: session.completedTurn?.id) { id in
+            if showsMain { seenProjectTurn = id }
+            else if let turn = session.completedTurn, !turn.failed, !turn.cancelled {
+                announceProjectActivity("A resposta do AI-DLC está pronta.")
+            }
+        }
+        .onChange(of: session.permissions.first?.id) { _ in
+            if !showsMain, let request = session.permissions.first {
+                announceProjectActivity("Permissão solicitada: \(request.toolCall.title ?? "ação do agente")", priority: .high)
+            }
+        }
+    }
+
+    private func workspaceMenu(compact: Bool) -> WorkspaceMenuActions? {
+        guard !creatingProjectSheet, model.importFlow == nil, model.state.registrationError == nil else { return nil }
+        let canSearch = selected.map { progress[$0.id]?.artifacts?.isEmpty == false } ?? false
+        return WorkspaceMenuActions(
+            showMainTab: {
+                showMainTab(compact: compact)
+            },
+            canToggleArtifacts: selected != nil,
+            toggleArtifacts: { if selected != nil { documentsVisible.toggle() } },
+            canSearchArtifacts: canSearch,
+            searchArtifacts: {
+                guard let selected, progress[selected.id]?.artifacts?.isEmpty == false else { return }
+                model.fileTree.browse(false, project: selected.id)
+                documentsVisible = true
+                artifactSearchRequest = ArtifactSearchRequest(projectID: selected.id)
+            },
+            canMoveTab: tabs.tabs(in: scope).count > 1,
+            moveTab: { offset in
+                if compact { documentsVisible = false }
+                tabs.moveSelection(by: offset, in: scope)
+            },
+            openBrowser: {
+                if compact { documentsVisible = false }
+                tabs.openBrowser(in: scope)
+            }
+        )
+    }
+
+    private func showMainTab(compact: Bool) {
+        if compact { documentsVisible = false }
+        tabs.select(.main, in: scope)
     }
 
     @ViewBuilder
@@ -309,9 +374,9 @@ struct ProjectWorkspace: View {
                         tabs.openReport(document.path, in: .project(selected.id))
                     }, onOpenSource: {}, onLink: {
                         tabs.openFile($0, in: .project(selected.id))
-                    }, onPresented: visualPresentation(document.path, project: selected),
-                                          artifacts: visualArtifacts(document.path, project: selected))
-                    .id(progress[selected.id]?.visualReview?.revision)
+                    }, onPresented: reviewPresentation(document.path, project: selected),
+                                          artifacts: reviewArtifacts(document.path, project: selected))
+                    .id(reviewDocumentIdentity(document.path, project: selected))
                 }
             case .website(let browser):
                 WorkspaceBrowser(model: browser)
@@ -322,9 +387,9 @@ struct ProjectWorkspace: View {
                                           onMode: { _ in }, onOpenReport: {}, onOpenSource: {
                         tabs.openFile(path, in: .project(selected.id))
                     }, onLink: { tabs.openFile($0, in: .project(selected.id)) },
-                                          onPresented: visualPresentation(path, project: selected),
-                                          artifacts: visualArtifacts(path, project: selected))
-                    .id(progress[selected.id]?.visualReview?.revision)
+                                          onPresented: reviewPresentation(path, project: selected),
+                                          artifacts: reviewArtifacts(path, project: selected))
+                    .id(reviewDocumentIdentity(path, project: selected))
                 }
             }
         }
@@ -336,17 +401,28 @@ struct ProjectWorkspace: View {
         let tab: WorkspaceTabs.ID
     }
 
-    private func visualPresentation(_ path: String, project: ChatHistoryStore.Project) -> (() -> Void)? {
-        guard let gate = progress[project.id]?.decision, gate.isDesign,
-              let visual = gate.visual, visual.paths.contains(path), let revision = gate.revision else { return nil }
+    private func reviewPresentation(_ path: String, project: ChatHistoryStore.Project) -> (() -> Void)? {
+        guard let item = progress[project.id], let gate = item.decision, gate.reviewPaths.contains(path),
+              let revision = gate.revision, !gate.isConstructionPlan || item.gateDocumentDigest != nil else { return nil }
         return {
             guard selected?.id == project.id, progress[project.id]?.gateRevision == revision else { return }
-            model.decision?.markDesignViewed(path, revision: revision)
+            if gate.isConstructionPlan && progress[project.id]?.gateDocumentDigest != item.gateDocumentDigest { return }
+            model.decision?.markReviewDocumentViewed(path, revision: revision)
         }
     }
 
-    private func visualArtifacts(_ path: String, project: ChatHistoryStore.Project) -> [String: String]? {
-        guard let review = progress[project.id]?.visualReview, review.paths.contains(path) else { return nil }
+    private func reviewDocumentIdentity(_ path: String, project: ChatHistoryStore.Project) -> String? {
+        guard let item = progress[project.id] else { return nil }
+        if item.decision?.isConstructionPlan == true, item.gateDocument == path { return item.gateRevision }
+        return item.visualReview?.revision
+    }
+
+    private func reviewArtifacts(_ path: String, project: ChatHistoryStore.Project) -> [String: String]? {
+        guard let item = progress[project.id] else { return nil }
+        if item.decision?.isConstructionPlan == true, item.gateDocument == path, let digest = item.gateDocumentDigest {
+            return [path: digest]
+        }
+        guard let review = item.visualReview, review.paths.contains(path) else { return nil }
         return review.files
     }
 
@@ -377,6 +453,17 @@ struct ProjectWorkspace: View {
             } else {
                 VStack(spacing: 0) {
                     if coordinator, !legacyEntry { reviewPanel(project, item: item) }
+                    if coordinator, !legacyEntry, item.unresolvedConstructionReview {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Identifique a revisão de Construction", systemImage: "doc.text.magnifyingglass")
+                                .font(AppTypography.label)
+                            constructionStateHelp(project, item: item)
+                        }
+                        .font(AppTypography.detail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(.primary.opacity(0.055))
+                    }
                     if coordinator, !legacyEntry, item.boundary?.mode == .construction, item.phaseOutcomes?["operations"] == "complete" {
                         Button("Encerrar com artefatos") { Task { await model.decideLifecycle(.exit, project: project) } }
                             .buttonStyle(.borderedProminent).padding(8)
@@ -403,13 +490,29 @@ struct ProjectWorkspace: View {
 
     @ViewBuilder private func lifecyclePanel(_ project: ChatHistoryStore.Project, item: ProjectProgress, compact: Bool = false) -> some View {
         let closed = item.boundary?.mode == .closed
+        let planPending = item.decision?.isConstructionPlan == true
+        let unresolved = item.unresolvedConstructionReview
+        let continuing = item.phase == "construction"
+        let symbol = if closed {
+            "checkmark.seal"
+        } else if planPending || unresolved {
+            "doc.text.magnifyingglass"
+        } else if continuing {
+            "hammer"
+        } else {
+            "flag.checkered"
+        }
         VStack(alignment: .leading, spacing: 16) {
-            Label(closed ? "Encerrado com artefatos" : "Inception concluída",
-                  systemImage: closed ? "checkmark.seal" : "flag.checkered")
+            Label(closed ? "Encerrado com artefatos" : planPending ? "Plano de Construction aguarda revisão" :
+                  unresolved ? "Identifique a revisão de Construction" : continuing ? "Construction em andamento" : "Inception concluída",
+                  systemImage: symbol)
                 .font(AppTypography.sectionTitle)
                 .accessibilityAddTraits(.isHeader)
             Text(closed
                  ? "O resumo da entrega reúne os artefatos revisados e o ponto de retomada do projeto."
+                 : planPending ? (item.gateIssue ?? "Abra o plano desta unidade para revisar. A autorização abre a sessão do agente. A implementação depende da sua aprovação do plano.")
+                 : unresolved ? "Abra o estado para conferir a etapa ou autorize a sessão para pedir orientação ao agente."
+                 : continuing ? "Confira o andamento antes de autorizar a retomada da implementação."
                  : "Revise os artefatos do projeto e escolha encerrar aqui ou autorizar a implementação.")
                 .font(AppTypography.body)
                 .foregroundStyle(AppTypography.secondaryText)
@@ -419,9 +522,20 @@ struct ProjectWorkspace: View {
                     .font(AppTypography.metadata)
                     .foregroundStyle(.secondary)
             }
+            if !closed, unresolved {
+                constructionStateHelp(project, item: item)
+            } else if !closed, planPending {
+                if let path = item.gateDocument {
+                    Button("Abrir plano da unidade", systemImage: "doc.text") { tabs.openFile(path, in: .project(project.id)) }
+                } else {
+                    Button("Abrir estado do AI-DLC", systemImage: "doc.text") {
+                        tabs.openFile("aidlc-docs/aidlc-state.md", in: .project(project.id))
+                    }
+                }
+            }
             ViewThatFits(in: .horizontal) {
-                HStack { lifecycleActions(project, closed: closed) }
-                VStack(alignment: .leading) { lifecycleActions(project, closed: closed) }
+                HStack { lifecycleActions(project, closed: closed, item: item) }
+                VStack(alignment: .leading) { lifecycleActions(project, closed: closed, item: item) }
             }
             .disabled(loading.contains(project.id) || session.status == .waiting)
         }
@@ -430,7 +544,17 @@ struct ProjectWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
     }
 
-    @ViewBuilder private func lifecycleActions(_ project: ChatHistoryStore.Project, closed: Bool) -> some View {
+    @ViewBuilder private func constructionStateHelp(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
+        if let issue = item.gateIssue {
+            Text(issue).foregroundStyle(AppTypography.secondaryText)
+        }
+        Button("Abrir estado do AI-DLC", systemImage: "doc.text") {
+            tabs.openFile("aidlc-docs/aidlc-state.md", in: .project(project.id))
+        }
+        .accessibilityIdentifier("construction-review-state")
+    }
+
+    @ViewBuilder private func lifecycleActions(_ project: ChatHistoryStore.Project, closed: Bool, item: ProjectProgress) -> some View {
         if closed {
             Button("Abrir resumo da entrega", systemImage: "doc.text") {
                 tabs.openFile("aidlc-docs/handoff.md", in: .project(project.id))
@@ -440,7 +564,10 @@ struct ProjectWorkspace: View {
         } else {
             Button("Encerrar com artefatos") { Task { await model.decideLifecycle(.exit, project: project) } }
                 .buttonStyle(.borderedProminent)
-            Button("Iniciar Construction") { Task { await model.decideLifecycle(.authorize, project: project) } }
+            Button(item.phase == "construction" ? "Autorizar sessão de Construction" : "Iniciar Construction") {
+                Task { await model.decideLifecycle(.authorize, project: project) }
+            }
+            .disabled(item.decision?.isConstructionPlan == true && item.gateRevision == nil)
         }
     }
 
@@ -541,6 +668,7 @@ struct ProjectWorkspace: View {
                     Button(documentsVisible && compact ? "Voltar ao fluxo" : "Artefatos", systemImage: "sidebar.right") {
                         documentsVisible.toggle()
                     }
+                    .help("Mostrar ou ocultar artefatos (⌥⌘2)")
                     .accessibilityIdentifier("project-documents-toggle")
                 }
                 if let item = progress[project.id], item.installed, legacyEntry {
@@ -571,9 +699,26 @@ struct ProjectWorkspace: View {
                 }
                 let next = item.gate == "questions" ? "Aguardando respostas" : item.gate == "review" ? "Revisar requisitos" :
                     item.gate == "design" ? "Revisar design" : item.status
-                Text([item.title, item.stage, legacyEntry ? item.status : next].compactMap { $0 }.joined(separator: " · "))
-                    .font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                let activity = session.target?.project?.project.id == project.id ? backgroundActivity : nil
+                let status = Text([item.title, item.stage, legacyEntry ? item.status : next].compactMap { $0 }.joined(separator: " · "))
+                    .foregroundStyle(AppTypography.secondaryText)
+                if !legacyEntry, item.boundary?.mode != .closed, activity != nil || item.decision != nil,
+                   tabs.active(in: scope).id != .main || (compact && documentsVisible) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            status.fixedSize()
+                            Spacer(minLength: 0)
+                            projectReturnAction(activity: activity, gate: item.decision, compact: compact).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            status.fixedSize(horizontal: false, vertical: true)
+                            projectReturnAction(activity: activity, gate: item.decision, compact: compact)
+                        }
+                    }
+                    .font(AppTypography.detail)
+                } else {
+                    status.font(AppTypography.detail).fixedSize(horizontal: false, vertical: true)
+                }
                 if item.installed, item.visualSkillsAvailable != true, !legacyEntry {
                     Button("Atualizar skills do AI-DLC") { Task { await model.refresh(project, prepare: true) } }
                         .buttonStyle(.link)
@@ -589,10 +734,51 @@ struct ProjectWorkspace: View {
         .padding(12)
     }
 
+    @ViewBuilder
+    private func projectReturnAction(activity: (title: String, icon: String)?, gate: WorkflowDecision.Gate?, compact: Bool) -> some View {
+        if let activity {
+            Button { showMainTab(compact: compact) } label: {
+                Label(activity.title, systemImage: activity.icon)
+            }
+            .buttonStyle(.link)
+            .help("Voltar à conversa (⌘1)")
+            .accessibilityIdentifier("workspace-active-session")
+        } else if let gate {
+            Button(gate.kind == "questions" ? "Voltar às perguntas" : "Voltar à revisão") {
+                showMainTab(compact: compact)
+            }
+            .buttonStyle(.link)
+            .help(gate.title)
+            .accessibilityIdentifier("workspace-pending-decision")
+        }
+    }
+
+    private var backgroundActivity: (title: String, icon: String)? {
+        if session.stopping { return ("Interrompendo resposta…", "stop.circle") }
+        if !session.permissions.isEmpty { return ("Permissão pendente", "shield") }
+        switch session.status {
+        case .opening: return ("Conectando agente…", "bolt.horizontal")
+        case .waiting: return ("Resposta em andamento", "ellipsis.bubble")
+        case .closed: return ("Sessão desconectada", "bolt.slash")
+        case .ready:
+            guard let turn = session.completedTurn, turn.id != seenProjectTurn else { return nil }
+            if turn.failed { return ("Erro na resposta", "exclamationmark.bubble") }
+            if turn.cancelled { return ("Resposta interrompida", "stop.circle") }
+            return ("Resposta pronta", "bubble.left")
+        }
+    }
+
+    private func announceProjectActivity(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        guard appearsActive, let selected, selected.id == session.target?.project?.project.id,
+              NSWorkspace.shared.isVoiceOverEnabled, let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: priority.rawValue])
+    }
+
     private func phaseSteps(_ item: ProjectProgress) -> some View {
         ForEach(["preparation", "inception", "construction", "operations"], id: \.self) { phase in
             let title = phase == "preparation" ? "Preparação" : phase.capitalized
-            let active = phase == item.phase
+            let active = phase == item.phase && item.boundary?.mode != .closed
             let complete = (phase == "preparation" && item.vision && item.environment) || item.phaseOutcomes?[phase] == "complete"
             let skipped = item.phaseOutcomes?[phase] == "skipped"
             let symbol = active ? "largecircle.fill.circle" : skipped ? "minus.circle" : complete ? "checkmark.circle.fill" : "circle"
@@ -677,6 +863,14 @@ private struct ProjectWorkflowChat: View {
                 Button(actionTitle, action: start)
                     .buttonStyle(.borderedProminent).padding(8)
                     .disabled(conversation.status != .ready || refreshing || hasError)
+            } else if !coordinator && !legacy {
+                Label("Consulta ao projeto", systemImage: "eye")
+                    .font(AppTypography.metadata)
+                    .foregroundStyle(AppTypography.secondaryText)
+                    .help("Use a aba AI-DLC para executar o fluxo e registrar decisões.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 5)
             }
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,

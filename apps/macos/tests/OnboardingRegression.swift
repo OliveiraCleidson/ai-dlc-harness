@@ -101,6 +101,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             "--env", "AIDLC_TEST_LEGACY_ENTRY=\(workflow ? 0 : 1)",
             "--env", "AIDLC_PREVIEW_ONBOARDING=\(identityAudit ? 1 : 0)",
             "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
+            "--env", "AIDLC_TEST_IMPORT_REVIEW=\(importProject ? 1 : 0)",
             "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
             "--env", "AIDLC_TEST_VISUAL_REVIEW=\(workspaceShell ? 1 : 0)",
             "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)",
@@ -147,9 +148,21 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
     func resize(_ window: AXUIElement, to target: CGSize) throws {
         var requested = target
-        guard let size = AXValueCreate(.cgSize, &requested),
-              AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, size) == .success else {
-            throw RegressionFailure(message: "Não foi possível redimensionar a janela de teste.")
+        guard let size = AXValueCreate(.cgSize, &requested) else {
+            throw RegressionFailure(message: "Tamanho inválido para a janela de teste.")
+        }
+        var result: AXError = .failure
+        do {
+            _ = try wait("redimensionamento para \(target)", seconds: 3) {
+                let current = attribute(element, kAXFocusedWindowAttribute).flatMap {
+                    CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
+                }
+                let focusedWindow = current.flatMap { attribute($0, kAXRoleAttribute) as? String == kAXWindowRole ? $0 : nil }
+                result = AXUIElementSetAttributeValue(focusedWindow ?? window, kAXSizeAttribute as CFString, size)
+                return result == .success ? true : nil
+            }
+        } catch {
+            throw RegressionFailure(message: "Não foi possível redimensionar para \(target) (AX \(result.rawValue)).")
         }
     }
 
@@ -203,13 +216,21 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
     }
 
-    func pressReturn(shift: Bool = false) {
+    func pressKey(_ key: CGKeyCode, modifiers: CGEventFlags = []) {
+        if modifiers.contains(.maskCommand), NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+            _ = app.activate()
+            _ = try? wait("aplicativo ativo antes do atalho", seconds: 2) {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier ? true : nil
+            }
+        }
         for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)
-            if shift { event?.flags = .maskShift }
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+            event?.flags = modifiers
             event?.postToPid(app.processIdentifier)
         }
     }
+
+    func pressReturn(shift: Bool = false) { pressKey(36, modifiers: shift ? .maskShift : []) }
 
     func openProjectForm(_ name: String) throws {
         try press("Iniciar projeto", didAct: { locate("new-project-name") != nil })
@@ -242,14 +263,20 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let source = docs.appendingPathComponent("aidlc-state.md")
         let audit = docs.appendingPathComponent("audit.md")
         let oldAudit = "# Auditoria\n\nDecisão original.\n"
+        let historicalStage = "Construction · Code Generation (Part 1: Planning) · Plano da U3 aguardando aprovação"
         let oldState = """
         # AI-DLC State Tracking
 
         ## Current Status
         - **Lifecycle Phase**: CONSTRUCTION
-        - **Current Stage**: Build and Test
-        - **Status**: Ready to proceed
+        - **Current Unit**: U3 Pedidos
+        - **Current Stage**: Code Generation (Part 1: Planning)
+        - **Status**: Plano da U3 aguardando aprovação
         """
+        let plans = docs.appendingPathComponent("construction/plans", isDirectory: true)
+        try FileManager.default.createDirectory(at: plans, withIntermediateDirectories: true)
+        try "# Plano original da U3\n".write(to: plans.appendingPathComponent("u3-pedidos-code-generation-plan.md"),
+                                              atomically: true, encoding: .utf8)
         try oldState.write(to: source, atomically: true, encoding: .utf8)
         try oldAudit.write(to: audit, atomically: true, encoding: .utf8)
         try "# Visão original".write(to: folder.appendingPathComponent("vision.md"), atomically: true, encoding: .utf8)
@@ -313,7 +340,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         try press("Importar e adaptar")
         _ = try wait("projeto adotado na etapa histórica") {
-            locate("project-import-folder") == nil ? locate("Construction · Build and Test · Ready to proceed") : nil
+            locate("project-import-folder") == nil ? locate(historicalStage) : nil
         }
         let branch = try git("branch", "--show-current")
         guard branch == confirmedBranch,
@@ -327,17 +354,173 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         app = try launch(onboarding: false, excluding: existing.union([previousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("etapa histórica preservada após relançar") { locate("Construction · Build and Test · Ready to proceed") }
+        _ = try wait("etapa histórica preservada após relançar") { locate(historicalStage) }
         try chooseExistingFolder()
         _ = try wait("prévia reconhece projeto compatível") { locate("Projeto compatível com o AI-DLC") }
         try press("project-import-open", didAct: { locate("project-import-folder") == nil })
         _ = try wait("projeto compatível aberto") {
-            locate("project-import-folder") == nil ? locate("Construction · Build and Test · Ready to proceed") : nil
+            locate("project-import-folder") == nil ? locate(historicalStage) : nil
+        }
+        _ = try wait("a abertura da sessão apresenta a aprovação separada") {
+            locate("Abra o plano desta unidade para revisar. A autorização abre a sessão do agente. A implementação depende da sua aprovação do plano.")
         }
         guard try sqlite("SELECT count(*) FROM projects;") == "1" else {
             throw RegressionFailure(message: "Reabrir um projeto compatível duplicou o cadastro.")
         }
-        print("Importação macOS: inspeção, cancelamento, branch confirmada, retomada e reabertura de pasta compatível.")
+        let ambiguousState = oldState.replacingOccurrences(of: "Code Generation (Part 1: Planning)", with: "Code Generation")
+            .replacingOccurrences(of: "Plano da U3 aguardando aprovação", with: "Awaiting approval")
+        try ambiguousState.write(to: source, atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        _ = try wait("estado ambíguo oferece caminho de recuperação") { locate("construction-review-state") }
+        try press("Autorizar sessão de Construction")
+        _ = try wait("conversa autorizada para esclarecer a revisão") { locate("chat-composer") }
+        _ = try wait("sessão pronta para receber orientação") { locate("Sessão ACP aberta") }
+        guard try sqlite("SELECT count(*) FROM chats;") == "0", locate("Aprovar plano e continuar") == nil else {
+            throw RegressionFailure(message: "O estado ambíguo enviou uma mensagem ou habilitou a aprovação.")
+        }
+        let ambiguousPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([ambiguousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("estado ambíguo continua recuperável ao relançar") { locate("construction-review-state") }
+        _ = try wait("sessão autorizada reabre para instrução explícita") { locate("Sessão ACP aberta") }
+        guard locate("chat-composer") != nil, try sqlite("SELECT count(*) FROM chats;") == "0" else {
+            throw RegressionFailure(message: "A retomada perdeu a conversa ou iniciou um turno automático.")
+        }
+        try oldState.write(to: source, atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        _ = try wait("revisão aparece quando o estado identifica o plano") { locate("Revisar plano de geração de código") }
+        guard let approve = locate("Aprovar plano e continuar"),
+              attribute(approve, kAXEnabledAttribute) as? Bool == false else {
+            throw RegressionFailure(message: "A aprovação da unidade ficou disponível antes de abrir o plano.")
+        }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        try press("project-document-vision.md")
+        _ = try wait("visão aberta no shell") { locate("Visão original") }
+        pressKey(18, modifiers: .maskCommand)
+        let unrelatedApproval = try wait("aprovação volta ao formulário de revisão") { locate("Aprovar plano e continuar") }
+        guard attribute(unrelatedApproval, kAXEnabledAttribute) as? Bool == false else {
+            throw RegressionFailure(message: "Um documento fora do plano habilitou a aprovação da unidade.")
+        }
+        if locate("artifact-filter") != nil {
+            pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+            _ = try wait("painel fechado antes da busca") { locate("artifact-filter") == nil ? true : nil }
+        }
+        pressKey(3, modifiers: [.maskShift, .maskCommand])
+        let planItem = "project-document-aidlc-docs/construction/plans/u3-pedidos-code-generation-plan.md"
+        _ = try wait("grupo de Construction no painel de artefatos") { locate(planItem) }
+        guard locate("Atualizar arquivos") == nil else {
+            throw RegressionFailure(message: "O painel mostrou a ação de atualizar arquivos na busca de artefatos.")
+        }
+        func isArtifactSearchFocused() -> Bool {
+            guard let focused = attribute(element, kAXFocusedUIElementAttribute),
+                  CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+            return attribute(focused as! AXUIElement, kAXIdentifierAttribute) as? String == "artifact-filter"
+        }
+        _ = try wait("foco no campo de busca") { isArtifactSearchFocused() ? true : nil }
+        pressKey(5)
+        _ = try wait("atalho abre painel e coloca a digitação na busca") {
+            locate("artifact-filter").flatMap { attribute($0, kAXValueAttribute) as? String == "g" ? $0 : nil }
+        }
+        try enter("geracao de codigo", into: "artifact-filter")
+        _ = try wait("filtro mantém o plano e esconde a visão") {
+            locate("project-document-vision.md") == nil ? locate(planItem) : nil
+        }
+        pressReturn()
+        _ = try wait("plano correto aberto na prévia") { locate("Plano original da U3") }
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("aprovação disponível após visualizar o plano") {
+            locate("Aprovar plano e continuar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+        }
+        if locate("artifact-filter") != nil {
+            pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+            _ = try wait("painel de artefatos recolhido") { locate("artifact-filter") == nil ? true : nil }
+        }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("filtro do projeto preservado ao reabrir") {
+            locate("artifact-filter").flatMap { (attribute($0, kAXValueAttribute) as? String) == "geracao de codigo" ? $0 : nil }
+        }
+        try press("Arquivos")
+        _ = try wait("busca oculta no navegador de arquivos") { locate("artifact-filter") == nil ? true : nil }
+        _ = try wait("atualização de arquivos disponível no navegador") { locate("Atualizar arquivos") }
+        pressKey(3, modifiers: [.maskShift, .maskCommand])
+        _ = try wait("atalho volta aos artefatos sem perder o filtro") {
+            locate("artifact-filter").flatMap { attribute($0, kAXValueAttribute) as? String == "geracao de codigo" ? $0 : nil }
+        }
+        _ = try wait("foco volta de Arquivos à busca") { isArtifactSearchFocused() ? true : nil }
+        let importWindow = try wait("janela do projeto importado") { windows().first }
+        try resize(importWindow, to: CGSize(width: 510, height: 640))
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("painel fecha no modo compacto") { locate("artifact-filter") == nil ? true : nil }
+        pressKey(3, modifiers: [.maskShift, .maskCommand])
+        _ = try wait("busca com foco no modo compacto") { isArtifactSearchFocused() ? true : nil }
+        pressKey(0, modifiers: .maskCommand)
+        pressKey(9)
+        _ = try wait("digitação chega ao filtro no modo compacto") {
+            locate("artifact-filter").flatMap { attribute($0, kAXValueAttribute) as? String == "v" ? $0 : nil }
+        }
+        pressKey(18, modifiers: .maskCommand)
+        try resize(importWindow, to: CGSize(width: 1200, height: 710))
+        _ = try wait("voltar à decisão do plano") { locate("Aprovar plano e continuar") }
+        let starts = try sqlite("""
+            SELECT count(*) FROM chats
+            WHERE instr(CAST(transcript AS TEXT), 'Inicie a fase Construction') > 0
+               OR instr(CAST(transcript AS TEXT), 'Retome a fase Construction') > 0;
+            """)
+        guard starts == "0",
+              try String(contentsOf: source, encoding: .utf8) == oldState else {
+            throw RegressionFailure(message: "Autorizar a sessão iniciou Construction antes da aprovação do plano.")
+        }
+        let sends = probe.appendingPathComponent("construction-plan-sends")
+        let plan = plans.appendingPathComponent("u3-pedidos-code-generation-plan.md")
+        let reviewed = try Data(contentsOf: plan)
+        try "# Plano alterado enquanto a revisão estava aberta\n".write(to: plan, atomically: true, encoding: .utf8)
+        try press("Aprovar plano e continuar")
+        _ = try wait("aprovação com conteúdo antigo pede atualizar a revisão") {
+            locate("O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
+        }
+        guard !FileManager.default.fileExists(atPath: sends.path), try String(contentsOf: audit, encoding: .utf8) == oldAudit else {
+            throw RegressionFailure(message: "O agente recebeu a aprovação de outra versão do plano.")
+        }
+        try reviewed.write(to: plan, options: .atomic)
+        try press("Atualizar andamento")
+        try press("Aprovar plano e continuar")
+        _ = try wait("aprovação incerta encaminha à auditoria") { locate("construction-approval-started") }
+        guard locate("Confirmar envio da aprovação") == nil,
+              try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == 1,
+              try String(contentsOf: audit, encoding: .utf8) == oldAudit else {
+            throw RegressionFailure(message: "A desconexão confirmou a aprovação ou ofereceu repetir a mesma revisão.")
+        }
+        try press("Abrir auditoria")
+        _ = try wait("auditoria abre no shell") { locate("project-document-preview") }
+        try press("workspace-tab-main")
+        try press("Retomar")
+        try "# Plano ajustado da U3\n".write(to: plans.appendingPathComponent("u3-pedidos-code-generation-plan.md"),
+                                             atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        _ = try wait("nova revisão requer abrir o plano") {
+            locate("Aprovar plano e continuar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == false ? $0 : nil }
+        }
+        try press("Abrir plano da unidade")
+        _ = try wait("plano revisado abre na mesma aba do shell") { locate("Plano ajustado da U3") }
+        try press("workspace-tab-main")
+        try press("Aprovar plano e continuar")
+        _ = try wait("nova revisão aprovada") { locate("Plano ajustado aprovado.") }
+        _ = try wait("andamento da implementação atualizado") { locate("Construction · Build and Test · Ready to proceed") }
+        let approvedPlans = try String(contentsOf: sends, encoding: .utf8).split(separator: "\n")
+        guard approvedPlans.count == 2, Set(approvedPlans).count == 2 else {
+            throw RegressionFailure(message: "O agente não recebeu duas revisões distintas.")
+        }
+        let runningState = try String(contentsOf: source, encoding: .utf8)
+        try (runningState + "\n### Operations Phase\n- [x] Operations\n").write(to: source, atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        try press("Encerrar com artefatos")
+        try runningState.write(to: source, atomically: true, encoding: .utf8)
+        try press("Reabrir fluxo")
+        try press("Autorizar sessão de Construction")
+        _ = try wait("Construction em andamento retoma sem revisão pendente") { locate("Construction importada retomada.") }
+        print("Importação macOS: branch, retomada, revisão do plano, reação à queda, nova revisão e continuação sem gate.")
         return
     }
 
@@ -371,7 +554,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
         let window = try wait("janela do shell") { children(element, kAXWindowsAttribute).first }
         try resize(window, to: CGSize(width: 1200, height: 710))
-        try press("project-documents-toggle")
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("atalho do painel de artefatos") { locate("workspace-artifacts-divider") }
         func dragDivider(_ id: String, horizontally distance: CGFloat, to minimum: CGFloat) throws {
             let node = try wait(id) { locate(id) }
             guard let origin = position(of: id), let size = attribute(node, kAXSizeAttribute),
@@ -413,14 +597,33 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try dragDivider("workspace-artifacts-divider", horizontally: 150, to: 220)
 
         let html = "<!doctype html><meta charset=utf-8><h1>Relatório do shell</h1>"
+        let shellConversation = "Conversa com Kiro CLI: Confira a organização da pasta"
         try html.write(to: custom.appendingPathComponent("relatorio.html"), atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
         try press("Arquivos")
+        try press("Atualizar arquivos")
+        try enter("Confira a organização da pasta", into: "chat-composer")
+        pressReturn()
+        _ = try wait("turno ativo antes de abrir um artefato") { locate("Conferindo a pasta do projeto.") }
+        try press("project-document-relatorio.html", didAct: { locate("workspace-active-session") != nil })
+        _ = try wait("atividade visível ao ler um documento") { locate("workspace-active-session") }
+        try press("workspace-active-session", didAct: { locate("chat-composer") != nil })
+        _ = try wait("retorno à conversa em andamento") { locate("Conferindo a pasta do projeto.") }
+        try press("project-document-relatorio.html", didAct: { locate("workspace-active-session") != nil })
+        _ = try wait("documento aberto durante o turno") { locate("workspace-active-session") }
+        try Data().write(to: probe.appendingPathComponent("shell-turn-release"))
+        _ = try wait("shell sinaliza resposta pronta fora da conversa") { locate("Resposta pronta") }
+        try press("workspace-active-session", didAct: { locate("chat-composer") != nil })
+        _ = try wait("turno conclui sem sair do projeto") { locate("Conferência da pasta concluída.") }
         try press("project-document-relatorio.html", didAct: { locate("workspace-tab-file-relatorio.html") != nil })
         try press("Visualizar relatório", didAct: { locate("workspace-tab-report-relatorio.html") != nil })
         _ = try wait("HTML local na aba de navegador") { locate("Relatório do shell") }
-        try press("workspace-tab-main")
-        _ = try wait("conversa original do projeto") { locate("Conversa com Kiro CLI: Nova conversa") }
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("conversa original do projeto") { locate(shellConversation) }
+        pressKey(123, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("atalho anterior volta ao relatório") { locate("Relatório do shell") }
+        pressKey(124, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("atalho seguinte retorna à conversa") { locate(shellConversation) }
 
         try press("workspace-tab-more", didAct: { locate("Abrir navegador") != nil })
         try press("Abrir navegador", didAct: { locate("workspace-browser-address") != nil })
@@ -461,6 +664,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Codex", didAct: { locate("Sessão Codex aberta") != nil })
         _ = try wait("conversa Codex selecionada") { locate("Conversa com Codex: Nova conversa") }
         _ = try wait("sessão de agente da nova aba") { locate("Sessão Codex aberta") }
+        _ = try wait("papel de consulta da nova aba") { locate("Consulta ao projeto") }
         let workingDirectory = try String(contentsOf: probe.appendingPathComponent("codex-workspace"), encoding: .utf8)
         let resolved = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
         guard resolved != custom.resolvingSymlinksInPath().path, resolved.hasSuffix("/codex-consult/\(custom.lastPathComponent)") else {
@@ -469,10 +673,38 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try enter("CONTINUIDADE", into: "chat-composer")
         pressReturn()
         _ = try wait("resposta do Codex com o projeto aberto") { locate("CONTINUIDADE_AX_OK") }
-        try press("workspace-tab-main")
-        _ = try wait("AI-DLC preservado depois de abrir o Codex") { locate("Conversa com Kiro CLI: Nova conversa") }
+        try press("workspace-tab-main", didAct: { locate(shellConversation) != nil })
+        _ = try wait("AI-DLC preservado depois de abrir o Codex") { locate(shellConversation) }
         try press("Codex")
         _ = try wait("resposta preservada ao voltar para a aba Codex") { locate("CONTINUIDADE_AX_OK") }
+        for index in 1...5 {
+            pressKey(18, modifiers: .maskCommand)
+            _ = try wait("conversa principal antes de abrir aba \(index)") { locate("chat-composer") }
+            pressKey(11, modifiers: [.maskAlternate, .maskCommand])
+            _ = try wait("navegador na aba ativa \(index)") { locate("workspace-browser-address") }
+        }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        let narrowWindow = try wait("janela do shell antes de mudar a largura") { windows().first }
+        try resize(narrowWindow, to: CGSize(width: 570, height: 680))
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("aba principal volta à região visível") {
+            guard let tabOrigin = position(of: "workspace-tab-main"),
+                  let windowOrigin = attribute(narrowWindow, kAXPositionAttribute),
+                  CFGetTypeID(windowOrigin) == AXValueGetTypeID() else { return nil as CGPoint? }
+            var point = CGPoint.zero
+            guard AXValueGetValue(windowOrigin as! AXValue, .cgPoint, &point),
+                  tabOrigin.x >= point.x, tabOrigin.x < point.x + 570,
+                  locate("chat-composer") != nil else { return nil }
+            return tabOrigin
+        }
+        pressKey(0)
+        _ = try wait("atalho restaura o foco de entrada da conversa") {
+            locate("chat-composer").flatMap { node in
+                attribute(node, kAXValueAttribute) as? String == "a" ? node : nil
+            }
+        }
+        try enter("", into: "chat-composer")
+        try resize(try wait("janela do shell antes de restaurar a largura") { windows().first }, to: CGSize(width: 1200, height: 710))
         print("Shell: modal e slug, destino editável, arraste dos dois painéis, arquivo, navegação local e HTTP, Codex no projeto e agente indisponível.")
 
         let aidlc = custom.appendingPathComponent("aidlc-docs")
@@ -488,7 +720,6 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         - **Current Stage**: Workflow Planning
         - **Status**: Ready to proceed
         """.write(to: aidlc.appendingPathComponent("aidlc-state.md"), atomically: true, encoding: .utf8)
-        try press("workspace-tab-main")
         try press("Atualizar andamento")
         try press("Retomar etapa")
         _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
@@ -518,7 +749,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 try press("Ler documento")
             }
             _ = try wait("aba de arquivo") { locate("workspace-tab-file-\(diagram)") }
-            try press("workspace-tab-main")
+            try press("workspace-pending-decision", didAct: { locate("Abrir protótipo") != nil })
             try press("Abrir protótipo")
             _ = try wait("aba de protótipo") { locate("workspace-tab-report-\(prototype)") }
             _ = try wait("tela inicial do protótipo") { locate("Solicitações") }
@@ -538,7 +769,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 _ = AXUIElementPerformAction(back, kAXPressAction as CFString)
                 _ = try wait("volta à lista do protótipo") { locate("Solicitações") }
             }
-            try press("workspace-tab-main")
+            try press("workspace-pending-decision", didAct: { locate("Aprovar design") != nil })
             _ = try wait("ações da revisão visual após navegar no shell") {
                 locate("Aprovar design").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
             }
@@ -665,10 +896,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 }
                 Thread.sleep(forTimeInterval: 0.12)
             } while Date.now < deadline
-            throw RegressionFailure(message: "Kiro real não concluiu \(description).")
+            let status = locate("chat-session-status").flatMap { attribute($0, kAXValueAttribute) as? String }
+                ?? "status indisponível"
+            throw RegressionFailure(message: "Kiro real não concluiu \(description). Estado: \(status). Permissões atendidas: \(permits).")
         }
         try createFirstProject()
-        _ = try wait("sessão de preparação") { locate("Preparar projeto") }
+        try expectKiro("a abertura da sessão de preparação") { locate("Sessão ACP aberta") != nil }
         try enter("Teste em pasta descartável. Use as duas skills de preparação. Confirmo esta visão. Um time interno precisa de uma CLI que imprima uma saudação em português e termine com código 0. Devemos decidir explicitamente na Análise de Requisitos entre 'Olá' e 'Olá, mundo' e se haverá um argumento opcional. Confirme essas duas decisões como pendentes. Ambiente confirmado, Go e biblioteca padrão, sem rede e sem dependências externas. Grave vision.md e tech-env.md e pare.", into: "chat-composer")
         pressReturn()
         try expectKiro("a preparação") {
@@ -706,31 +939,161 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try createFirstProject()
         try press("Preparar projeto")
         _ = try wait("preparação concluída") { locate("Entradas criadas em meu-primeiro-projeto.") }
+        _ = try wait("sugestão após a resposta") { locate("chat-reply-suggestion") }
+        try enter("", into: "chat-composer")
+        pressKey(48)
+        Thread.sleep(forTimeInterval: 0.15)
+        guard let blankEditor = locate("chat-composer"),
+              (attribute(blankEditor, kAXValueAttribute) as? String ?? "").isEmpty else {
+            throw RegressionFailure(message: "Tab inseriu texto sem o usuário digitar um prefixo.")
+        }
+        try enter("qual", into: "chat-composer")
+        pressKey(124, modifiers: .maskCommand)
+        pressKey(48)
+        _ = try wait("Tab insere rascunho após a resposta") {
+            locate("chat-composer").flatMap {
+                attribute($0, kAXValueAttribute) as? String == "qual é o próximo passo para preparar este projeto?" ? $0 : nil
+            }
+        }
+        guard try sqlite("SELECT count(*) FROM chats WHERE instr(lower(CAST(transcript AS TEXT)), 'qual é o próximo passo para preparar este projeto?') > 0;") == "0" else {
+            throw RegressionFailure(message: "Aceitar a sugestão iniciou um turno.")
+        }
+        try enter("", into: "chat-composer")
         try press("Continuar AI-DLC")
         _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
         let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
         let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
         let questions = project.appendingPathComponent(questionPath)
         let before = try Data(contentsOf: questions)
+        try press("Próxima")
+        try press("workflow-option-X")
+        guard let incomplete = locate("Revisar respostas"),
+              attribute(incomplete, kAXEnabledAttribute) as? Bool == false else {
+            throw RegressionFailure(message: "O formulário aceitou uma resposta aberta em branco.")
+        }
+        try press("workflow-remaining")
+        _ = try wait("retorna à primeira pergunta pendente") { locate("Pergunta 1 de 2") }
         try press("workflow-option-A")
+        _ = try sqlite("""
+            UPDATE workflow_drafts SET payload=json_set(payload, '$.answers[' ||
+                (SELECT key FROM json_each(payload, '$.answers') WHERE json_extract(value, '$.id') = '1') ||
+                '].option', 'B') WHERE id LIKE 'questions:%';
+            """)
         try press("Próxima")
         try press("workflow-option-X")
         try enter("CSV diário", into: "workflow-other")
+        _ = try wait("as duas respostas de janelas diferentes permanecem no rascunho") {
+            (try? sqlite("""
+                SELECT json_extract(answer.value, '$.id') || '|' || json_extract(answer.value, '$.option') || '|' || json_extract(answer.value, '$.detail')
+                FROM workflow_drafts, json_each(payload, '$.answers') AS answer
+                WHERE workflow_drafts.id LIKE 'questions:%'
+                ORDER BY json_extract(answer.value, '$.id');
+                """)) == "1|B|\n2|X|CSV diário" ? true : nil
+        }
         try press("Voltar")
+        try press("workflow-option-A")
+        try press("Próxima")
+        func focusedProjectWindow() -> AXUIElement? {
+            guard let value = attribute(element, kAXFocusedWindowAttribute),
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        let firstWindow = try wait("janela original das perguntas") { focusedProjectWindow() }
+        pressKey(45, modifiers: .maskCommand)
+        let secondWindow = try wait("segunda janela das perguntas") {
+            guard let window = focusedProjectWindow(), !CFEqual(window, firstWindow),
+                  find("Pergunta 1 de 2", in: window) != nil else { return nil as AXUIElement? }
+            return window
+        }
+        let alternative = try wait("alternativa na segunda janela") { find("workflow-option-B", in: secondWindow) }
+        guard AXUIElementPerformAction(alternative, kAXPressAction as CFString) == .success else {
+            throw RegressionFailure(message: "Não foi possível editar a resposta na segunda janela.")
+        }
+        pressKey(50, modifiers: .maskCommand)
+        _ = try wait("formulário atualizado ao retornar à janela original") {
+            guard let window = focusedProjectWindow(), CFEqual(window, firstWindow),
+                  find("Pergunta 2 de 2", in: window) != nil else { return nil as AXUIElement? }
+            return find("O rascunho mudou em outra janela. Confira as respostas atualizadas.", in: window)
+        }
+        try press("Voltar")
+        _ = try wait("alternativa salva na outra janela aparece selecionada") {
+            find("workflow-option-B", in: firstWindow).flatMap {
+                attribute($0, kAXSelectedAttribute) as? Bool == true ? $0 : nil
+            }
+        }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        try press("project-document-\(questionPath)")
+        _ = try wait("primeira janela em um documento") { find("project-document-preview", in: firstWindow) }
+        pressKey(50, modifiers: .maskCommand)
+        let original = try wait("escolha original na segunda janela") {
+            guard let window = focusedProjectWindow(), CFEqual(window, secondWindow) else { return nil as AXUIElement? }
+            return find("workflow-option-A", in: window)
+        }
+        guard AXUIElementPerformAction(original, kAXPressAction as CFString) == .success else {
+            throw RegressionFailure(message: "Não foi possível restaurar a resposta pela segunda janela.")
+        }
+        pressKey(13, modifiers: .maskCommand)
+        _ = try wait("só a janela original permanece") {
+            guard let window = focusedProjectWindow(), CFEqual(window, firstWindow),
+                  !children(element, kAXWindowsAttribute).contains(where: { CFEqual($0, secondWindow) }) else { return nil as AXUIElement? }
+            return find("project-document-preview", in: window)
+        }
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("voltar do documento carrega a resposta atual") {
+            find("workflow-option-A", in: firstWindow).flatMap {
+                attribute($0, kAXSelectedAttribute) as? Bool == true ? $0 : nil
+            }
+        }
         try press("Próxima")
         guard try Data(contentsOf: questions) == before else {
             throw RegressionFailure(message: "O rascunho alterou as perguntas antes do envio.")
+        }
+        let legacyDrafts = try sqlite("""
+            UPDATE workflow_drafts SET payload=json_remove(payload, '$.definitions', '$.notice') WHERE id LIKE 'questions:%';
+            SELECT changes();
+            """)
+        guard legacyDrafts == "1" else {
+            throw RegressionFailure(message: "O teste não conseguiu reproduzir o rascunho da versão anterior.")
         }
         var previousPID = app.processIdentifier
         app.forceTerminate()
         app = try launch(onboarding: false, excluding: existing.union([previousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("perguntas retomadas") { locate("Pergunta 1 de 2") }
+        _ = try wait("perguntas retomadas a partir de um rascunho v0.1") { locate("Pergunta 1 de 2") }
+        _ = try wait("revisão disponível em qualquer pergunta com o lote completo") {
+            locate("Revisar respostas").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+        }
         try press("Próxima")
         _ = try wait("Outro restaurado") { locate("CSV diário") }
         try press("Revisar respostas")
         _ = try wait("revisão do lote") { locate("Revise suas respostas") }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        try press("project-document-\(questionPath)")
+        _ = try wait("perguntas abertas em outra aba") { locate("project-document-preview") }
+        try press("workspace-pending-decision")
+        _ = try wait("revisão preservada na volta à aba principal") { locate("Revise suas respostas") }
+        try press("workflow-review-edit-1")
+        _ = try wait("edição da primeira pergunta") { locate("Pergunta 1 de 2") }
+        try press("Voltar à revisão")
+        try press("workflow-review-edit-2")
+        _ = try wait("edição pontual com resposta preservada") { locate("CSV diário") }
+        try press("Voltar à revisão")
+        _ = try sqlite("""
+            UPDATE workflow_drafts SET payload=json_set(payload, '$.answers[' ||
+                (SELECT key FROM json_each(payload, '$.answers') WHERE json_extract(value, '$.id') = '2') ||
+                '].detail', 'CSV semanal') WHERE id LIKE 'questions:%';
+            """)
+        try press("Enviar respostas")
+        _ = try wait("conflito reabre a edição sem enviar") {
+            locate("O rascunho mudou em outra janela. Confira as respostas atualizadas.")
+        }
+        guard try Data(contentsOf: questions) == before else {
+            throw RegressionFailure(message: "Uma revisão desatualizada gravou as respostas.")
+        }
+        _ = try wait("resposta atualizada de outra janela") { locate("CSV semanal") }
+        try enter("CSV diário", into: "workflow-other")
+        try press("Revisar respostas")
         try press("Enviar respostas")
         _ = try wait("queda do ACP depois da gravação") {
             FileManager.default.fileExists(atPath: probe.appendingPathComponent("notice-disconnected").path)
@@ -790,7 +1153,72 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
         _ = try wait("etapa restaurada após relançar") { locate("Inception · Workflow Planning · Ready to proceed") }
-        print("AI-DLC fixture: preparação, rascunho retomado, revisão explícita, artefato, HTML, auditoria e retomada.")
+        let unitsPath = "aidlc-docs/inception/plans/unit-of-work-plan.md"
+        let units = project.appendingPathComponent(unitsPath)
+        try FileManager.default.createDirectory(at: units.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let unitsPlan = """
+            # Plano de divisão em unidades
+
+            ## Question 1
+            Como organizar a implementação?
+
+            A) Por camada
+            B) Por etapa da jornada
+            X) Outro
+
+            [Answer]:
+
+            """
+        try unitsPlan.write(to: units, atomically: true, encoding: .utf8)
+        try """
+            # AI-DLC State Tracking
+
+            ## Current Status
+            - **Lifecycle Phase**: INCEPTION
+            - **Current Stage**: Units Generation
+            - **Status**: Waiting for user answers
+
+            """.write(to: project.appendingPathComponent("aidlc-docs/aidlc-state.md"), atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        _ = try wait("pergunta do plano de unidades") { locate("Como organizar a implementação?") }
+        guard locate("Aprovar e continuar") == nil,
+              locate("Revisar respostas").flatMap({ attribute($0, kAXEnabledAttribute) as? Bool }) == false else {
+            throw RegressionFailure(message: "O formulário do plano herdou respostas ou ofereceu aprovação.")
+        }
+        try press("workflow-option-B")
+        let expandedPlan = unitsPlan + """
+
+            ## Question 2
+            Quando compartilhar o resultado?
+
+            A) Ao concluir cada unidade
+            B) Ao concluir toda a entrega
+            X) Outro
+
+            [Answer]:
+
+            """
+        previousPID = app.processIdentifier
+        app.forceTerminate()
+        try expandedPlan.write(to: units, atomically: true, encoding: .utf8)
+        app = try launch(onboarding: false, excluding: existing.union([previousPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("resposta persistida depois de relançar com questão nova") { locate("1 de 2 respondidas") }
+        try press("Próxima")
+        _ = try wait("questão nova no plano de unidades") { locate("Quando compartilhar o resultado?") }
+        try press("workflow-option-A")
+        try press("Revisar respostas")
+        try press("Enviar respostas")
+        _ = try wait("aviso referente ao plano certo") { locate("Respostas das unidades recebidas. Aguardo a revisão formal.") }
+        _ = try wait("revisão formal das unidades em separado") { locate("Revisar unidades") }
+        let expectedPlan = expandedPlan.replacingOccurrences(of: "[Answer]:\n\n", with: "[Answer]: B\n\n")
+            .replacingOccurrences(of: "[Answer]:\n", with: "[Answer]: A\n")
+        guard try String(contentsOf: units, encoding: .utf8) == expectedPlan,
+              try String(contentsOf: questions, encoding: .utf8) == saved else {
+            throw RegressionFailure(message: "A resposta às unidades modificou bytes fora do campo do plano ativo.")
+        }
+        print("AI-DLC fixture: preparação, rascunho, retomada, revisão explícita, artefatos, auditoria e perguntas de unidades.")
         return
     }
 
@@ -950,6 +1378,38 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     }
     print("Chat de texto disponível sem ElevenLabs")
     try enter("/pl", into: "chat-composer")
+    _ = try wait("comando disponível antes de dispensar") { locate("chat-command-plan") }
+    pressKey(53)
+    _ = try wait("Escape preserva o texto e oculta a sugestão") {
+        guard locate("chat-command-plan") == nil, let editor = locate("chat-composer"),
+              attribute(editor, kAXValueAttribute) as? String == "/pl" else { return nil as AXUIElement? }
+        return editor
+    }
+    try enter("/p", into: "chat-composer")
+    _ = try wait("comando disponível após nova edição") { locate("chat-command-plan") }
+    pressKey(124, modifiers: .maskCommand)
+    pressKey(125)
+    pressReturn()
+    _ = try wait("seta seleciona outro comando para completar com Return") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan-release " ? $0 : nil }
+    }
+    pressKey(6, modifiers: .maskCommand)
+    _ = try wait("desfazer preserva o prefixo com duas sugestões") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/p" ? $0 : nil }
+    }
+    pressKey(48)
+    _ = try wait("Tab completa comando sem enviar") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
+    }
+    pressKey(6, modifiers: .maskCommand)
+    _ = try wait("desfazer restaura o texto anterior ao Tab") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/p" ? $0 : nil }
+    }
+    pressKey(124, modifiers: .maskCommand)
+    pressKey(37)
+    _ = try wait("prefixo digitado antes do clique") {
+        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/pl" ? $0 : nil }
+    }
     try press("chat-command-plan", didAct: {
         (try? wait("comando preenchido") {
             locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
@@ -958,10 +1418,22 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     _ = try wait("comando preenchido") {
         locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan " ? $0 : nil }
     }
+    _ = try wait("foco volta ao compositor após clicar na sugestão") {
+        locate("chat-composer").flatMap { attribute($0, kAXFocusedAttribute) as? Bool == true ? $0 : nil }
+    }
+    pressKey(6, modifiers: .maskCommand)
+    do {
+        _ = try wait("desfazer restaura o texto antes de clicar na sugestão", seconds: 5) {
+            locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/pl" ? $0 : nil }
+        }
+    } catch {
+        let value = locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String }
+        throw RegressionFailure(message: "\(error.localizedDescription). Valor: \(value ?? "indisponível")")
+    }
     try enter("", into: "chat-composer")
 
     let checkCount = (try String(contentsOf: kiroChecks, encoding: .utf8)).split(separator: "\n").count
-    try press("Configurar agente")
+    try press("Configurar agente", didAct: { locate("kiro-cli 1.0.0") != nil })
     _ = try wait("status de Kiro mantido no retorno ao seletor") { locate("kiro-cli 1.0.0") }
     try press("Usar agente")
     guard (try String(contentsOf: kiroChecks, encoding: .utf8)).split(separator: "\n").count == checkCount else {
@@ -997,6 +1469,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     try enter("Segunda pergunta ao fixture", into: "chat-composer")
     try press("Enviar")
     _ = try wait("aprovação pendente") { locate("Permitir esta ação?") }
+    _ = try wait("sessão exibe espera pela permissão") { locate("Permissão de ferramenta pendente") }
+    _ = try wait("a decisão para pedidos futuros está em menu") { locate("Pedidos futuros…") }
+    guard locate("Permitir também as próximas") == nil, locate("Recusar esta ação") != nil,
+          locate("Cancelar pedido") != nil else {
+        throw RegressionFailure(message: "A decisão para uma ação e a permissão para ações futuras perderam sua distinção.")
+    }
     try press("Permitir uma vez", didAct: {
         (try? wait("aprovação aplicada") { locate("Resposta do fixture 2") }) != nil
     })
@@ -1086,7 +1564,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     _ = try wait("resposta anterior restaurada") { locate("Resposta do fixture 2") }
     print("Aprovação e cancelamento reais no ACP simulado e histórico reaberto")
 
-    try press("Configurar agente")
+    try press("Configurar agente", didAct: { locate("kiro-cli 1.0.0") != nil })
     try press("Usar agente")
     try press("Personalizar")
     guard locate("Voz verificada") == nil else {

@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +30,7 @@ type Question struct {
 }
 
 type QuestionBatch struct {
+	Document  string     `json:"document"`
 	Revision  string     `json:"revision"`
 	Questions []Question `json:"questions"`
 }
@@ -41,15 +44,27 @@ type QuestionAnswer struct {
 type QuestionSubmission struct {
 	Revision string           `json:"revision"`
 	Answers  []QuestionAnswer `json:"answers"`
+	Document string           `json:"document,omitempty"`
 }
 
 var questionHeading = regexp.MustCompile(`(?i)^#{1,5}\s+(?:Question|Pergunta)\s+([0-9]+)\b[ \t]*(?:[:.)–—-][ \t]*)?(.*)$`)
 var questionOption = regexp.MustCompile(`^(?:[-*]\s+)?\**([A-Z])\s*[.)]\**\s+(.+)$`)
 var answerLine = regexp.MustCompile(`^\s*(?:\*\*)?\[Answer\]:(?:\*\*)?[ \t]*(.*)$`)
+var answerWait = regexp.MustCompile(`\b(?:(?:awaiting|waiting for) (?:(?:user|your) )?answers?|question-answer gate|pending answers?)\b|aguardando (?:suas )?respostas?`)
+var answerWaitNegation = regexp.MustCompile(`(?:\b(?:no|not|sem|nenhuma|nenhum|0)|não)\s+(?:(?:currently|mais)\s+)?$`)
+var answerWaitCompleted = regexp.MustCompile(`^\s*(?:has\s+)?(?:passed|cleared|completed|resolved|closed)\b`)
 var questionWrites sync.Mutex
 
-func parseQuestions(data []byte) (QuestionBatch, error) {
-	batch := QuestionBatch{Revision: digest(data)}
+func questionRevision(document string, data []byte) string {
+	if document == QuestionsPath {
+		// Keep the revision used by previously saved requirements drafts.
+		return digest(data)
+	}
+	return digest(append([]byte(document+"\x00"), data...))
+}
+
+func parseQuestions(document string, data []byte) (QuestionBatch, error) {
+	batch := QuestionBatch{Document: document, Revision: questionRevision(document, data)}
 	var current *Question
 	var prose []string
 	offset := 0
@@ -119,17 +134,124 @@ func parseQuestions(data []byte) (QuestionBatch, error) {
 	return batch, nil
 }
 
+func questionDocument(state State) (document string, waiting bool) {
+	if state.Stale || state.Phase != "inception" {
+		return "", false
+	}
+	stage := strings.ToLower(state.Stage)
+	status := strings.ToLower(state.Status)
+	if !waitingForAnswers(status) && !waitingForAnswers(stage) {
+		return "", false
+	}
+	for _, target := range []struct{ stage, translated, path string }{
+		{"requirements analysis", "análise de requisitos", QuestionsPath},
+		{"user stories", "histórias de usuário", StoryPlanPath},
+		{"application design", "design da aplicação", DesignPlanPath},
+		{"units generation", "geração de unidades", UnitsPlanPath},
+	} {
+		if strings.Contains(stage, target.stage) || strings.Contains(stage, target.translated) {
+			if document != "" {
+				return "", true
+			}
+			document = target.path
+		}
+	}
+	return document, document != ""
+}
+
+func waitingForAnswers(situation string) bool {
+	for _, match := range answerWait.FindAllStringIndex(situation, -1) {
+		if !answerWaitNegation.MatchString(situation[:match[0]]) && !answerWaitCompleted.MatchString(situation[match[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func activeQuestionDocument(root *os.Root) (document string, hasState bool, err error) {
+	data, _, err := readProjectRegular(root, stateSource, 256*1024)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	phase, stage, status := readProgress(string(data))
+	document, waiting := questionDocument(State{Phase: phase, Stage: stage, Status: status})
+	if document == "" && waiting {
+		return "", true, errors.New("o estado não identifica um único documento de perguntas")
+	}
+	return document, true, nil
+}
+
+func readQuestions(root *os.Root, document string) ([]byte, os.FileMode, error) {
+	name := filepath.FromSlash(document)
+	if err := checkProjectParents(root, name); err != nil {
+		return nil, 0, err
+	}
+	return readProjectRegular(root, name, maxQuestionDocument)
+}
+
 func ProjectQuestions(workspace string) (QuestionBatch, error) {
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return QuestionBatch{}, err
 	}
 	defer root.Close()
-	data, _, err := readProjectRegular(root, filepath.FromSlash(QuestionsPath), maxQuestionDocument)
+	document, _, err := activeQuestionDocument(root)
 	if err != nil {
 		return QuestionBatch{}, err
 	}
-	return parseQuestions(data)
+	if document == "" {
+		document = QuestionsPath
+	}
+	data, _, err := readQuestions(root, document)
+	if err != nil {
+		return QuestionBatch{}, err
+	}
+	return parseQuestions(document, data)
+}
+
+// PublishQuestionDocument copies only the unanswered form from a recovery turn.
+func PublishQuestionDocument(workspace, planningPath, revision string) error {
+	state, err := ProjectState(workspace)
+	if err != nil {
+		return err
+	}
+	if state.QuestionRecoveryRevision == "" || state.QuestionRecoveryRevision != revision {
+		return errors.New("a etapa de perguntas mudou. Atualize o andamento para conferir o documento atual")
+	}
+	draft, err := os.OpenRoot(planningPath)
+	if err != nil {
+		return err
+	}
+	defer draft.Close()
+	name := state.GateDocument
+	data, _, err := readQuestions(draft, name)
+	if err != nil {
+		return fmt.Errorf("o agente ainda não disponibilizou o documento de perguntas em %s. Peça novamente na etapa atual: %w", name, err)
+	}
+	batch, err := parseQuestions(name, data)
+	if err != nil {
+		return fmt.Errorf("o agente precisa preparar perguntas com alternativas e campos [Answer] em %s: %w", name, err)
+	}
+	for _, question := range batch.Questions {
+		if question.Answer != "" {
+			return errors.New("o documento precisa manter os campos [Answer] em branco para receber suas escolhas")
+		}
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := checkProjectParents(root, name); err != nil {
+		return err
+	}
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	return publish(root, name, data, false)
 }
 
 func SaveProjectAnswers(workspace string, submission QuestionSubmission) (QuestionBatch, error) {
@@ -140,12 +262,25 @@ func SaveProjectAnswers(workspace string, submission QuestionSubmission) (Questi
 		return QuestionBatch{}, err
 	}
 	defer root.Close()
-	name := filepath.FromSlash(QuestionsPath)
-	data, mode, err := readProjectRegular(root, name, maxQuestionDocument)
+	document, hasState, err := activeQuestionDocument(root)
 	if err != nil {
 		return QuestionBatch{}, err
 	}
-	batch, err := parseQuestions(data)
+	if submission.Document != "" && submission.Document != document {
+		return QuestionBatch{}, errors.New("a etapa de perguntas mudou. Confira o documento atual antes de enviar")
+	}
+	if document == "" {
+		if hasState {
+			return QuestionBatch{}, errors.New("o estado atual não aguarda respostas")
+		}
+		document = QuestionsPath
+	}
+	name := filepath.FromSlash(document)
+	data, mode, err := readQuestions(root, document)
+	if err != nil {
+		return QuestionBatch{}, err
+	}
+	batch, err := parseQuestions(document, data)
 	if err != nil {
 		return QuestionBatch{}, err
 	}
@@ -212,24 +347,28 @@ func SaveProjectAnswers(workspace string, submission QuestionSubmission) (Questi
 	}
 	defer folder.Close()
 	base := filepath.Base(name)
-	if err := saveAnswers(folder, base, changed, mode, batch.Revision); err != nil {
+	if hasState {
+		current, _, err := activeQuestionDocument(root)
+		if err != nil {
+			return QuestionBatch{}, err
+		}
+		if current != document {
+			return QuestionBatch{}, errors.New("a etapa de perguntas mudou durante o envio")
+		}
+	}
+	if err := saveAnswers(folder, base, changed, mode, digest(data)); err != nil {
 		return QuestionBatch{}, err
 	}
-	return parseQuestions(changed)
+	return parseQuestions(document, changed)
 }
 
 func saveAnswers(root *os.Root, name string, data []byte, mode os.FileMode, revision string) error {
-	// A short, exclusive advisory lock serializes cooperating helper processes.
-	lock := ".aidlc-question-write"
-	if err := root.Mkdir(lock, 0o700); err != nil {
-		return errors.New("as respostas estão bloqueadas por outra gravação. Confira o documento antes de tentar de novo")
-	}
-	defer root.Remove(lock)
-	file, err := root.OpenFile(filepath.Join(lock, "answers"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	temp := ".aidlc-answers-" + rand.Text()
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
-	defer root.Remove(filepath.Join(lock, "answers"))
+	defer root.Remove(temp)
 	_, writeErr := file.Write(data)
 	closeErr := file.Close()
 	if writeErr != nil {
@@ -245,7 +384,7 @@ func saveAnswers(root *os.Root, name string, data []byte, mode os.FileMode, revi
 	if digest(current) != revision {
 		return errors.New("o documento foi alterado durante o envio")
 	}
-	if err := root.Rename(filepath.Join(lock, "answers"), name); err != nil {
+	if err := root.Rename(temp, name); err != nil {
 		return fmt.Errorf("gravar respostas: %w", err)
 	}
 	return nil

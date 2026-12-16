@@ -33,9 +33,10 @@ type Boundary struct {
 
 type Progress struct {
 	workflow.State
-	Boundary       *Boundary `json:"boundary,omitempty"`
-	Reviews        []Review  `json:"reviews,omitempty"`
-	ReviewRevision string    `json:"reviewRevision,omitempty"`
+	Boundary            *Boundary `json:"boundary,omitempty"`
+	Reviews             []Review  `json:"reviews,omitempty"`
+	ReviewRevision      string    `json:"reviewRevision,omitempty"`
+	GateApprovalStarted bool      `json:"gateApprovalStarted,omitempty"`
 }
 
 type Decision struct {
@@ -176,7 +177,8 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 		}
 		record.Mode = mode
 		progress.Boundary = &record
-	case mode == "authorized" && current != nil && current.Revision == revision && state.Gate == "":
+	case mode == "authorized" && current != nil && current.Revision == revision &&
+		(state.Gate == "" || state.Gate == workflow.ConstructionPlanGate):
 		current.Mode = "authorized"
 		if started {
 			current.Mode = "construction"
@@ -200,6 +202,13 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 			}
 		}
 	}
+	if state.Gate == workflow.ConstructionPlanGate && state.GateRevision != "" {
+		err := store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM decisions WHERE kind=? AND revision=? AND state IN ('pending','accepted'))",
+			"approve-"+state.Gate, state.GateRevision).Scan(&progress.GateApprovalStarted)
+		if err != nil {
+			return progress, err
+		}
+	}
 	progress.Reviews, err = store.reviews()
 	return progress, err
 }
@@ -207,7 +216,7 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 // Candidate snapshots the approved planning inputs without hashing the live
 // status or audit, both of which legitimately change during Construction.
 func candidate(root string, state workflow.State) (*Boundary, error) {
-	if !state.Vision || !state.Environment || state.Stale || state.Gate != "" {
+	if !state.Vision || !state.Environment || state.Stale || (state.Gate != "" && state.Gate != workflow.ConstructionPlanGate) {
 		return nil, nil
 	}
 	continuing := state.Phase == "construction" || state.Phase == "operations"

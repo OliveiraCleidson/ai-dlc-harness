@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- Tab or Enter inserts the highlighted agent command. Clicking a next-message suggestion or typing its prefix and pressing Tab inserts an editable draft. A separate Enter sends the draft.
+- A Workspace menu with shortcuts to return to the main tab, switch tabs, toggle the artifact panel, and focus artifact search.
+- A review step for imported Construction plans. The shell opens the exact plan revision, records approval separately from session authorization, and surfaces the audit when delivery is uncertain.
+
+### Changed
+
+- AI-DLC question cards cover requirements, user stories, application design, and units of work. They show progress, link to unanswered questions, and return to the batch review after an individual edit. Each document keeps its own draft.
+- While a document, browser, or consultation tab is open, the project header offers a shortcut back to a running conversation, pending question, or review.
+- The pending decision is centered when a project opens without conversation history.
+- The session status shows when an agent is waiting for a permission decision. Decisions that apply to future requests are available in the permission menu.
+- The artifact panel includes all workflow groups and can filter by title or path. Enter opens the sole match.
+
+### Fixed
+
+- The selected tab stays visible when switching tabs in a narrow workspace.
+- Reopening an imported Construction project resumes from the saved stage after authorization when no plan review is pending.
+- When an imported Construction review lacks enough information to identify its document, the shell shows the issue and waits for the user's next instruction after session authorization.
+- Returning to a question form refreshes answers from another window. A batch that changed after review must be reviewed again before submission.
+- When the workflow is waiting for answers and the expected question document is missing, the question card can ask the project agent to prepare it.
+
 ## [0.1.0] - 2026-12-15
 
 Initial release of AI-DLC Harness.
@@ -14,4 +38,5 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.2.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.0
 [0.1.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.1.0

@@ -8,13 +8,19 @@ struct WorkspaceTabBar: View {
     let mainSymbol: String
 
     var body: some View {
+        let active = tabs.active(in: scope).id
         HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
-                    ForEach(tabs.tabs(in: scope)) { tab in
-                        tabItem(tab)
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(tabs.tabs(in: scope)) { tab in
+                            tabItem(tab).id(tab.id)
+                        }
                     }
                 }
+                .onAppear { scroll.scrollTo(active) }
+                .onChange(of: active) { scroll.scrollTo($0) }
+                .onChange(of: scope) { _ in scroll.scrollTo(active) }
             }
             Menu {
                 Section("Nova conversa") {
@@ -48,7 +54,7 @@ struct WorkspaceTabBar: View {
             .fixedSize()
             .accessibilityLabel("Mais opções de abas")
             .accessibilityIdentifier("workspace-tab-more")
-            .help("Navegador")
+            .help("Opções de navegação")
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)

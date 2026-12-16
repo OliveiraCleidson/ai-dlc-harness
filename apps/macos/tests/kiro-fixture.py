@@ -21,6 +21,7 @@ mode = None
 probe = Path(value) if (value := os.environ.get("AIDLC_TEST_DISCOVERY_DIR")) else None
 workflow = os.environ.get("AIDLC_TEST_WORKFLOW") == "1"
 visual_review = os.environ.get("AIDLC_TEST_VISUAL_REVIEW") == "1"
+import_review = os.environ.get("AIDLC_TEST_IMPORT_REVIEW") == "1"
 session_id = "fixture-voice-session"
 for line in sys.stdin:
     request = json.loads(line)
@@ -62,7 +63,10 @@ for line in sys.stdin:
         send(id=request["id"], result=session)
         send(method="session/update", params={"sessionId": session_id, "update": {
             "sessionUpdate": "available_commands_update",
-            "availableCommands": [{"name": "plan", "description": "Planejar o turno"}]
+            "availableCommands": [
+                {"name": "plan", "description": "Planejar o turno"},
+                {"name": "plan-release", "description": "Planejar uma entrega"},
+            ]
         }})
     elif method == "session/prompt":
         assert request["params"]["sessionId"] == session_id
@@ -75,6 +79,14 @@ for line in sys.stdin:
         if project:
             if mode == "aidlc-preparacao-v1":
                 assert (project / ".aidlc-interface/skills/working-backwards/SKILL.md").is_file()
+                if visual_review and request["params"]["prompt"][0]["text"] == "Confira a organização da pasta":
+                    stream("Conferindo a pasta do projeto.")
+                    deadline = time.monotonic() + 25
+                    while not (probe / "shell-turn-release").exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    stream("\n\nConferência da pasta concluída.")
+                    send(id=request["id"], result={"stopReason": "end_turn"})
+                    continue
                 (project / "vision.md").write_text("# Visão da fixture\n")
                 (project / "tech-env.md").write_text("# Ambiente da fixture\n")
                 stream(f"Entradas criadas em {project.name}.")
@@ -83,7 +95,29 @@ for line in sys.stdin:
                 assert (project / ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md").is_file()
                 (project / "aidlc-docs").mkdir(exist_ok=True)
                 state = project / "aidlc-docs/aidlc-state.md"
-                if visual_review:
+                if import_review:
+                    prompt = request["params"]["prompt"][0]["text"]
+                    assert "AI DLC/planning/" not in str(project)
+                    if prompt.startswith("Retome a fase Construction"):
+                        assert "Build and Test" in state.read_text()
+                        stream("Construction importada retomada.")
+                    else:
+                        assert prompt.startswith("Aprovo explicitamente o plano desta unidade"), prompt
+                        revision = re.search(r"revisão ([a-f0-9]{64})", prompt)[1]
+                        sends = probe / "construction-plan-sends"
+                        previous = sends.read_text().splitlines() if sends.exists() else []
+                        assert revision not in previous
+                        with sends.open("a") as out:
+                            out.write(revision + "\n")
+                        if not previous:
+                            sys.exit(0)
+                        with (state.parent / "audit.md").open("a") as audit:
+                            audit.write(f"\n**User Response**: {prompt}\n")
+                        state.write_text("# AI-DLC State Tracking\n\n## Current Status\n"
+                                         "- **Lifecycle Phase**: CONSTRUCTION\n- **Current Stage**: Build and Test\n"
+                                         "- **Status**: Ready to proceed\n")
+                        stream("Plano ajustado aprovado.")
+                elif visual_review:
                     prompt = request["params"]["prompt"][0]["text"]
                     design = state.parent / "inception/application-design"
                     skills = project / ".aidlc-interface/skills"
@@ -141,6 +175,8 @@ for line in sys.stdin:
                                      f"- **Status**: {status}\n" + checklist)
                 elif workflow:
                     prompt = request["params"]["prompt"][0]["text"]
+                    coordination = kiro["customAgents"][0]["prompt"]
+                    assert "Status: Waiting for user answers" in coordination and "[Answer]:" in coordination
                     requirements = state.parent / "inception" / "requirements"
                     requirements.mkdir(parents=True, exist_ok=True)
                     questions = requirements / "requirement-verification-questions.md"
@@ -166,6 +202,13 @@ for line in sys.stdin:
                         ))
                         stage, status = "Requirements Analysis - Questions", "Waiting for user answers"
                         stream("As perguntas da fixture estão prontas.")
+                    elif prompt.startswith("Preenchi os campos") and "aidlc-docs/inception/plans/unit-of-work-plan.md" in prompt:
+                        plan = state.parent / "inception/plans/unit-of-work-plan.md"
+                        answers = plan.read_text()
+                        assert "[Answer]: B\n" in answers and "[Answer]: A\n" in answers
+                        assert "revisão " in prompt and "Aprovo" not in prompt
+                        stage, status = "Units Generation", "Review required"
+                        stream("Respostas das unidades recebidas. Aguardo a revisão formal.")
                     elif prompt.startswith("Preenchi os campos"):
                         contents = questions.read_text()
                         assert "[Answer]: A\n" in contents and "[Answer]: X - CSV diário\n" in contents
@@ -230,7 +273,11 @@ for line in sys.stdin:
             send(id="read-file", method="session/request_permission", params={
                 "sessionId": "fixture-voice-session",
                 "toolCall": {"toolCallId": "simulated-read", "title": "Ler arquivo simulado"},
-                "options": [{"optionId": "once", "name": "Permitir uma vez", "kind": "allow_once"}]
+                "options": [
+                    {"optionId": "always", "name": "Permitir também as próximas", "kind": "allow_always"},
+                    {"optionId": "once", "name": "Permitir uma vez", "kind": "allow_once"},
+                    {"optionId": "reject", "name": "Recusar esta ação", "kind": "reject_once"},
+                ]
             })
             decision = json.loads(next(sys.stdin))
             assert decision["id"] == "read-file"

@@ -111,15 +111,15 @@ struct ChatHistoryStore {
         }
     }
 
-    func saveWorkflowDraft(_ payload: String, key: String) throws {
-        try withDatabase { database in
-            try statement(database, """
-                INSERT INTO workflow_drafts (id, payload) VALUES (?, ?)
-                ON CONFLICT(id) DO UPDATE SET payload=excluded.payload
-                """) { query in
-                try bind(key, at: 1, to: query)
-                try bind(payload, at: 2, to: query)
+    func replaceWorkflowDraft(_ payload: String, key: String, replacing previous: String?) throws -> Bool {
+        guard let previous else { return try claimWorkflowDecision(payload, key: key) }
+        return try withDatabase { database in
+            try statement(database, "UPDATE workflow_drafts SET payload=? WHERE id=? AND payload=?") { query in
+                try bind(payload, at: 1, to: query)
+                try bind(key, at: 2, to: query)
+                try bind(previous, at: 3, to: query)
                 try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) == 1
             }
         }
     }

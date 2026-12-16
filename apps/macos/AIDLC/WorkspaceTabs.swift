@@ -68,8 +68,17 @@ final class WorkspaceTabs: ObservableObject {
     }
 
     func select(_ id: ID, in scope: Scope) {
-        guard id == .main || stacks[scope]?.tabs.contains(where: { $0.id == id }) == true else { return }
+        guard (stacks[scope]?.active ?? .main) != id,
+              id == .main || stacks[scope]?.tabs.contains(where: { $0.id == id }) == true else { return }
         stacks[scope, default: Stack()].active = id
+    }
+
+    func moveSelection(by offset: Int, in scope: Scope) {
+        let available = tabs(in: scope)
+        guard available.count > 1,
+              let selected = available.firstIndex(where: { $0.id == active(in: scope).id }) else { return }
+        let next = (selected + offset + available.count) % available.count
+        select(available[next].id, in: scope)
     }
 
     func assistants(in scope: Scope) -> [(SetupAgent, ConversationViewModel)] {

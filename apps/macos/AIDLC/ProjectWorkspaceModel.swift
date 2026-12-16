@@ -22,6 +22,9 @@ struct ProjectProgress: Decodable, Sendable {
     let gateRevision: String?
     let gateIssue: String?
     let gateDocument: String?
+    let gateDocumentDigest: String?
+    let questionRecoveryRevision: String?
+    let gateApprovalStarted: Bool?
     let visualReview: WorkflowDecision.Gate.VisualReview?
     let visualSkillsAvailable: Bool?
     let offersStories: Bool?
@@ -33,12 +36,15 @@ struct ProjectProgress: Decodable, Sendable {
 
     var decision: WorkflowDecision.Gate? {
         gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
-                                         visual: visualReview, issue: gateIssue, document: gateDocument) }
+                                         visual: visualReview, issue: gateIssue, document: gateDocument,
+                                         approvalStarted: gateApprovalStarted == true, questionRecoveryRevision: questionRecoveryRevision) }
     }
+
+    var unresolvedConstructionReview: Bool { phase == "construction" && gate == nil && gateIssue != nil }
 
     var nextAction: NextAction? {
         guard installed, gate == nil, phaseOutcomes?["operations"] != "complete",
-              boundary?.mode != .ready, boundary?.mode != .closed else { return nil }
+              !unresolvedConstructionReview, boundary?.mode != .ready, boundary?.mode != .closed else { return nil }
         if boundary?.mode == .authorized { return .resumeConstruction }
         if stale == true { return .inspect }
         if !vision || !environment { return .prepare }
@@ -193,6 +199,17 @@ final class ProjectWorkspaceModel: ObservableObject {
         }
         session.$completedTurn
             .compactMap { $0 }
+            .sink { [weak self] turn in
+                guard let self, let project = self.session.target?.project?.project else { return }
+                self.decisions[project.id]?.confirmNotice(turn)
+                Task { await self.refresh(project, repeatIfLoading: true) }
+            }
+            .store(in: &subscriptions)
+        session.statusChanges
+            .scan((previous: ConversationViewModel.Status.closed, current: ConversationViewModel.Status.closed)) {
+                (previous: $0.current, current: $1)
+            }
+            .filter { $0.previous == .waiting && $0.current == .closed }
             .sink { [weak self] _ in
                 guard let self, let project = self.session.target?.project?.project else { return }
                 Task { await self.refresh(project, repeatIfLoading: true) }
@@ -335,7 +352,7 @@ final class ProjectWorkspaceModel: ObservableObject {
             state.errors[project.id] = nil
             guard selected?.id == project.id else { return }
             reconcileConnection()
-            if action == .authorize, item.boundary?.canBuild == true {
+            if action == .authorize, item.boundary?.canBuild == true, item.gate == nil, !item.unresolvedConstructionReview {
                 if session.status == .ready { startConstruction(in: session) }
                 else if let authorizedTarget = session.target {
                     startSubscription = session.statusChanges.filter { $0 == .ready }.first().sink { [weak self] _ in
@@ -354,8 +371,14 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     private func startConstruction(in conversation: ConversationViewModel) {
         guard let target = conversation.target?.project, target.construction,
-              target.project.id == selected?.id else { return }
-        _ = conversation.send("Inicie a fase Construction autorizada pela pessoa para o plano de Inception aprovado. Confira o andamento salvo e execute até a próxima revisão humana.")
+              target.project.id == selected?.id, let item = state.progress[target.project.id], item.gate == nil,
+              !item.unresolvedConstructionReview, let revision = item.boundary?.revision else { return }
+        let prompt = item.phase == "construction"
+            ? "Retome a fase Construction autorizada pela pessoa. Confira o estado salvo antes de agir. Se houver uma decisão humana pendente, explique qual é e aguarde confirmação explícita."
+            : "Inicie a fase Construction autorizada pela pessoa para o plano de Inception aprovado. Confira o andamento salvo e execute até a próxima revisão humana."
+        let intent = ConversationViewModel.StageIntent(id: UUID().uuidString, gate: "construction",
+                                                        revision: revision, operation: "resume-construction")
+        _ = conversation.send(prompt, intent: intent)
     }
 
     private struct ReviewRequest: Encodable {

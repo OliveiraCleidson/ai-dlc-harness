@@ -9,9 +9,81 @@ struct AIDLCApp: App {
             JourneyView()
                 .background(FillScreenOnOpen())
         }
+        .commands { WorkspaceMenuCommands() }
 
         Window("Movimentos da Pétala", id: "petala-preview") {
             GreetingView()
+        }
+    }
+}
+
+struct WorkspaceMenuActions {
+    let showMainTab: @MainActor () -> Void
+    let canToggleArtifacts: Bool
+    let toggleArtifacts: @MainActor () -> Void
+    let canSearchArtifacts: Bool
+    let searchArtifacts: @MainActor () -> Void
+    let canMoveTab: Bool
+    let moveTab: @MainActor (Int) -> Void
+    let openBrowser: @MainActor () -> Void
+}
+
+extension FocusedValues {
+    private struct WorkspaceMenuKey: FocusedValueKey {
+        typealias Value = WorkspaceMenuActions
+    }
+
+    var workspaceMenu: WorkspaceMenuActions? {
+        get { self[WorkspaceMenuKey.self] }
+        set { self[WorkspaceMenuKey.self] = newValue }
+    }
+}
+
+private struct WorkspaceMenuCommands: Commands {
+    @FocusedValue(\.workspaceMenu) private var actions
+
+    private var canActInWindow: Bool {
+        guard NSApp.modalWindow == nil, let window = NSApp.keyWindow else { return false }
+        return !window.isSheet && window.attachedSheet == nil && !(window is NSPanel)
+    }
+
+    var body: some Commands {
+        CommandMenu("Área de trabalho") {
+            Button("Ir à aba principal") {
+                if canActInWindow { actions?.showMainTab() }
+            }
+                .keyboardShortcut("1", modifiers: .command)
+                .disabled(actions == nil)
+
+            Button("Mostrar ou ocultar artefatos") {
+                if canActInWindow, let actions, actions.canToggleArtifacts { actions.toggleArtifacts() }
+            }
+                .keyboardShortcut("2", modifiers: [.option, .command])
+                .disabled(actions?.canToggleArtifacts != true)
+
+            Button("Buscar artefatos") {
+                if canActInWindow, let actions, actions.canSearchArtifacts { actions.searchArtifacts() }
+            }
+                .keyboardShortcut("f", modifiers: [.shift, .command])
+                .disabled(actions?.canSearchArtifacts != true)
+
+            Divider()
+            Button("Aba anterior") {
+                if canActInWindow, let actions, actions.canMoveTab { actions.moveTab(-1) }
+            }
+                .keyboardShortcut(.leftArrow, modifiers: [.option, .command])
+                .disabled(actions?.canMoveTab != true)
+            Button("Próxima aba") {
+                if canActInWindow, let actions, actions.canMoveTab { actions.moveTab(1) }
+            }
+                .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
+                .disabled(actions?.canMoveTab != true)
+
+            Button("Abrir navegador") {
+                if canActInWindow { actions?.openBrowser() }
+            }
+                .keyboardShortcut("b", modifiers: [.option, .command])
+                .disabled(actions == nil)
         }
     }
 }

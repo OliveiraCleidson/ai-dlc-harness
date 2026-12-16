@@ -17,23 +17,25 @@ const stateProjection = ".aidlc-interface/state.yaml"
 const projectionHeader = "schema_version: 1\nworkflow: aws-ai-dlc-v1\n"
 
 type State struct {
-	Installed             bool              `json:"installed"`
-	Vision                bool              `json:"vision"`
-	Environment           bool              `json:"environment"`
-	Phase                 string            `json:"phase"`
-	Stage                 string            `json:"stage,omitempty"`
-	Status                string            `json:"status,omitempty"`
-	ResourceIssue         string            `json:"resourceIssue,omitempty"`
-	Stale                 bool              `json:"stale,omitempty"`
-	Gate                  string            `json:"gate,omitempty"`
-	GateRevision          string            `json:"gateRevision,omitempty"`
-	GateIssue             string            `json:"gateIssue,omitempty"`
-	GateDocument          string            `json:"gateDocument,omitempty"`
-	VisualReview          *VisualReview     `json:"visualReview,omitempty"`
-	VisualSkillsAvailable bool              `json:"visualSkillsAvailable,omitempty"`
-	OffersStories         bool              `json:"offersStories,omitempty"`
-	Artifacts             []Artifact        `json:"artifacts,omitempty"`
-	PhaseOutcomes         map[string]string `json:"phaseOutcomes,omitempty"`
+	Installed                bool              `json:"installed"`
+	Vision                   bool              `json:"vision"`
+	Environment              bool              `json:"environment"`
+	Phase                    string            `json:"phase"`
+	Stage                    string            `json:"stage,omitempty"`
+	Status                   string            `json:"status,omitempty"`
+	ResourceIssue            string            `json:"resourceIssue,omitempty"`
+	Stale                    bool              `json:"stale,omitempty"`
+	Gate                     string            `json:"gate,omitempty"`
+	GateRevision             string            `json:"gateRevision,omitempty"`
+	GateIssue                string            `json:"gateIssue,omitempty"`
+	GateDocument             string            `json:"gateDocument,omitempty"`
+	GateDocumentDigest       string            `json:"gateDocumentDigest,omitempty"`
+	QuestionRecoveryRevision string            `json:"questionRecoveryRevision,omitempty"`
+	VisualReview             *VisualReview     `json:"visualReview,omitempty"`
+	VisualSkillsAvailable    bool              `json:"visualSkillsAvailable,omitempty"`
+	OffersStories            bool              `json:"offersStories,omitempty"`
+	Artifacts                []Artifact        `json:"artifacts,omitempty"`
+	PhaseOutcomes            map[string]string `json:"phaseOutcomes,omitempty"`
 }
 
 func ProjectState(workspace string) (State, error) {
@@ -73,6 +75,22 @@ func projectState(workspace, source string, persist bool) (State, error) {
 	}
 	state.Artifacts = projectArtifacts(root)
 	state.Gate = projectGate(state)
+	if pending, planning := awaitingConstructionPlan(state); pending {
+		if !planning {
+			state.GateIssue = "Confira Current Stage no arquivo de estado. Indique se Code Generation aguarda a revisão do plano ou a revisão do código."
+		} else {
+			document, plan, reviewErr := constructionReview(root, string(data))
+			if reviewErr != nil {
+				state.GateIssue = reviewErr.Error()
+			} else {
+				state.Gate = ConstructionPlanGate
+				state.GateDocument = document
+				state.GateDocumentDigest = digest(plan)
+				state.GateRevision = digest(append([]byte(document+"\x00"), plan...))
+				state.Artifacts = append(state.Artifacts, Artifact{document, "Plano de geração de código", "Construction"})
+			}
+		}
+	}
 	manifest := hasDocument(root, visualManifest)
 	adoptedDesign := inApplicationDesign(state) && hasDocument(root, adoptionDesignMarker)
 	if manifest || adoptedDesign || (inApplicationDesign(state) && state.VisualSkillsAvailable) {
@@ -85,7 +103,7 @@ func projectState(workspace, source string, persist bool) (State, error) {
 			state.VisualReview = &review
 			state.Artifacts = append(state.Artifacts, review.artifacts()...)
 		}
-		if inApplicationDesign(state) && awaitingReview(state.Stage+" "+state.Status) {
+		if state.Gate != "questions" && inApplicationDesign(state) && awaitingReview(state.Stage+" "+state.Status) {
 			state.Gate = "design"
 			if reviewErr == nil {
 				state.GateRevision = review.Revision
@@ -109,8 +127,16 @@ func projectState(workspace, source string, persist bool) (State, error) {
 			state.GateIssue = "O documento da etapa ainda precisa ser disponibilizado para revisão."
 		}
 	case "questions":
-		if questions, _, err := readProjectRegular(root, QuestionsPath, maxQuestionDocument); err == nil {
-			state.GateRevision = digest(questions)
+		state.GateDocument, _ = questionDocument(state)
+		if state.GateDocument == "" {
+			state.GateIssue = "Confira Current Stage no bloco Current Status. O campo precisa indicar uma única etapa para localizar as perguntas."
+		} else if questions, _, err := readQuestions(root, state.GateDocument); err == nil {
+			state.GateRevision = questionRevision(state.GateDocument, questions)
+		} else if errors.Is(err, fs.ErrNotExist) {
+			state.QuestionRecoveryRevision = digest([]byte("missing-questions\x00" + state.GateDocument + "\x00" + sourceDigest))
+			state.GateIssue = "O AI-DLC aguarda respostas. O agente ainda precisa criar o documento de perguntas desta etapa."
+		} else {
+			state.GateIssue = "O documento de perguntas desta etapa não pôde ser lido. Confira o caminho no projeto."
 		}
 	case "review":
 		if requirements, _, err := readProjectRegular(root, RequirementsPath, 1024*1024); err == nil {
@@ -198,6 +224,9 @@ func projectGate(state State) string {
 	}
 	stage := strings.ToLower(state.Stage)
 	situation := stage + " " + strings.ToLower(state.Status)
+	if _, waiting := questionDocument(state); waiting {
+		return "questions"
+	}
 	if strings.Contains(stage, "workflow planning complete") && strings.EqualFold(state.Status, "ready to proceed") {
 		return "plan"
 	}
@@ -211,11 +240,6 @@ func projectGate(state State) string {
 	}
 	if !strings.Contains(stage, "requirements analysis") && !strings.Contains(stage, "análise de requisitos") {
 		return ""
-	}
-	for _, marker := range []string{"awaiting answers", "awaiting user answers", "waiting for user answers", "question-answer gate", "aguardando respostas", "pending answers"} {
-		if strings.Contains(situation, marker) {
-			return "questions"
-		}
 	}
 	if awaitingReview(situation) {
 		for _, artifact := range state.Artifacts {

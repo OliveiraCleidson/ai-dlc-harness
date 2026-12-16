@@ -127,6 +127,13 @@ struct ChatTranscriptRegression {
         let duplicate = try reopened.claimWorkflowDecision("session-two", key: decisionKey)
         let savedDecision = try reopened.workflowDraft(decisionKey)
         precondition(claimed && !duplicate && savedDecision == "session-one")
+        let draftKey = "questions:\(first.id)"
+        let inserted = try store.replaceWorkflowDraft("original", key: draftKey, replacing: nil)
+        let competingInsert = try reopened.replaceWorkflowDraft("outdated", key: draftKey, replacing: nil)
+        let nextDraft = try reopened.replaceWorkflowDraft("from second window", key: draftKey, replacing: "original")
+        let staleWrite = try store.replaceWorkflowDraft("stale overwrite", key: draftKey, replacing: "original")
+        let savedDraft = try store.workflowDraft(draftKey)
+        precondition(inserted && !competingInsert && nextDraft && !staleWrite && savedDraft == "from second window")
         let base = directory.appendingPathComponent("Projetos")
         let suggested = try ChatHistoryStore.Project.reserveFolder(in: base, named: "Meu primeiro projeto")
         let document = suggested.appendingPathComponent("vision.md")

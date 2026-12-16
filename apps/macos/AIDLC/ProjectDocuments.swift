@@ -87,6 +87,7 @@ final class ProjectFileTree: ObservableObject {
     private struct Workspace {
         var expanded: Set<String> = ["."]
         var files = false
+        var artifactQuery = ""
     }
 
     @Published private var workspaces: [UUID: Workspace] = [:]
@@ -94,6 +95,8 @@ final class ProjectFileTree: ObservableObject {
     func expanded(_ id: UUID) -> Set<String> { workspaces[id]?.expanded ?? ["."] }
     func browsingFiles(_ id: UUID) -> Bool { workspaces[id]?.files ?? false }
     func browse(_ files: Bool, project: UUID) { workspaces[project, default: Workspace()].files = files }
+    func artifactQuery(_ id: UUID) -> String { workspaces[id]?.artifactQuery ?? "" }
+    func filterArtifacts(_ query: String, project: UUID) { workspaces[project, default: Workspace()].artifactQuery = query }
 
     func toggleFolder(_ path: String, project: UUID) {
         if !workspaces[project, default: Workspace()].expanded.insert(path).inserted {
@@ -176,11 +179,17 @@ private final class ProjectPreviewModel: ObservableObject {
     func fail(_ message: String) { state = .failed(message) }
 }
 
+struct ArtifactSearchRequest: Equatable {
+    let projectID: UUID
+    private let id = UUID()
+}
+
 struct ProjectDocumentsPane: View {
     let project: ChatHistoryStore.Project
     let artifacts: [ProjectDocuments.Artifact]
     let revision: Int
     @ObservedObject var treeState: ProjectFileTree
+    @Binding var searchRequest: ArtifactSearchRequest?
     let openFile: (String, Bool) -> Void
     let openReport: (String) -> Void
     let close: () -> Void
@@ -188,11 +197,20 @@ struct ProjectDocumentsPane: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var localRevision = 0
     @StateObject private var model = ProjectFilesModel()
+    @FocusState private var artifactFilterFocused: Bool
     private var pages: [String: ProjectDocuments.Page] { model.state.pages }
     private var loading: Set<String> { model.state.loading }
     private var folderErrors: [String: String] { model.state.errors }
+    private var matchingArtifacts: [ProjectDocuments.Artifact] {
+        let query = treeState.artifactQuery(project.id).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return artifacts }
+        return artifacts.filter { $0.title.localizedStandardContains(query) || $0.path.localizedStandardContains(query) }
+    }
 
     var body: some View {
+        let browsingFiles = treeState.browsingFiles(project.id)
+        let fileRevision: Int? = browsingFiles ? revision + localRevision : nil
+        let visibleArtifacts = matchingArtifacts
         VStack(spacing: 0) {
             HStack {
                 Picker("Documentos", selection: Binding(get: { treeState.browsingFiles(project.id) },
@@ -201,28 +219,37 @@ struct ProjectDocumentsPane: View {
                     Text("Arquivos").tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented)
-                Button { localRevision += 1 } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Atualizar arquivos").accessibilityLabel("Atualizar arquivos")
+                if browsingFiles {
+                    Button { localRevision += 1 } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Atualizar arquivos").accessibilityLabel("Atualizar arquivos")
+                }
                 Button("Fechar painel", systemImage: "sidebar.right", action: close).labelStyle(.iconOnly)
             }
             .padding(12)
+            if !browsingFiles && !artifacts.isEmpty {
+                artifactFilter
+            }
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    if treeState.browsingFiles(project.id) {
+                    if browsingFiles {
                         ForEach(tree(".", depth: 0)) { row in
                             treeRow(row)
                         }
                     } else if artifacts.isEmpty {
                         Text("Os documentos aparecem aqui conforme o AI-DLC avança.")
                             .foregroundStyle(AppTypography.secondaryText)
+                    } else if visibleArtifacts.isEmpty {
+                        Text("Nenhum artefato corresponde ao filtro.")
+                            .foregroundStyle(AppTypography.secondaryText)
                     } else {
-                        ForEach(["Entradas", "Análise de requisitos", "Planejamento", "Andamento"], id: \.self) { group in
-                            let items = artifacts.filter { $0.group == group }
-                            if !items.isEmpty {
-                                Text(group).font(AppTypography.label).accessibilityAddTraits(.isHeader)
-                                ForEach(items) { file in fileButton(file.path, title: file.title) }
+                        let groups = artifactGroups(visibleArtifacts)
+                        ForEach(groups, id: \.name) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(group.name).font(AppTypography.label).accessibilityAddTraits(.isHeader)
+                                ForEach(group.items) { file in fileButton(file.path, title: file.title) }
                             }
+                            .padding(.bottom, 5)
                         }
                     }
                 }
@@ -232,8 +259,59 @@ struct ProjectDocumentsPane: View {
             .font(AppTypography.detail)
         }
         .background(Color(nsColor: .controlBackgroundColor))
-        .task(id: revision + localRevision) {
+        .task(id: fileRevision) {
+            guard fileRevision != nil else { return }
             await model.reload(project: project, folders: treeState.expanded(project.id))
+        }
+    }
+
+    private var artifactFilter: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Filtrar artefatos", text: Binding(get: { treeState.artifactQuery(project.id) },
+                                                        set: { treeState.filterArtifacts($0, project: project.id) }))
+                .textFieldStyle(.plain)
+                .focused($artifactFilterFocused)
+                .task(id: searchRequest) {
+                    guard let request = searchRequest, request.projectID == project.id else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, request == searchRequest else { return }
+                    artifactFilterFocused = true
+                    searchRequest = nil
+                }
+                .accessibilityIdentifier("artifact-filter")
+                .accessibilityHint("Digite um título ou caminho. Enter abre o único resultado.")
+                .onSubmit {
+                    let matches = matchingArtifacts
+                    if matches.count == 1, let item = matches.first { openArtifact(item.path) }
+                }
+            if !treeState.artifactQuery(project.id).isEmpty {
+                Button {
+                    treeState.filterArtifacts("", project: project.id)
+                    artifactFilterFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Limpar filtro de artefatos")
+            }
+        }
+        .font(AppTypography.detail)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func artifactGroups(_ visible: [ProjectDocuments.Artifact]) -> [(name: String, items: [ProjectDocuments.Artifact])] {
+        let itemsByGroup = Dictionary(grouping: visible, by: \.group)
+        var seen: Set<String> = []
+        return artifacts.compactMap { artifact in
+            guard seen.insert(artifact.group).inserted, let items = itemsByGroup[artifact.group] else { return nil }
+            return (artifact.group, items)
         }
     }
 
@@ -295,9 +373,8 @@ struct ProjectDocumentsPane: View {
     }
 
     private func fileButton(_ path: String, title: String) -> some View {
-        let isPrototype = path == WorkspaceDocument.prototypePath
-        return Button {
-            if isPrototype { openReport(path) } else { openFile(path, false) }
+        Button {
+            openArtifact(path)
         } label: {
             Label(title, systemImage: WorkspaceDocument.isDiagram(path) ? "point.3.connected.trianglepath.dotted" : "doc.text")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -315,6 +392,10 @@ struct ProjectDocumentsPane: View {
             }
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded { openFile(path, true) })
+    }
+
+    private func openArtifact(_ path: String) {
+        if path == WorkspaceDocument.prototypePath { openReport(path) } else { openFile(path, false) }
     }
 
 }

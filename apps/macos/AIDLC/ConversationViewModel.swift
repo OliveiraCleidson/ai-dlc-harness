@@ -100,7 +100,7 @@ final class ConversationViewModel: ObservableObject {
 
     private let historyStore: ChatHistoryStore?
     private let historyKeyOverride: String?
-    private var conversationID = UUID()
+    private(set) var conversationID = UUID()
     private var drafts: [UUID: String] = [:]
 
     private let transportClient: any ACPTransport

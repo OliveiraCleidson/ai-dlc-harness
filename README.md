@@ -4,7 +4,7 @@ AI-DLC Harness is a native macOS app for running the AI-Driven Development Life 
 
 The desktop app uses SwiftUI. A Go helper handles agent connections, project inspection, and workflow state. Xcode bundles the helper inside the macOS app, and the helper also builds as a standalone CLI.
 
-Current version **v0.1.0**. [Changelog](CHANGELOG.md)
+Current version **v0.2.0**. [Changelog](CHANGELOG.md)
 
 ## Preview
 
@@ -71,10 +71,26 @@ When an adapter is available for installation, **Install ACP** (`Instalar ACP`) 
 
 - **Start a project.** Enter a name and confirm or edit the suggested folder under `~/AI-DLC/Projetos/`. New projects use `code/` for implementation, `docs/` for deliverables, and `tmp/` for temporary files. The workflow uses `vision.md` and `tech-env.md` at the project root and stores its records under `aidlc-docs/`.
 - **Import an existing project.** The preview shows the detected stage, available evidence, and proposed changes before writing. For a clean Git checkout, the app suggests a new local branch. Confirmation applies the harness resources and keeps the project's layout, source files, and audit history. Ambiguous state can be reviewed with an optional Codex analysis of a read-only snapshot. Interrupted imports can resume from their receipt.
-- **Review the work.** Answer requirements questions in the chat and review the batch before sending. Open requirements, diagrams, and HTML prototypes from **Artifacts** (`Artefatos`). The workspace also has a file navigator and a browser tab. The phase indicator follows the workflow records in `aidlc-docs/aidlc-state.md`.
+- **Review the work.** Answer decision questions for requirements, user stories, application design, and units of work in the chat. Review the batch before sending. Open requirements, diagrams, and HTML prototypes from **Artifacts** (`Artefatos`), and use the project header to return to a pending review. The phase indicator follows `aidlc-docs/aidlc-state.md`. When an imported project is waiting for a Construction plan review, open the plan for the current unit before approving it.
 - **Hand off or build.** After the applicable Inception reviews, use **Exit with Artifacts** (`Encerrar com artefatos`) to save a handoff in `aidlc-docs/handoff.md`, or use **Start Construction** (`Iniciar Construction`) to authorize implementation. During preparation and Inception, the project agent works in an isolated copy and the helper publishes workflow artifacts back to the project.
 
-The chat supports streaming responses, tool activity, Markdown, text attachments, and queued messages. Enter sends a message, Shift+Enter inserts a newline, and `/` lists commands advertised by the agent. Conversation history stays in local SQLite. Session resume is available when the connection supports it. ElevenLabs voice is optional and uses a Keychain-stored API key.
+Filter the artifact panel by title or path, then press Enter when one match remains. Use **Files** (`Arquivos`) in the same panel to browse the project tree.
+
+If the workflow is waiting for answers while the question document is missing, use **Ask Agent for Questions** (`Pedir perguntas ao agente`) in the decision card.
+
+The chat supports streaming responses, tool activity, Markdown, text attachments, and queued messages. Conversation history stays in local SQLite. Session resume is available when the connection supports it. ElevenLabs voice is optional and uses a Keychain-stored API key.
+
+Type `/` to see commands advertised by the agent, use ↑ or ↓ to choose a matching command, and press Tab or Enter to complete it. After a response in the main project chat, select a suggested reply or start typing it and press Tab. The result is an editable draft. Enter sends the completed draft, Shift+Enter adds a newline, and Escape dismisses a visible suggestion.
+
+The **Workspace** (`Área de trabalho`) menu lists the shell shortcuts.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘1 | Return to the main tab |
+| ⌥⌘← / ⌥⌘→ | Switch to the previous or next tab |
+| ⌥⌘2 | Show or hide the artifact panel |
+| ⇧⌘F | Open the artifact panel and focus its search field |
+| ⌥⌘B | Open a browser tab |
 
 The harness includes AWS AI-DLC v1.0.1 rules under MIT-0 and local skills for project preparation and visual design. [Rule provenance](internal/workflow/assets/aws-source.json) · [AWS AI-DLC rules license](internal/workflow/assets/aws/LICENSE)
 

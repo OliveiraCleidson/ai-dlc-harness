@@ -145,7 +145,7 @@ func main() {
 		if err := decoder.Decode(&submission); err != nil {
 			fail(err)
 		}
-		batch, err := workflow.SaveProjectAnswers(arguments[2], submission)
+		batch, err := harness.SaveAnswers(context.Background(), arguments[2], submission)
 		encode(batch, err)
 	case len(arguments) == 2 && arguments[0] == "voice":
 		if err := voice.Run(context.Background(), arguments[1], os.Stdin, os.Stdout); err != nil {

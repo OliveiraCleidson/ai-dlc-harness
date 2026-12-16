@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @MainActor
@@ -23,12 +24,21 @@ final class WorkflowDecision: ObservableObject {
         let visual: VisualReview?
         let issue: String?
         let document: String?
+        let approvalStarted: Bool
+        let questionRecoveryRevision: String?
         var isDesign: Bool { kind == "design" }
+        var isConstructionPlan: Bool { kind == "construction-plan" }
+        var reviewPaths: [String] {
+            if isDesign { return visual?.paths ?? [] }
+            if isConstructionPlan, let document { return [document] }
+            return []
+        }
         var subject: String {
             switch kind {
             case "plan": "o plano do workflow"
             case "units": "a divisão em unidades"
             case "design": "o design da aplicação"
+            case "construction-plan": "o plano de geração de código"
             default: "os requisitos"
             }
         }
@@ -43,16 +53,18 @@ final class WorkflowDecision: ObservableObject {
         }
         var title: String {
             switch kind {
-            case "questions": "Responder perguntas"
+            case "questions": questionRecoveryRevision == nil ? "Responder perguntas" : "Preparar perguntas"
             case "plan": "Revisar plano"
             case "units": "Revisar unidades"
             case "design": "Revisar design"
+            case "construction-plan": "Revisar plano de geração de código"
             default: "Revisar requisitos"
             }
         }
     }
 
     struct Batch: Codable {
+        let document: String
         let revision: String
         let questions: [Question]
     }
@@ -62,9 +74,15 @@ final class WorkflowDecision: ObservableObject {
         let text: String
         let options: [Option]
         let answer: String?
+        var definition: QuestionDefinition { .init(text: text, options: options) }
     }
 
-    struct Option: Codable, Identifiable {
+    struct QuestionDefinition: Codable, Equatable {
+        let text: String
+        let options: [Option]
+    }
+
+    struct Option: Codable, Identifiable, Equatable {
         let id: String
         let label: String
         let other: Bool?
@@ -77,6 +95,7 @@ final class WorkflowDecision: ObservableObject {
     }
 
     private struct Submission: Encodable {
+        let document: String
         let revision: String
         let answers: [Answer]
     }
@@ -84,12 +103,18 @@ final class WorkflowDecision: ObservableObject {
     private struct ProjectStatus: Decodable {
         let gate: String?
         let gateRevision: String?
+        let gateDocument: String?
         let visualReview: Gate.VisualReview?
+        let gateApprovalStarted: Bool?
     }
 
     private struct ReviewDelivery: Codable {
         let identity: String
         let text: String
+    }
+
+    private struct DraftConflict: LocalizedError {
+        var errorDescription: String? { "O rascunho mudou em outra janela. Confira as respostas atualizadas." }
     }
 
     enum Delivery: String, Codable { case editing, writing, written, submitted, uncertain }
@@ -101,16 +126,26 @@ final class WorkflowDecision: ObservableObject {
         var savedRevision: String?
         var identity: String?
         var turn: UUID?
+        var notice: String?
+        var definitions: [String: QuestionDefinition]?
+    }
+
+    struct QuestionNavigation {
+        var index = 0
+        var reviewing = false
+        var editingReview = false
     }
 
     static let questionsPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
     nonisolated static let requirementsPath = "aidlc-docs/inception/requirements/requirements.md"
+    private static var answerWrites: Set<String> = []
 
     let project: ChatHistoryStore.Project
     private let store: ChatHistoryStore
-    private var key: String { "questions:\(project.id.uuidString):\(ProjectProfile.execution.rawValue)" }
-    private var notice: String {
-        "Preenchi os campos [Answer] em \(Self.questionsPath). Leia as respostas e continue até a revisão formal dos requisitos."
+    private var questionDocument = WorkflowDecision.questionsPath
+    private var key: String {
+        let prefix = "questions:\(project.id.uuidString):\(ProjectProfile.execution.rawValue)"
+        return questionDocument == Self.questionsPath ? prefix : "\(prefix):\(questionDocument)"
     }
 
     @Published private(set) var batch: Batch?
@@ -119,8 +154,11 @@ final class WorkflowDecision: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var loading = true
     @Published private(set) var sentReview = false
-    @Published private var openedDesign: [String: String] = [:]
+    @Published private(set) var questionNavigation = QuestionNavigation()
+    @Published private var openedReviewDocuments: [String: String] = [:]
     private var loaded = false
+    private var questionLoad: UUID?
+    private var savedDraftPayload: String?
 
     init(project: ChatHistoryStore.Project, store: ChatHistoryStore) {
         self.project = project
@@ -128,45 +166,112 @@ final class WorkflowDecision: ObservableObject {
     }
 
     var pending: [Question] { batch?.questions.filter { ($0.answer ?? "").isEmpty } ?? [] }
-    var allAnswered: Bool {
-        !pending.isEmpty && pending.allSatisfy { question in
-            guard let answer = choice(for: question.id),
-                  let option = question.options.first(where: { $0.id == answer.option }) else { return false }
-            return option.other != true || !answer.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+    var answeredCount: Int { pending.count(where: isAnswered) }
+    var allAnswered: Bool { !pending.isEmpty && answeredCount == pending.count }
+
+    func isAnswered(_ question: Question) -> Bool {
+        guard let answer = choice(for: question.id),
+              let option = question.options.first(where: { $0.id == answer.option }) else { return false }
+        return option.other != true || !answer.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func choice(for id: String) -> Answer? { draft?.answers.first { $0.id == id } }
 
-    func load(force: Bool = false) async {
-        guard !busy, !loaded || force else { return }
+    func showQuestion(_ index: Int) {
+        guard !busy, pending.indices.contains(index) else { return }
+        questionNavigation = QuestionNavigation(index: index)
+    }
+
+    func reviewAnswers() {
+        guard !busy, allAnswered else { return }
+        questionNavigation.reviewing = true
+        questionNavigation.editingReview = false
+        error = nil
+    }
+
+    func editReviewedAnswer(_ index: Int) {
+        guard !busy, questionNavigation.reviewing, pending.indices.contains(index) else { return }
+        questionNavigation = QuestionNavigation(index: index, editingReview: true)
+    }
+
+    func refreshDraftIfChanged(document: String) async {
+        guard !busy, !loading, loaded, questionDocument == document else { return }
+        do {
+            guard try store.workflowDraft(key) != savedDraftPayload else { return }
+            await load(document: document, force: true)
+        } catch {
+            errorMessage(error)
+        }
+    }
+
+    func load(document: String, force: Bool = false) async {
+        guard !busy, !loaded || force || questionDocument != document else { return }
+        if questionDocument != document {
+            questionDocument = document
+            batch = nil
+            draft = nil
+            savedDraftPayload = nil
+            loaded = false
+        }
+        let request = UUID()
+        questionLoad = request
         loading = true
-        defer { loading = false }
+        defer {
+            if questionLoad == request {
+                questionLoad = nil
+                loading = false
+            }
+        }
         do {
             let current = try await ProjectDocuments.request(Batch.self, "questions", project: project)
-            guard !Task.isCancelled, !busy else { return }
-            var previous: Draft?
-            if let saved = try store.workflowDraft(key) {
-                previous = try JSONDecoder().decode(Draft.self, from: Data(saved.utf8))
+            guard !Task.isCancelled, !busy, questionLoad == request else { return }
+            guard current.document == document else {
+                throw ProjectDocuments.Failure(message: "A etapa de perguntas mudou. Atualize o andamento para ler o documento atual.")
             }
+            let previousBatch = batch
+            let previousPayload = savedDraftPayload
+            savedDraftPayload = try store.workflowDraft(key)
+            let changedElsewhere = loaded && previousBatch?.revision == current.revision && previousPayload != savedDraftPayload
+            let previous = try decodeDraft(savedDraftPayload)
             batch = current
-            if var previous, previous.delivery == .writing, matches(current, previous.answers) {
-                previous.delivery = .written
-                previous.savedRevision = current.revision
-                try persist(previous)
+            if previousBatch?.revision != current.revision { questionNavigation = QuestionNavigation() }
+            else if changedElsewhere { questionNavigation = QuestionNavigation(index: questionNavigation.index) }
+            if let previous, previous.delivery == .writing, Self.answerWrites.contains(key) {
+                draft = previous
+            } else if let previous, previous.delivery == .writing, matches(current, previous.answers) {
+                try persist(written(previous, revision: current.revision))
             } else if let previous, previous.savedRevision == current.revision {
                 draft = previous
-            } else if let previous, previous.revision == current.revision {
-                var editing = previous
-                editing.delivery = .editing
-                draft = editing
+            } else if var previous, previous.revision == current.revision {
+                if previous.delivery == .writing { previous.delivery = .editing }
+                draft = previous
             } else {
-                draft = Draft(revision: current.revision)
+                var updated = Draft(revision: current.revision)
+                if let previous, previous.delivery == .editing {
+                    updated.answers = previous.answers.filter { answer in
+                        let previousDefinition = previous.definitions?[answer.id]
+                            ?? (previousBatch?.revision == previous.revision
+                                ? previousBatch?.questions.first(where: { $0.id == answer.id })?.definition : nil)
+                        guard let previousDefinition,
+                              let new = pending.first(where: { $0.id == answer.id }) else { return false }
+                        return previousDefinition == new.definition
+                    }
+                }
+                draft = updated
+                if !updated.answers.isEmpty {
+                    updated.definitions = definitions(for: updated.answers)
+                    do {
+                        try persist(updated)
+                    } catch {
+                        errorMessage(error)
+                        return
+                    }
+                }
             }
             loaded = true
-            error = nil
+            error = changedElsewhere ? DraftConflict().localizedDescription : nil
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled, questionLoad == request {
                 errorMessage(error)
                 batch = nil
             }
@@ -185,55 +290,117 @@ final class WorkflowDecision: ObservableObject {
     }
 
     private func storeAnswer(_ answer: Answer) {
-        guard var draft, draft.delivery == .editing else { return }
-        draft.answers.removeAll { $0.id == answer.id }
-        draft.answers.append(answer)
-        do { try persist(draft) } catch { errorMessage(error) }
+        guard !busy, !loading, var draft, draft.delivery == .editing else { return }
+        do {
+            let latest = try store.workflowDraft(key)
+            let merged = latest != savedDraftPayload
+            if merged {
+                guard let current = try decodeDraft(latest), current.revision == draft.revision,
+                      current.delivery == .editing else { throw DraftConflict() }
+                draft = current
+                savedDraftPayload = latest
+            }
+            draft.answers.removeAll { $0.id == answer.id }
+            draft.answers.append(answer)
+            draft.definitions = definitions(for: draft.answers)
+            try persist(draft)
+            if merged {
+                questionNavigation = QuestionNavigation(index: questionNavigation.index)
+                errorMessage(DraftConflict())
+            }
+        } catch is DraftConflict {
+            loading = true
+            Task { await refreshConflictingDraft() }
+        } catch { errorMessage(error) }
+    }
+
+    private func definitions(for answers: [Answer]) -> [String: QuestionDefinition] {
+        let ids = Set(answers.map(\.id))
+        return Dictionary(uniqueKeysWithValues: pending.filter { ids.contains($0.id) }.map { ($0.id, $0.definition) })
+    }
+
+    private func decodeDraft(_ payload: String?) throws -> Draft? {
+        guard let payload else { return nil }
+        return try JSONDecoder().decode(Draft.self, from: Data(payload.utf8))
     }
 
     private func persist(_ value: Draft) throws {
         let data = try JSONEncoder().encode(value)
-        try store.saveWorkflowDraft(String(decoding: data, as: UTF8.self), key: key)
+        let payload = String(decoding: data, as: UTF8.self)
+        guard try store.replaceWorkflowDraft(payload, key: key, replacing: savedDraftPayload) else { throw DraftConflict() }
+        savedDraftPayload = payload
         draft = value
+    }
+
+    private func written(_ value: Draft, revision: String) -> Draft {
+        var updated = value
+        updated.delivery = .written
+        updated.savedRevision = revision
+        updated.notice = "Preenchi os campos [Answer] em \(questionDocument), revisão \(revision). Leia as respostas e siga a etapa atual até a próxima decisão humana."
+        return updated
+    }
+
+    private func notice(for value: Draft) -> String {
+        value.notice ?? "Preenchi os campos [Answer] em \(Self.questionsPath). Leia as respostas e continue até a revisão formal dos requisitos."
     }
 
     func submit(_ session: ConversationViewModel) async {
         guard !busy, allAnswered, var draft, draft.delivery == .editing,
               let identity = session.workflowIdentity(for: project.id), let attempt = session.readyAttempt else { return }
+        let reviewedPayload = savedDraftPayload
         busy = true
-        defer { busy = false }
+        var ownsWrite = false
+        defer {
+            if ownsWrite { Self.answerWrites.remove(key) }
+            busy = false
+        }
         do {
             error = nil
-            try await verifyGate("questions", revision: draft.revision)
+            try await verifyGate("questions", revision: draft.revision, document: questionDocument)
             guard session.workflowIdentity(for: project.id) == identity, session.readyAttempt == attempt else { return }
+            guard savedDraftPayload == reviewedPayload, try store.workflowDraft(key) == reviewedPayload else {
+                await refreshConflictingDraft()
+                return
+            }
             draft.identity = identity
             draft.delivery = .writing
             try persist(draft)
-            let payload = try JSONEncoder().encode(Submission(revision: draft.revision, answers: draft.answers))
+            Self.answerWrites.insert(key)
+            ownsWrite = true
+            let payload = try JSONEncoder().encode(Submission(document: questionDocument, revision: draft.revision, answers: draft.answers))
             let saved = try await ProjectDocuments.request(Batch.self, "answers", project: project, payload: payload)
-            draft.savedRevision = saved.revision
-            draft.delivery = .written
+            draft = written(draft, revision: saved.revision)
             try persist(draft)
             batch = saved
             try notify(session, using: draft, attempt: attempt)
         } catch {
             let message = error.localizedDescription
             // A crash or a lost helper response may have happened after the file write.
-            if self.draft?.delivery == .writing,
-               let current = try? await ProjectDocuments.request(Batch.self, "questions", project: project) {
+            if ownsWrite, self.draft?.delivery == .writing,
+               let current = try? await ProjectDocuments.request(Batch.self, "questions", project: project),
+               current.document == questionDocument {
                 batch = current
                 if matches(current, draft.answers) {
-                    draft.savedRevision = current.revision
-                    draft.delivery = .written
+                    draft = written(draft, revision: current.revision)
                 } else if current.revision == draft.revision {
                     draft.delivery = .editing
                 } else {
                     draft = Draft(revision: current.revision)
                 }
                 try? persist(draft)
+            } else if error is DraftConflict {
+                await refreshConflictingDraft()
+                return
             }
             self.error = message
         }
+    }
+
+    private func refreshConflictingDraft() async {
+        busy = false
+        await load(document: questionDocument, force: true)
+        questionNavigation = QuestionNavigation(index: questionNavigation.index)
+        if error == nil { errorMessage(DraftConflict()) }
     }
 
     func retryNotice(_ session: ConversationViewModel) async {
@@ -243,12 +410,13 @@ final class WorkflowDecision: ObservableObject {
         defer { busy = false }
         do {
             let current = try await ProjectDocuments.request(Batch.self, "questions", project: project)
-            guard current.revision == draft.savedRevision, matches(current, draft.answers) else {
+            guard current.document == questionDocument, current.revision == draft.savedRevision,
+                  matches(current, draft.answers) else {
                 throw ProjectDocuments.Failure(message: "O arquivo de respostas mudou. Confira o documento antes de avisar o agente.")
             }
-            try await verifyGate("questions", revision: current.revision)
+            try await verifyGate("questions", revision: current.revision, document: current.document)
             if let audit = try? await ProjectDocuments.request(ProjectDocuments.File.self, "read", project: project, ["aidlc-docs/audit.md"]),
-               String(decoding: audit.data, as: UTF8.self).contains(notice) {
+               String(decoding: audit.data, as: UTF8.self).contains(notice(for: draft)) {
                 draft.delivery = .submitted
                 try persist(draft)
                 return
@@ -266,7 +434,7 @@ final class WorkflowDecision: ObservableObject {
         draft.delivery = .uncertain
         try persist(draft)
         guard let revision = draft.savedRevision,
-              let turn = session.send(notice, intent: intent("questions", revision: revision, operation: "answer")) else {
+              let turn = session.send(notice(for: draft), intent: intent("questions", revision: revision, operation: "answer")) else {
             throw ProjectDocuments.Failure(message: "As respostas estão gravadas. O aviso ainda não foi confirmado.")
         }
         draft.turn = turn
@@ -280,7 +448,10 @@ final class WorkflowDecision: ObservableObject {
         do { try persist(draft) } catch { errorMessage(error) }
     }
 
-    private func reviewKey(_ revision: String) -> String { "review:\(project.id.uuidString):\(revision)" }
+    private func reviewKey(_ revision: String, gate: Gate) -> String {
+        let scope = gate.isConstructionPlan ? "construction-review" : "review"
+        return "\(scope):\(project.id.uuidString):\(revision)"
+    }
     private func designKey(_ revision: String) -> String { "design-review:\(project.id.uuidString):\(revision)" }
 
     private func intent(_ gate: String, revision: String, operation: String, repeatable: Bool = true) -> ConversationViewModel.StageIntent {
@@ -293,21 +464,21 @@ final class WorkflowDecision: ObservableObject {
         return "\(context):\(identity)"
     }
 
-    func markDesignViewed(_ path: String, revision: String) {
-        if openedDesign[path] != revision { openedDesign[path] = revision }
+    func markReviewDocumentViewed(_ path: String, revision: String) {
+        if openedReviewDocuments[path] != revision { openedReviewDocuments[path] = revision }
     }
 
-    func hasViewedDesign(_ gate: Gate) -> Bool {
-        guard let visual = gate.visual, let revision = gate.revision else { return false }
-        return visual.paths.allSatisfy { openedDesign[$0] == revision }
+    func hasViewedReview(_ gate: Gate) -> Bool {
+        guard let revision = gate.revision, !gate.reviewPaths.isEmpty else { return false }
+        return gate.reviewPaths.allSatisfy { openedReviewDocuments[$0] == revision }
     }
 
     func loadReview(_ gate: Gate) {
         error = nil
         sentReview = false
         guard let revision = gate.revision else { return }
-        if gate.visual?.approved == true { sentReview = true; return }
-        do { sentReview = try store.workflowDraft(gate.isDesign ? designKey(revision) : reviewKey(revision)) != nil }
+        if gate.visual?.approved == true || gate.approvalStarted { sentReview = true; return }
+        do { sentReview = try store.workflowDraft(gate.isDesign ? designKey(revision) : reviewKey(revision, gate: gate)) != nil }
         catch { errorMessage(error) }
     }
 
@@ -315,7 +486,8 @@ final class WorkflowDecision: ObservableObject {
     func review(_ session: ConversationViewModel, gate: Gate, changes: String? = nil, includeStories: Bool = false) async -> Bool {
         guard !sentReview, !busy, let revision = gate.revision,
               let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return false }
-        if gate.isDesign && changes == nil && !hasViewedDesign(gate) { return false }
+        guard !gate.isConstructionPlan || (changes == nil && session.target?.project?.construction == true) else { return false }
+        if (gate.isDesign || gate.isConstructionPlan) && changes == nil && !hasViewedReview(gate) { return false }
         busy = true
         defer { busy = false }
         do {
@@ -331,13 +503,19 @@ final class WorkflowDecision: ObservableObject {
                 sentReview = true
                 return claimed && sendDesignApproval(session, revision: revision)
             }
-            let approval = gate.kind == "review" && includeStories
-                ? "Aprovo explicitamente os requisitos de \(Self.requirementsPath) e escolho incluir a etapa User Stories."
-                : "Aprovo explicitamente \(gate.subject) de \(gate.documentPath). Registre a aprovação em aidlc-docs/audit.md e prossiga apenas nas etapas aplicáveis de Inception."
+            let approval: String
+            if gate.isConstructionPlan {
+                approval = "Aprovo explicitamente o plano desta unidade em \(gate.documentPath), revisão \(revision). " +
+                    "Registre a aprovação em aidlc-docs/audit.md, siga apenas o plano desta unidade e pare na próxima revisão humana."
+            } else if gate.kind == "review" && includeStories {
+                approval = "Aprovo explicitamente os requisitos de \(Self.requirementsPath) e escolho incluir a etapa User Stories."
+            } else {
+                approval = "Aprovo explicitamente \(gate.subject) de \(gate.documentPath). Registre a aprovação em aidlc-docs/audit.md e prossiga apenas nas etapas aplicáveis de Inception."
+            }
             let text = changes.map { "Solicito ajustes em \(gate.documentPath): \($0)" } ?? approval
             if changes == nil {
                 let delivery = try JSONEncoder().encode(ReviewDelivery(identity: identity, text: text))
-                let claimed = try store.claimWorkflowDecision(String(decoding: delivery, as: UTF8.self), key: reviewKey(revision))
+                let claimed = try store.claimWorkflowDecision(String(decoding: delivery, as: UTF8.self), key: reviewKey(revision, gate: gate))
                 sentReview = true
                 guard claimed else { return false }
             }
@@ -350,6 +528,7 @@ final class WorkflowDecision: ObservableObject {
     func retryReview(_ session: ConversationViewModel, gate: Gate) async {
         guard gate.visual?.approved != true, !busy, let revision = gate.revision,
               let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return }
+        guard !gate.isConstructionPlan || session.target?.project?.construction == true else { return }
         busy = true
         defer { busy = false }
         do {
@@ -357,7 +536,10 @@ final class WorkflowDecision: ObservableObject {
             let state = try await verifyGate(gate.kind, revision: revision)
             guard state.visualReview?.approved != true,
                   reviewIdentity(session) == identity, session.readyAttempt == attempt else { return }
-            let stored = try store.workflowDraft(gate.isDesign ? designKey(revision) : reviewKey(revision))
+            if state.gateApprovalStarted == true {
+                throw ProjectDocuments.Failure(message: "Confira a auditoria e atualize o andamento para reconciliar esta aprovação.")
+            }
+            let stored = try store.workflowDraft(gate.isDesign ? designKey(revision) : reviewKey(revision, gate: gate))
             if gate.isDesign, stored == identity {
                 _ = sendDesignApproval(session, revision: revision)
             } else if !gate.isDesign, let stored,
@@ -381,20 +563,31 @@ final class WorkflowDecision: ObservableObject {
         return true
     }
 
-    func sendManualAnswer(_ answer: String, revision: String?, in session: ConversationViewModel) -> Bool {
-        guard session.workflowIdentity(for: project.id) != nil, !busy else { return false }
-        let decision = revision.map { intent("questions", revision: $0, operation: "answer", repeatable: false) }
-        return session.send(answer.trimmingCharacters(in: .whitespacesAndNewlines), intent: decision) != nil
+    func sendManualAnswer(_ answer: String, document: String, revision: String?, in session: ConversationViewModel) -> Bool {
+        guard session.workflowIdentity(for: project.id) != nil, !busy, let revision else { return false }
+        let text = "Registre esta resposta às perguntas em \(document) e aguarde a decisão humana da próxima revisão.\n\n"
+            + answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        return session.send(text, intent: intent("questions", revision: revision, operation: "answer", repeatable: false)) != nil
     }
 
-    func notifyAboutExistingAnswers(revision: String?, in session: ConversationViewModel) {
-        _ = sendManualAnswer("Consulte as respostas já preenchidas em \(Self.questionsPath). Indique as pendências, se houver, e aguarde a revisão humana.",
-                             revision: revision, in: session)
+    func notifyAboutExistingAnswers(document: String, revision: String?, in session: ConversationViewModel) {
+        guard session.workflowIdentity(for: project.id) != nil, !busy, let revision else { return }
+        let notice = "Consulte as respostas já preenchidas em \(document). Indique as pendências, se houver, e aguarde a revisão humana."
+        _ = session.send(notice, intent: intent("questions", revision: revision, operation: "answer", repeatable: false))
     }
 
-    @discardableResult private func verifyGate(_ gate: String, revision: String) async throws -> ProjectStatus {
+    func requestQuestionDocument(_ gate: Gate, in session: ConversationViewModel) {
+        guard gate.kind == "questions", let document = gate.document, let revision = gate.questionRecoveryRevision,
+              !busy, session.permissions.isEmpty, session.workflowIdentity(for: project.id) != nil else { return }
+        let message = "Prepare o documento de perguntas da etapa atual em \(document). Use as regras do AI-DLC, cabeçalhos '## Question N', " +
+            "alternativas com letra e campos '[Answer]:' em branco. Mantenha a etapa e as decisões registradas. " +
+            "Grave apenas esse documento e aguarde minhas respostas."
+        _ = session.send(message, intent: intent(gate.kind, revision: revision, operation: "prepare-questions", repeatable: false))
+    }
+
+    @discardableResult private func verifyGate(_ gate: String, revision: String, document: String? = nil) async throws -> ProjectStatus {
         let state = try await ProjectDocuments.request(ProjectStatus.self, "status", project: project)
-        guard state.gate == gate, state.gateRevision == revision else {
+        guard state.gate == gate, state.gateRevision == revision, document == nil || state.gateDocument == document else {
             throw ProjectDocuments.Failure(message: "O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
         }
         return state
@@ -412,21 +605,30 @@ final class WorkflowDecision: ObservableObject {
 }
 
 struct WorkflowDecisionCard: View {
+    private struct LoadTrigger: Equatable {
+        let gate: WorkflowDecision.Gate
+        let waitingForPreviousWrite: Bool
+    }
+
     let gate: WorkflowDecision.Gate
     @ObservedObject var decision: WorkflowDecision
     @ObservedObject var session: ConversationViewModel
     let openArtifact: (String) -> Void
 
-    @State private var index = 0
-    @State private var reviewing = false
+    @Environment(\.appearsActive) private var appearsActive
     @State private var collapsed = false
     @State private var requestingChanges = false
     @State private var changes = ""
     @State private var manualAnswer = ""
 
-    private var canSend: Bool { session.workflowIdentity(for: decision.project.id) != nil && !decision.busy }
+    private var canSend: Bool {
+        session.workflowIdentity(for: decision.project.id) != nil && session.permissions.isEmpty && !decision.busy
+    }
+    private var questionIndex: Int { min(decision.questionNavigation.index, max(decision.pending.count - 1, 0)) }
 
     var body: some View {
+        let trigger = LoadTrigger(gate: gate, waitingForPreviousWrite: gate.kind == "questions" && decision.busy
+                                  && gate.document != decision.batch?.document)
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(gate.title)
@@ -437,7 +639,7 @@ struct WorkflowDecisionCard: View {
             }
             if !collapsed {
                 if gate.kind == "questions" { questions } else { review }
-                if let error = decision.error {
+                if let error = decision.error, gate.questionRecoveryRevision == nil {
                     Label(error, systemImage: "exclamationmark.circle")
                 }
             }
@@ -446,106 +648,191 @@ struct WorkflowDecisionCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
-        .task(id: gate) {
+        .task(id: trigger) {
             if gate.kind == "questions" {
-                if decision.draft?.delivery == .editing { index = 0; reviewing = false }
-                await decision.load(force: true)
+                if gate.questionRecoveryRevision == nil, !trigger.waitingForPreviousWrite, let document = gate.document {
+                    await decision.load(document: document, force: true)
+                }
             } else {
                 decision.loadReview(gate)
             }
         }
-        .onChange(of: session.completedTurn) { decision.confirmNotice($0) }
+        .onChange(of: appearsActive) { active in
+            guard active, gate.kind == "questions", gate.questionRecoveryRevision == nil, let document = gate.document else { return }
+            Task { await decision.refreshDraftIfChanged(document: document) }
+        }
     }
 
     @ViewBuilder private var questions: some View {
-        if decision.loading {
+        if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
+        if gate.questionRecoveryRevision != nil {
+            Button("Pedir perguntas ao agente") { decision.requestQuestionDocument(gate, in: session) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSend)
+            Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
+                .buttonStyle(.link)
+        } else if let document = gate.document {
+            questionForm(document)
+        } else {
+            Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
+        }
+    }
+
+    @ViewBuilder private func questionForm(_ document: String) -> some View {
+        if decision.loading || (decision.batch != nil && decision.batch?.document != document) {
             ProgressView("Lendo perguntas…")
+        } else if decision.draft?.delivery == .writing {
+            if !decision.busy {
+                Text("Confira o estado da gravação das respostas.")
+                Button("Atualizar respostas") { Task { await decision.load(document: document, force: true) } }
+            }
         } else if let delivery = decision.draft?.delivery, delivery != .editing {
             Text(delivery == .submitted ? "Respostas gravadas e aviso enviado ao agente do projeto." : "Confirme o envio das respostas gravadas.")
             HStack {
-                Button("Abrir perguntas") { openArtifact(WorkflowDecision.questionsPath) }
+                Button("Abrir perguntas") { openArtifact(document) }
                 if delivery == .written || delivery == .uncertain {
                     Button("Confirmar envio") { Task { await decision.retryNotice(session) } }
                         .disabled(!canSend)
                 }
             }
-        } else if let question = decision.pending.dropFirst(index).first {
-            if reviewing {
+        } else if let question = decision.pending.dropFirst(questionIndex).first {
+            questionProgress
+            if decision.questionNavigation.reviewing {
                 Text("Revise suas respostas").font(AppTypography.label)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(decision.pending) { item in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.text).font(AppTypography.label)
-                                if let answer = decision.choice(for: item.id) {
-                                    Text(answer.detail.isEmpty ? item.options.first { $0.id == answer.option }?.label ?? answer.option : answer.detail)
+                        ForEach(Array(decision.pending.enumerated()), id: \.element.id) { position, item in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.text).font(AppTypography.label).accessibilityAddTraits(.isHeader)
+                                    if let answer = decision.choice(for: item.id) {
+                                        Text(answer.detail.isEmpty ? item.options.first { $0.id == answer.option }?.label ?? answer.option : answer.detail)
+                                    }
                                 }
+                                Spacer()
+                                Button("Editar") {
+                                    decision.editReviewedAnswer(position)
+                                }
+                                .buttonStyle(.link)
+                                .disabled(decision.busy)
+                                .accessibilityLabel("Editar resposta: \(item.text)")
+                                .accessibilityIdentifier("workflow-review-edit-\(item.id)")
                             }
+                            .accessibilityElement(children: .contain)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 140)
                 HStack {
-                    Button("Voltar") { reviewing = false }
+                    Button("Voltar") { decision.showQuestion(questionIndex) }
                     Spacer()
                     Button("Enviar respostas") { Task { await decision.submit(session) } }
                         .buttonStyle(.borderedProminent).disabled(!canSend || !decision.allAnswered)
                 }
             } else {
-                Text("Pergunta \(index + 1) de \(decision.pending.count)").foregroundStyle(.secondary)
-                Text(question.text).font(AppTypography.label)
+                Text("Pergunta \(questionIndex + 1) de \(decision.pending.count)").foregroundStyle(.secondary)
+                Text(question.text).font(AppTypography.body).fontWeight(.medium)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(question.options) { option in
+                            let selected = decision.choice(for: question.id)?.option == option.id
                             Button { decision.choose(option, for: question) } label: {
-                                Label(option.label, systemImage: decision.choice(for: question.id)?.option == option.id
-                                      ? "largecircle.fill.circle" : "circle")
+                                Label(option.label, systemImage: selected ? "largecircle.fill.circle" : "circle")
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? Color.accentColor.opacity(0.15) : .clear,
+                                                in: RoundedRectangle(cornerRadius: 6))
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("workflow-option-\(option.id)")
                         }
                         if let answer = decision.choice(for: question.id),
                            question.options.first(where: { $0.id == answer.option })?.other == true {
-                            TextField("Descreva a resposta", text: Binding(get: { answer.detail },
-                                      set: { decision.detail($0, for: question) }))
-                                .accessibilityIdentifier("workflow-other")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Detalhe da resposta").font(AppTypography.label)
+                                TextField("Descreva a resposta", text: Binding(get: { answer.detail },
+                                          set: { decision.detail($0, for: question) }))
+                                    .accessibilityLabel("Detalhe da resposta")
+                                    .accessibilityIdentifier("workflow-other")
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 120)
+                .id(question.id)
+                .disabled(decision.busy)
                 HStack {
-                    if index > 0 { Button("Voltar") { index -= 1 } }
-                    Spacer()
-                    if index + 1 < decision.pending.count {
-                        Button("Próxima") { index += 1 }
-                    } else {
-                        Button("Revisar respostas") { reviewing = true }
+                    if decision.questionNavigation.editingReview {
+                        Spacer()
+                        if let missing = decision.pending.firstIndex(where: { !decision.isAnswered($0) }), missing != questionIndex {
+                            Button("Responder pendências") { decision.showQuestion(missing) }
+                                .accessibilityIdentifier("workflow-remaining")
+                        }
+                        Button("Voltar à revisão", action: decision.reviewAnswers)
                             .disabled(!decision.allAnswered)
+                    } else {
+                        if questionIndex > 0 { Button("Voltar") { decision.showQuestion(questionIndex - 1) } }
+                        Spacer()
+                        if questionIndex + 1 < decision.pending.count {
+                            Button("Próxima") { decision.showQuestion(questionIndex + 1) }
+                        } else if let missing = decision.pending.firstIndex(where: { !decision.isAnswered($0) }), missing != questionIndex {
+                            Button("Responder pendências") { decision.showQuestion(missing) }
+                                .accessibilityIdentifier("workflow-remaining")
+                        }
+                        if decision.allAnswered || questionIndex + 1 == decision.pending.count {
+                            Button("Revisar respostas", action: decision.reviewAnswers)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!decision.allAnswered)
+                        }
                     }
                 }
+                .disabled(decision.busy)
             }
         } else {
-            Button("Abrir perguntas") { openArtifact(WorkflowDecision.questionsPath) }
+            Button("Abrir perguntas") { openArtifact(document) }
             if decision.batch == nil {
                 TextField("Escreva a resposta", text: $manualAnswer)
                 Button("Enviar resposta ao agente") {
-                    if decision.sendManualAnswer(manualAnswer, revision: gate.revision, in: session) { manualAnswer = "" }
+                    if decision.sendManualAnswer(manualAnswer, document: document, revision: gate.revision, in: session) { manualAnswer = "" }
                 }
-                .disabled(!canSend || manualAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSend || gate.revision == nil || manualAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Button("Avisar o agente sobre as respostas") {
-                decision.notifyAboutExistingAnswers(revision: gate.revision, in: session)
+                decision.notifyAboutExistingAnswers(document: document, revision: gate.revision, in: session)
             }
-            .disabled(!canSend)
-            Button("Reler perguntas") { index = 0; reviewing = false; Task { await decision.load(force: true) } }
+            .disabled(!canSend || gate.revision == nil)
+            Button("Reler perguntas") { Task { await decision.load(document: document, force: true) } }
+        }
+    }
+
+    private var questionProgress: some View {
+        let total = decision.pending.count
+        let answered = decision.answeredCount
+        return HStack(spacing: 8) {
+            Label("\(answered) de \(total) respondidas", systemImage: "list.bullet.clipboard")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("workflow-answer-progress")
+            ProgressView(value: Double(answered), total: Double(total))
+                .accessibilityHidden(true)
         }
     }
 
     @ViewBuilder private var review: some View {
-        if decision.sentReview {
+        if gate.approvalStarted {
+            Text("O envio da aprovação foi iniciado. Confira a auditoria e atualize o andamento antes de decidir novamente.")
+                .accessibilityIdentifier("construction-approval-started")
+            Text("Se a auditoria não registrar a aprovação, revise o plano e salve as correções antes de aprovar a nova versão.")
+                .foregroundStyle(AppTypography.secondaryText)
+            HStack {
+                Button("Abrir auditoria") { openArtifact("aidlc-docs/audit.md") }
+                if let path = gate.document { revealPlan(path) }
+            }
+        } else if decision.sentReview {
             if gate.visual?.approved != true {
                 Text("Aprovação registrada no app. Aguardando confirmação na auditoria do AI-DLC.")
                 Button("Confirmar envio da aprovação") { Task { await decision.retryReview(session, gate: gate) } }
@@ -564,8 +851,19 @@ struct WorkflowDecisionCard: View {
                         openArtifact(path)
                     }
                 }
-                if gate.visual != nil && !decision.hasViewedDesign(gate) {
+                if gate.visual != nil && !decision.hasViewedReview(gate) {
                     Text("Abra os artefatos desta revisão para liberar a aprovação. Você também pode revisar a fonte do diagrama.").foregroundStyle(.secondary)
+                }
+            } else if gate.isConstructionPlan {
+                if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
+                if let path = gate.document {
+                    Button("Abrir plano da unidade") { openArtifact(path) }
+                    revealPlan(path)
+                    if !decision.hasViewedReview(gate) {
+                        Text("Abra o plano desta revisão para liberar a aprovação.").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
                 }
             } else {
                 if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
@@ -592,15 +890,29 @@ struct WorkflowDecisionCard: View {
         }
     }
 
+    private func revealPlan(_ path: String) -> some View {
+        Button("Mostrar plano no Finder") {
+            let root = URL(fileURLWithPath: decision.project.path, isDirectory: true)
+            NSWorkspace.shared.activateFileViewerSelecting([root.appendingPathComponent(path)])
+        }
+        .buttonStyle(.link)
+        .help("Abra o arquivo de plano para editar. Em seguida, atualize o andamento para revisar a nova versão.")
+    }
+
     @ViewBuilder private var reviewActions: some View {
-        Button("Pedir ajustes") { requestingChanges = true }.disabled(gate.isDesign && gate.revision == nil)
+        if !gate.isConstructionPlan {
+            Button("Pedir ajustes") { requestingChanges = true }.disabled(gate.isDesign && gate.revision == nil)
+        }
         if gate.kind == "review" && (gate.offersStories || session.latestAnswer?.localizedCaseInsensitiveContains("Add User Stories") == true
             || session.latestAnswer?.localizedCaseInsensitiveContains("Incluir histórias") == true) {
             Button("Incluir histórias") { Task { await decision.review(session, gate: gate, includeStories: true) } }
                 .disabled(!canSend || gate.revision == nil)
         }
-        Button(gate.isDesign ? "Aprovar design" : "Aprovar e continuar") { Task { await decision.review(session, gate: gate) } }
+        Button(gate.isDesign ? "Aprovar design" : gate.isConstructionPlan ? "Aprovar plano e continuar" : "Aprovar e continuar") {
+            Task { await decision.review(session, gate: gate) }
+        }
             .buttonStyle(.borderedProminent)
-            .disabled(!canSend || gate.revision == nil || (gate.isDesign && !decision.hasViewedDesign(gate)))
+            .disabled(!canSend || gate.revision == nil || ((gate.isDesign || gate.isConstructionPlan) && !decision.hasViewedReview(gate))
+                      || (gate.isConstructionPlan && session.target?.project?.construction != true))
     }
 }

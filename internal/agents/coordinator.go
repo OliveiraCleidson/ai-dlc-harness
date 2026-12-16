@@ -121,7 +121,11 @@ func (session *coordinatorSession) Write(data []byte) (int, error) {
 	if event.Text == "end_turn" {
 		var err error
 		if session.planning != nil && !session.observer {
-			err = session.planning.Publish()
+			if session.intent != nil && session.intent.Operation == harness.PrepareQuestionsOperation {
+				err = session.store.PublishPreparedQuestions(session.planning.Path, session.intent.Revision)
+			} else {
+				err = session.planning.Publish()
+			}
 		}
 		if err == nil && !session.observer {
 			if confirmErr := session.store.ConfirmTurn(session.intent); confirmErr != nil {
@@ -151,12 +155,16 @@ func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.
 	} else if ok && session.planning != nil {
 		profile.Prompt += " Nesta sessão conduza somente a preparação e Inception. Trabalhe na cópia fornecida pelo app. " +
 			"Use aidlc-docs/inception/ para os artefatos, e atualize aidlc-docs/aidlc-state.md e aidlc-docs/audit.md. " +
+			"Salve as perguntas de Requirements Analysis em " + workflow.QuestionsPath + ", de User Stories em " + workflow.StoryPlanPath +
+			", de Application Design em " + workflow.DesignPlanPath + " e de Units Generation em " + workflow.UnitsPlanPath + ". " +
+			"Use cabeçalhos '## Question N', alternativas com letra e os campos '[Answer]:' em branco. Mantenha Current Stage na etapa atual e registre 'Status: Waiting for user answers' em Current Status somente depois de gravar o documento de perguntas. " +
 			"Execute as etapas aplicáveis até Units Generation quando previsto. Ao concluir as etapas aplicáveis, atualize o checklist sob '### 🔵 INCEPTION PHASE', com [x] para itens aprovados e '(skipped)' para dispensas confirmadas. " +
 			"No bloco '## Current Status', mantenha 'Lifecycle Phase: INCEPTION' e registre 'Status: Ready for handoff' somente após concluir a última revisão aplicável. " +
 			"Pare antes de Construction, inclusive após aprovar requisitos, plano ou design. A autorização para implementar é uma ação separada no aplicativo. " +
 			"Leia o código somente como contexto; concentre a saída nos artefatos de Inception."
 	} else if ok {
-		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia."
+		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia. " +
+			"Quando o estado indicar uma revisão pendente, identifique o artefato e aguarde uma decisão explícita antes de avançar."
 	}
 	return profile
 }

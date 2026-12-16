@@ -50,7 +50,8 @@ func TestQuestionRoundTripAndWorkflowGate(t *testing.T) {
 	}
 	write(QuestionsPath, questionData)
 	batch, err := ProjectQuestions(workspace)
-	if err != nil || len(batch.Questions) != 2 || !batch.Questions[0].Options[len(batch.Questions[0].Options)-1].Other {
+	if err != nil || batch.Revision != digest(questionData) || len(batch.Questions) != 2 ||
+		!batch.Questions[0].Options[len(batch.Questions[0].Options)-1].Other {
 		t.Fatalf("lote real não reconhecido: %+v %v", batch, err)
 	}
 	state := State{Phase: "inception", Stage: "Requirements Analysis - Awaiting answers", Status: "Blocked at the question-answer gate"}
@@ -83,10 +84,14 @@ func TestQuestionRoundTripAndWorkflowGate(t *testing.T) {
 	}
 
 	answers := []QuestionAnswer{{ID: "1", Option: "A"}, {ID: "2", Option: "X", Detail: "Somente para convidados"}}
-	if _, err := SaveProjectAnswers(workspace, QuestionSubmission{batch.Revision, answers[:1]}); err == nil {
+	if _, err := SaveProjectAnswers(workspace, QuestionSubmission{Revision: batch.Revision, Answers: answers}); err == nil {
+		t.Fatal("saved requirements answers after the workflow had moved to formal review")
+	}
+	write(stateSource, []byte("# AI-DLC State Tracking\n\n## Current Status\n- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Requirements Analysis\n- **Status**: Waiting for user answers\n"))
+	if _, err := SaveProjectAnswers(workspace, QuestionSubmission{Revision: batch.Revision, Answers: answers[:1]}); err == nil {
 		t.Fatal("aceitou lote parcial")
 	}
-	complete, err := SaveProjectAnswers(workspace, QuestionSubmission{batch.Revision, answers})
+	complete, err := SaveProjectAnswers(workspace, QuestionSubmission{Revision: batch.Revision, Answers: answers})
 	if err != nil || complete.Questions[0].Answer != "A" || complete.Questions[1].Answer != "X - Somente para convidados" {
 		t.Fatalf("respostas: %+v %v", complete, err)
 	}
@@ -99,11 +104,86 @@ func TestQuestionRoundTripAndWorkflowGate(t *testing.T) {
 	if string(saved) != want {
 		t.Fatalf("alterou o texto fora dos campos de resposta")
 	}
-	if _, err := SaveProjectAnswers(workspace, QuestionSubmission{batch.Revision, answers}); err == nil {
+	if _, err := SaveProjectAnswers(workspace, QuestionSubmission{Revision: batch.Revision, Answers: answers}); err == nil {
 		t.Fatal("aceitou revisão obsoleta")
 	}
 	if data, err := os.ReadFile(filepath.Join(workspace, QuestionsPath)); err != nil || string(data) != want {
 		t.Fatal("modificou após conflito")
+	}
+}
+
+func TestInceptionQuestionsFollowTheCurrentPlan(t *testing.T) {
+	workspace := t.TempDir()
+	raw, err := os.ReadFile("testdata/kiro-v1-requirements-questions.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{QuestionsPath, StoryPlanPath, DesignPlanPath, UnitsPlanPath} {
+		writeProjectFile(t, workspace, name, string(raw))
+	}
+	stage := func(name, status string) State {
+		t.Helper()
+		writeProjectFile(t, workspace, stateSource, "# AI-DLC State Tracking\n\n## Current Status\n"+
+			"- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: "+name+"\n- **Status**: "+status+"\n")
+		state, err := ProjectState(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	stories := stage("User Stories", "Waiting for user answers")
+	batch, err := ProjectQuestions(workspace)
+	if err != nil || stories.Gate != "questions" || batch.Document != StoryPlanPath || stories.GateRevision != batch.Revision {
+		t.Fatalf("wrong User Stories target: %+v %+v %v", stories, batch, err)
+	}
+	answers := []QuestionAnswer{{ID: "1", Option: "A"}, {ID: "2", Option: "X", Detail: "Somente para convidados"}}
+	submission := QuestionSubmission{Document: batch.Document, Revision: batch.Revision, Answers: answers}
+	design := stage("Application Design", "Awaiting answers; review required afterward")
+	current, err := ProjectQuestions(workspace)
+	if err != nil || design.Gate != "questions" || current.Document != DesignPlanPath ||
+		design.GateRevision != current.Revision || current.Revision == batch.Revision {
+		t.Fatalf("same bytes selected the wrong design revision: %+v %+v %v", design, current, err)
+	}
+	if _, err := SaveProjectAnswers(workspace, submission); err == nil {
+		t.Fatal("saved the answers for a different plan")
+	}
+	submission.Document = current.Document
+	if _, err := SaveProjectAnswers(workspace, submission); err == nil {
+		t.Fatal("accepted the current path with the previous plan's revision")
+	}
+	submission.Revision = current.Revision
+	saved, err := SaveProjectAnswers(workspace, submission)
+	if err != nil || saved.Document != DesignPlanPath || saved.Revision == current.Revision {
+		t.Fatalf("failed to save answers to the design plan: %+v %v", saved, err)
+	}
+	for _, name := range []string{QuestionsPath, StoryPlanPath, DesignPlanPath, UnitsPlanPath} {
+		want := string(raw)
+		if name == DesignPlanPath {
+			want = strings.Replace(want, "[Answer]: \n", "[Answer]: A\n", 1)
+			want = strings.Replace(want, "[Answer]: \n", "[Answer]: X - Somente para convidados\n", 1)
+		}
+		got, err := os.ReadFile(filepath.Join(workspace, name))
+		if err != nil || string(got) != want {
+			t.Fatalf("changed unrelated bytes in %s: %v", name, err)
+		}
+	}
+	for _, test := range []struct{ name, path string }{
+		{"Units Generation", UnitsPlanPath},
+		{"Application Design / User Stories", ""},
+	} {
+		state := stage(test.name, "Waiting for answers; approval gate follows")
+		if state.Gate != "questions" || state.GateDocument != test.path || (state.GateRevision != "") != (test.path != "") {
+			t.Fatalf("allowed formal approval over unresolved questions: %+v", state)
+		}
+	}
+	for _, status := range []string{
+		"Plan complete, no pending answers — awaiting approval",
+		"Not currently awaiting answers; review required",
+		"Question-answer gate passed. Review required",
+	} {
+		if state := stage("Units Generation", status); state.Gate != "units" {
+			t.Fatalf("an old question marker prevented formal review: %+v", state)
+		}
 	}
 }
 
@@ -159,7 +239,7 @@ func TestQuestionsAcceptOneSubmissionForSameRevision(t *testing.T) {
 	var callers sync.WaitGroup
 	for _, chosen := range []string{"A", "B"} {
 		callers.Go(func() {
-			_, err := SaveProjectAnswers(workspace, QuestionSubmission{batch.Revision, []QuestionAnswer{
+			_, err := SaveProjectAnswers(workspace, QuestionSubmission{Revision: batch.Revision, Answers: []QuestionAnswer{
 				{ID: "1", Option: chosen}, {ID: "2", Option: "A"},
 			}})
 			calls <- err
