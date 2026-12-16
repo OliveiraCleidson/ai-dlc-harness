@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0]
+## [0.3.0] - 2026-12-16
 
 ### Added
 
@@ -9,6 +9,7 @@
 - Highlight common source and configuration formats in the artifact reader.
 - Add a read-only Codex review chat for the current Construction unit plan, with proposal preview and explicit application before approval.
 - Publish universal macOS DMGs and SHA-256 checksums from version tags through GitHub Actions.
+- License AI-DLC Harness under MIT and include the license in the distributed app.
 
 ### Fixed
 
@@ -67,7 +68,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
-[0.3.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/compare/v0.2.1...main
+[0.3.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.3.0
 [0.2.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.1
 [0.2.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.2.0
 [0.1.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/tree/v0.1.0

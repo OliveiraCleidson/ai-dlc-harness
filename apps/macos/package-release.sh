@@ -39,6 +39,7 @@ built_app="$output/xcode/Build/Products/Release/AIDLC.app"
 mkdir "$work/image"
 app="$work/image/AI-DLC Harness.app"
 ditto "$built_app" "$app"
+cp LICENSE "$app/Contents/Resources/LICENSE"
 ln -s /Applications "$work/image/Applications"
 
 plist="$app/Contents/Info.plist"
