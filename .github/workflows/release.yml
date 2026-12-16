@@ -24,6 +24,8 @@ jobs:
     env:
       AIDLC_RELEASE_TAG: ${{ github.ref_name }}
       MACOS_SIGNING_ENABLED: ${{ vars.MACOS_SIGNING_ENABLED }}
+      # Xcode 26.6 crashes when compiling the optimized Intel slice.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - name: Validate version tag
         run: |
@@ -42,6 +44,9 @@ jobs:
         run: |
           go test -race ./...
           go vet ./...
+
+      - name: Confirm Xcode version
+        run: xcodebuild -version
 
       - name: Package ad hoc build
         if: vars.MACOS_SIGNING_ENABLED != 'true'
