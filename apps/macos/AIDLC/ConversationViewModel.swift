@@ -645,7 +645,12 @@ final class ConversationViewModel: ObservableObject {
         metadataTask = Task { [weak self] in
             let result: ConversationMetadata.Output?
             if let generate { result = await generate(input) }
-            else { result = await ConversationMetadataService.shared.generate(input) }
+            else {
+                result = await ConversationMetadataService.shared.generate(input) { [weak self] in
+                    guard let self, self.metadataToken == token, self.conversationID == conversation else { return false }
+                    return wantsTitle || self.suggestionTurn == eligibleTurn
+                }
+            }
             guard let self, !Task.isCancelled, metadataToken == token, conversationID == conversation else { return }
             metadataTask = nil
             if wantsTitle, let name = result?.validTitle {

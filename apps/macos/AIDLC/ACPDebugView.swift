@@ -246,18 +246,27 @@ private struct ConversationMetadataSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Sugestões e títulos").font(AppTypography.sectionTitle)
-            Text("Use uma chave da API da OpenAI para gerar títulos e sugestões. Trechos recentes do chat e a etapa do AI-DLC serão enviados à OpenAI, inclusive em conversas com outros agentes.")
+            Text("Gere títulos e sugestões a partir de trechos recentes do chat e da etapa do AI-DLC. A fonte escolhida recebe esse contexto, inclusive em conversas com outros agentes.")
                 .font(AppTypography.detail)
                 .fixedSize(horizontal: false, vertical: true)
             if service.enabled {
+                Text("Fonte · \(service.source.title)").font(AppTypography.label)
+                if let failure = service.failure { Text(failure).font(AppTypography.detail) }
                 Button("Desativar geração automática", role: .destructive) {
                     service.disable()
                     dismiss()
                 }
             } else {
+                Button("Usar Codex CLI") {
+                    service.enableCodex()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                Text("Use a sessão já autenticada no Codex.").font(AppTypography.detail)
+                Divider()
                 SecureField("Chave da API da OpenAI", text: $key)
                 if error { Text("Não foi possível guardar a chave nas Chaves do macOS.") }
-                Button("Autorizar e ativar") {
+                Button("Usar API da OpenAI") {
                     if service.enable(key: key) { dismiss() }
                     else { error = true }
                 }

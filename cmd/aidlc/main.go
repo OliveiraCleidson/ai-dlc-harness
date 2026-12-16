@@ -46,6 +46,13 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+	case len(arguments) == 2 && arguments[0] == "agents" && arguments[1] == "metadata":
+		var prompt string
+		decodeLimit(&prompt, 64<<10)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		result, err := agents.GenerateConversationMetadata(ctx, prompt)
+		stop()
+		encode(result, err)
 	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "agents" && arguments[1] == "chat":
 		runChat(func(ctx context.Context) error {
 			return agents.Chat(ctx, arguments[2], optional(arguments[3:]), os.Stdin, os.Stdout)
