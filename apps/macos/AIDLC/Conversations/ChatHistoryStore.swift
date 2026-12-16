@@ -382,6 +382,98 @@ struct ChatHistoryStore: Sendable {
         }
     }
 
+    func composerDetails(_ id: UUID) throws -> ComposerDraftDetails {
+        try withDatabase { database in
+            try statement(database, "SELECT payload FROM composer_details WHERE id=?") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                guard sqlite3_step(query) == SQLITE_ROW, let text = sqlite3_column_text(query, 0) else { return .init() }
+                return try JSONDecoder().decode(ComposerDraftDetails.self, from: Data(String(cString: text).utf8))
+            }
+        }
+    }
+
+    func saveComposerDetails(_ value: ComposerDraftDetails, id: UUID) throws {
+        let payload = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        try withDatabase { database in
+            try statement(database, "INSERT INTO composer_details VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                try bind(payload, at: 2, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+            }
+        }
+    }
+
+    func composerQueue(_ id: UUID) throws -> [ComposerQueueItem] {
+        try withDatabase { database in
+            try statement(database, "SELECT payload, state FROM composer_outbox WHERE conversation=? ORDER BY rowid") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                var items: [ComposerQueueItem] = []
+                var step = sqlite3_step(query)
+                while step == SQLITE_ROW {
+                    guard let payload = sqlite3_column_text(query, 0), let state = sqlite3_column_text(query, 1),
+                          let value = ComposerQueueItem.State(rawValue: String(cString: state)) else { throw StoreError() }
+                    var item = try JSONDecoder().decode(ComposerQueueItem.self, from: Data(String(cString: payload).utf8))
+                    item.state = value
+                    items.append(item)
+                    step = sqlite3_step(query)
+                }
+                try check(step, equals: SQLITE_DONE)
+                return items
+            }
+        }
+    }
+
+    func enqueueComposerItem(_ item: ComposerQueueItem, conversation: UUID) throws -> Bool {
+        let payload = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+        return try withDatabase { database in
+            try check(sqlite3_exec(database, "BEGIN IMMEDIATE", nil, nil, nil), equals: SQLITE_OK)
+            defer { _ = sqlite3_exec(database, "ROLLBACK", nil, nil, nil) }
+            let inserted = try statement(database, """
+                INSERT INTO composer_outbox SELECT ?, ?, ?, ?
+                WHERE (SELECT count(*) FROM composer_outbox WHERE conversation=?) < 5
+                """) { query in
+                try bind(item.id.uuidString, at: 1, to: query)
+                try bind(conversation.uuidString, at: 2, to: query)
+                try bind(payload, at: 3, to: query)
+                try bind(item.state.rawValue, at: 4, to: query)
+                try bind(conversation.uuidString, at: 5, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) == 1
+            }
+            guard inserted else { return false }
+            for table in ["conversation_drafts", "composer_details"] {
+                try statement(database, "DELETE FROM \(table) WHERE id=?") { query in
+                    try bind(conversation.uuidString, at: 1, to: query)
+                    try check(sqlite3_step(query), equals: SQLITE_DONE)
+                }
+            }
+            try check(sqlite3_exec(database, "COMMIT", nil, nil, nil), equals: SQLITE_OK)
+            return true
+        }
+    }
+
+    func changeComposerItem(_ item: ComposerQueueItem, conversation: UUID,
+                            replacing previous: ComposerQueueItem.State, removal: Bool = false) throws -> Bool {
+        let payload = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+        return try withDatabase { database in
+            let sql = removal ? "DELETE FROM composer_outbox WHERE id=? AND conversation=? AND state=?" : """
+                UPDATE composer_outbox SET payload=?4, state=?5 WHERE id=?1 AND conversation=?2 AND state=?3
+                AND (?5 != 'submitting' OR NOT EXISTS (SELECT 1 FROM composer_outbox WHERE conversation=?2 AND state='submitting'))
+                """
+            return try statement(database, sql) { query in
+                try bind(item.id.uuidString, at: 1, to: query)
+                try bind(conversation.uuidString, at: 2, to: query)
+                try bind(previous.rawValue, at: 3, to: query)
+                if !removal {
+                    try bind(payload, at: 4, to: query)
+                    try bind(item.state.rawValue, at: 5, to: query)
+                }
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                return sqlite3_changes(database) == 1
+            }
+        }
+    }
+
     func list(agent: String) throws -> [Entry] {
         try withDatabase { database in
             try statement(database, """
@@ -480,6 +572,9 @@ struct ChatHistoryStore: Sendable {
             ;CREATE TABLE IF NOT EXISTS workflow_drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS project_chat_focus (id TEXT PRIMARY KEY, chat TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS conversation_drafts (id TEXT PRIMARY KEY, draft BLOB NOT NULL)
+            ;CREATE TABLE IF NOT EXISTS composer_details (id TEXT PRIMARY KEY, payload TEXT NOT NULL)
+            ;CREATE TABLE IF NOT EXISTS composer_outbox (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL)
+            ;CREATE INDEX IF NOT EXISTS composer_outbox_conversation ON composer_outbox(conversation)
             """, nil, nil, nil), equals: SQLITE_OK)
         return try action(handle)
     }

@@ -150,6 +150,14 @@ func main() {
 	case len(arguments) == 4 && arguments[0] == "project" && arguments[1] == "read":
 		file, err := workflow.ReadProjectFile(arguments[2], arguments[3])
 		encode(file, err)
+	case len(arguments) == 4 && arguments[0] == "project" && arguments[1] == "search-files":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		entries, err := workflow.SearchProjectFiles(ctx, arguments[2], arguments[3])
+		encode(entries, err)
+	case len(arguments) == 3 && arguments[0] == "agents" && arguments[1] == "stage-image":
+		image, err := agents.StageComposerImage(arguments[2])
+		encode(image, err)
 	case len(arguments) >= 4 && len(arguments) <= 5 && arguments[0] == "project" && arguments[1] == "render-diagram":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

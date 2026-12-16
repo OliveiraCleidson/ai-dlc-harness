@@ -199,6 +199,29 @@ func TestWorkspaceFileBoundaries(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "vision.md"), []byte("# Visão"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeProjectFile(t, workspace, ".git/vision.hidden", "skip")
+	writeProjectFile(t, workspace, "docs/Visão 🌱.md", "local")
+	if found, err := SearchProjectFiles(t.Context(), workspace, "visão"); err != nil ||
+		len(found) != 1 || found[0].Path != "docs/Visão 🌱.md" {
+		t.Fatalf("search: %+v %v", found, err)
+	}
+	if found, err := SearchProjectFiles(t.Context(), workspace, "private"); err != nil || len(found) != 0 {
+		t.Fatalf("search followed a symlink: %+v %v", found, err)
+	}
+	if err := ValidateProjectReferences(workspace, []string{"docs/Visão 🌱.md"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][]string{{"escape/private.txt"}, {".git/vision.hidden"}, {"../private.txt"}} {
+		if err := ValidateProjectReferences(workspace, paths); err == nil {
+			t.Fatalf("accepted invalid references: %v", paths)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(workspace, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateProjectReferences(workspace, []string{"docs/Visão 🌱.md"}); err == nil {
+		t.Fatal("kept a removed reference")
+	}
 	page, err := ProjectFiles(workspace, ".", 0)
 	if err != nil || len(page.Entries) != 1 || page.Entries[0].Path != "vision.md" {
 		t.Fatalf("árvore: %+v %v", page, err)

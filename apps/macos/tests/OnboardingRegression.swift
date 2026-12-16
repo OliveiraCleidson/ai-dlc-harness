@@ -655,7 +655,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try dragDivider("workspace-artifacts-divider", horizontally: 150, to: 220)
 
         let html = "<!doctype html><meta charset=utf-8><h1>Relatório do shell</h1>"
-        let shellConversation = "Conversa com Kiro CLI: Confira a organização da pasta"
+        let shellConversation = "Conferência da pasta concluída."
         try html.write(to: custom.appendingPathComponent("relatorio.html"), atomically: true, encoding: .utf8)
         try """
         <!doctype html><html><body><div id="app"></div><script type="module" src="/src/main.tsx"></script></body></html>
@@ -912,9 +912,28 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard resolved == custom.resolvingSymlinksInPath().path else {
             throw RegressionFailure(message: "A consulta abriu \(resolved) em vez da pasta do projeto.")
         }
+        try enter("Veja @relator", into: "chat-composer")
+        _ = try wait("caminho sugerido no checkout do projeto") { locate("chat-mention-relatorio.html") }
+        pressKey(48)
+        _ = try wait("Tab completou a referência no rascunho") {
+            locate("chat-composer").flatMap { node in
+                (attribute(node, kAXValueAttribute) as? String)?.contains("@relatorio.html") == true ? node : nil
+            }
+        }
         try enter("CONTINUIDADE", into: "chat-composer")
         pressReturn()
         _ = try wait("resposta do Codex com o projeto aberto") { locate("CONTINUIDADE_AX_OK") }
+        pressKey(126)
+        _ = try wait("seta para cima recuperou o prompt sem enviar") {
+            locate("chat-composer").flatMap { node in
+                (attribute(node, kAXValueAttribute) as? String) == "CONTINUIDADE" ? node : nil
+            }
+        }
+        pressKey(53)
+        try press("Responder", didAct: { locate("chat-composer-quote") != nil })
+        _ = try wait("citação aparece no compositor") { locate("chat-composer-quote") }
+        pressKey(53)
+        _ = try wait("Esc remove a citação") { locate("chat-composer-quote") == nil ? true : nil }
         try press("workspace-tab-main", didAct: { locate(shellConversation) != nil })
         _ = try wait("AI-DLC preservado depois de abrir o Codex") { locate(shellConversation) }
         try press("CONTINUIDADE")
@@ -1399,6 +1418,29 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
         let questions = project.appendingPathComponent(questionPath)
         let before = try Data(contentsOf: questions)
+        if codexMode == "workflow-fixture" {
+            let draft = "Quero esclarecer o formato das exportações."
+            try enter(draft, into: "chat-composer")
+            pressReturn()
+            _ = try wait("revisão mantém o rascunho fora do turno") {
+                guard locate("Pergunta 1 de 2") != nil, let editor = locate("chat-composer"),
+                      attribute(editor, kAXValueAttribute) as? String == draft else { return nil as AXUIElement? }
+                return editor
+            }
+            try press("Abrir consulta", didAct: { locate("Consulta ao projeto") != nil })
+            _ = try wait("consulta em uma aba própria") { locate("Consulta ao projeto") }
+            try press("workspace-tab-main")
+            _ = try wait("rascunho e decisão formal preservados ao retornar") {
+                guard locate("Pergunta 1 de 2") != nil, let editor = locate("chat-composer"),
+                      attribute(editor, kAXValueAttribute) as? String == draft else { return nil as AXUIElement? }
+                return editor
+            }
+            guard try Data(contentsOf: questions) == before else {
+                throw RegressionFailure(message: "A consulta alterou a revisão pendente.")
+            }
+            try enter("", into: "chat-composer")
+            print("Compositor: rascunho durante revisão, Enter retido e consulta em aba própria.")
+        }
         try press("Próxima")
         try press("workflow-option-X")
         guard let incomplete = locate("Revisar respostas"),
@@ -1813,7 +1855,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     try press("Começar Jornada")
     try press("Kiro CLI")
     _ = try wait("Kiro simulado detectado") { locate("kiro-cli 1.0.0") }
-    let agentWindow = try wait("janela da seleção") { children(element, kAXWindowsAttribute).first }
+    let agentWindow = try wait("janela da seleção") { windows().first }
     try resize(agentWindow, to: CGSize(width: 900, height: 650))
     _ = try wait("cards em duas colunas") {
         guard let left = position(of: "Claude Code"), let right = position(of: "Codex") else { return nil as Bool? }
@@ -1852,12 +1894,26 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         return editor
     }
     try enter("/p", into: "chat-composer")
-    _ = try wait("comando disponível após nova edição") { locate("chat-command-plan") }
+    _ = try wait("comandos disponíveis após nova edição") {
+        locate("chat-command-plan") != nil ? locate("chat-command-plan-release") : nil
+    }
     pressKey(124, modifiers: .maskCommand)
+    _ = try wait("cursor no fim do prefixo") {
+        guard let editor = locate("chat-composer"),
+              let selected = attribute(editor, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(selected) == AXValueGetTypeID() else { return nil as AXUIElement? }
+        var range = CFRange()
+        return AXValueGetValue(selected as! AXValue, .cfRange, &range) && range.location == 2 && range.length == 0 ? editor : nil
+    }
     pressKey(125)
     pressReturn()
-    _ = try wait("seta seleciona outro comando para completar com Return") {
-        locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan-release " ? $0 : nil }
+    do {
+        _ = try wait("seta seleciona outro comando para completar com Return", seconds: 5) {
+            locate("chat-composer").flatMap { (attribute($0, kAXValueAttribute) as? String) == "/plan-release " ? $0 : nil }
+        }
+    } catch {
+        let draft = locate("chat-composer").flatMap { attribute($0, kAXValueAttribute) as? String }
+        throw RegressionFailure(message: "Sugerir /plan-release e completar com Return gerou o rascunho \(String(reflecting: draft)).")
     }
     pressKey(6, modifiers: .maskCommand)
     _ = try wait("desfazer preserva o prefixo com duas sugestões") {

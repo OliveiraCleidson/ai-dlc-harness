@@ -25,18 +25,28 @@ struct ChatConversationView: View {
     var showsComposer = true
     var approvalBlocked = false
     var continueInNewConversation: (() -> Void)?
+    var openConsultation: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var voiceTurn = VoiceTurn()
     @State private var followsLatest = true
     @State private var speech = AVSpeechSynthesizer()
     @State private var choosingFile = false
+    @State private var pickingImage = false
     @State private var linkError: String?
     @State private var attachmentError: String?
     @State private var dismissedCommandDraft: String?
     @State private var selectedCommandID: String?
     @State private var dismissedReply: UUID?
     @State private var composerInput = ChatComposerInput()
+    @State private var editorSelection = NSRange(location: 0, length: 0)
+    @State private var mentionResults: [ProjectDocuments.Entry] = []
+    @State private var completedSearch: MentionSearch?
+    @State private var recallIndex: Int?
+    @State private var recalledText: String?
+    @State private var editingQueue = false
+    @State private var editingItem: UUID?
+    @State private var editedText = ""
     @StateObject private var imageViewer = ChatImageViewer()
 
     private let endID = "end-of-transcript"
@@ -70,32 +80,45 @@ struct ChatConversationView: View {
         .onChange(of: voiceTurn.phase) { phase in
             if phase != .idle { speech.stopSpeaking(at: .immediate) }
         }
-        .onChange(of: session.draft) { _ in
+        .onChange(of: session.draft) { value in
             dismissedCommandDraft = nil
             selectedCommandID = nil
+            if recalledText != value { recallIndex = nil; recalledText = nil }
         }
         .onChange(of: session.conversationID) { _ in
             linkError = nil
             dismissedCommandDraft = nil
             selectedCommandID = nil
             dismissedReply = nil
+            editorSelection = NSRange(location: session.draft.utf16.count, length: 0)
+            completedSearch = nil
+            recallIndex = nil
+            recalledText = nil
         }
         .onChange(of: matchingCommands.first?.id) { _ in
             guard let first = matchingCommands.first else { return }
-            composerInput.announce("Comando sugerido: /\(first.name). \(first.description) Use Tab ou Enter para inserir.")
+            composerInput.announce("Sugestão: \(first.name). \(first.description) Use Tab ou Enter para inserir.")
         }
         .onChange(of: session.permissions.first?.id) { _ in
             guard let request = session.permissions.first else { return }
             let title = request.toolCall.title ?? "ação do agente"
             composerInput.announce("Permissão solicitada: \(title)", priority: .high)
         }
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.text]) { result in
-            do {
-                try session.attachTextFile(result.get())
-                attachmentError = nil
-            } catch {
-                attachmentError = error.localizedDescription
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: pickingImage ? [.png, .jpeg] : [.text]) { result in
+            let image = pickingImage
+            Task {
+                do {
+                    if image { try await session.attachImage(result.get()) }
+                    else { try session.attachTextFile(result.get()) }
+                    attachmentError = nil
+                } catch { attachmentError = error.localizedDescription }
             }
+        }
+        .task(id: mentionSearch) { await searchMentions() }
+        .alert("Editar mensagem", isPresented: $editingQueue) {
+            TextField("Mensagem", text: $editedText)
+            Button("Salvar") { if let editingItem { session.editQueued(editingItem, text: editedText) } }
+            Button("Cancelar", role: .cancel) {}
         }
     }
 
@@ -117,12 +140,13 @@ struct ChatConversationView: View {
                 WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact,
                                      approvalBlocked: approvalBlocked)
                     .id(gate.kind)
-                if session.status != .ready || decision.busy {
-                    connectionFeedback
+                HStack {
+                    Text("O envio do fluxo aguarda a revisão atual.").font(AppTypography.detail).foregroundStyle(.secondary)
+                    Spacer()
+                    if let openConsultation { Button("Abrir consulta", action: openConsultation).buttonStyle(.link) }
                 }
-            } else {
-                normalComposer
             }
+            normalComposer
         }
     }
 
@@ -134,12 +158,47 @@ struct ChatConversationView: View {
             if let attachmentError {
                 Text(attachmentError).font(AppTypography.detail)
             }
+            if let feedback = session.composerFeedback {
+                Text(feedback).font(AppTypography.detail).accessibilityIdentifier("chat-composer-feedback")
+            }
             if !session.queue.isEmpty { queuedMessages }
             if !matchingCommands.isEmpty {
                 commandSuggestions
+            } else if mentionLoading {
+                ProgressView("Buscando caminhos…").controlSize(.small)
+            } else if activeToken?.kind == .file, mentionSearch != nil, completedSearch == mentionSearch {
+                Text("Nenhum caminho encontrado.").font(AppTypography.detail).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                if let quote = session.draftDetails.quote {
+                    HStack {
+                        Label(quote.text, systemImage: "quote.opening").lineLimit(2)
+                        Spacer()
+                        Button { session.removeQuote() } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.plain).accessibilityLabel("Remover citação")
+                    }
+                    .font(AppTypography.detail)
+                    .accessibilityIdentifier("chat-composer-quote")
+                }
+                if !session.draftDetails.images.isEmpty {
+                    HStack {
+                        ForEach(session.draftDetails.images) { item in
+                            HStack(spacing: 4) {
+                                if let preview = NSImage(contentsOfFile: item.path) {
+                                    Image(nsImage: preview).resizable().scaledToFit().frame(width: 27, height: 27)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(item.name).lineLimit(1)
+                                Button { session.removeImage(item.id) } label: { Image(systemName: "xmark") }
+                                    .buttonStyle(.plain).accessibilityLabel("Remover imagem \(item.name)")
+                            }
+                            .font(AppTypography.detail)
+                            .help("\(item.name) · \(item.bytes.formatted(.byteCount(style: .file)))")
+                            .accessibilityIdentifier("chat-composer-image")
+                        }
+                    }
+                }
                 if let attachment = session.attachment {
                     HStack(spacing: 5) {
                         Label(attachment.name, systemImage: "doc.text").lineLimit(1)
@@ -159,17 +218,31 @@ struct ChatConversationView: View {
                 ChatComposer(placeholder: session.commands.isEmpty ? "Pergunte a \(agentName)" : "Pergunte ou digite / para comandos",
                              text: Binding(get: { session.draft }, set: { session.updateDraft($0) }), send: send, input: composerInput,
                              suggestion: composerSuggestion,
-                             dismissSuggestion: dismissSuggestion, moveSuggestion: moveCommand)
+                             dismissSuggestion: dismissSuggestion, moveSuggestion: moveCommand,
+                             selectionChanged: { editorSelection = $0 }, recall: recallPrompt,
+                             alternativeSend: alternateSend, suggestionLoading: { mentionLoading })
                     .padding(.horizontal, 3)
                     .padding(.top, 2)
 
                 HStack(spacing: 7) {
-                    Button { choosingFile = true } label: {
-                        Image(systemName: "plus").frame(width: 23, height: 23)
+                    if session.canAttachImage {
+                        Menu {
+                            Button("Anexar arquivo de texto") { pickingImage = false; choosingFile = true }
+                            Button("Anexar imagem") { pickingImage = true; choosingFile = true }
+                                .disabled(session.draftDetails.images.count >= 3)
+                        } label: {
+                            Image(systemName: "plus").frame(width: 23, height: 23)
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .accessibilityLabel("Anexar arquivo ou imagem")
+                        .accessibilityIdentifier("chat-attachment-menu")
+                    } else {
+                        Button { pickingImage = false; choosingFile = true } label: {
+                            Image(systemName: "plus").frame(width: 23, height: 23)
+                        }
+                        .accessibilityLabel("Anexar arquivo de texto")
+                        .help("Anexar arquivo de texto")
                     }
-                    .accessibilityLabel("Anexar arquivo de texto")
-                    .help("Anexar arquivo de texto")
-                    .disabled(session.status != .ready)
 
                     modePicker
 
@@ -191,11 +264,25 @@ struct ChatConversationView: View {
                         } label: {
                             Image(systemName: "mic").frame(width: 20, height: 25)
                         }
-                        .disabled(!session.canSend)
+                        .disabled(!session.canSend || gate != nil)
                         .accessibilityLabel("Falar")
                         .help("Falar")
                     }
 
+                    if gate == nil, session.status == .waiting, !session.stopping,
+                       session.hasDraftContent || session.canSteerQueueHead {
+                        Menu {
+                            if session.hasDraftContent { Button("Enfileirar", action: send) }
+                            if session.hasDraftContent ? session.canSteer : session.canSteerQueueHead {
+                                Button("Orientar turno", action: alternateSend)
+                            }
+                            if session.hasDraftContent && session.permissions.isEmpty {
+                                Button("Interromper e enviar") { session.stopAndSendDraft() }
+                            }
+                        } label: { Image(systemName: "ellipsis").frame(width: 23, height: 23) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .accessibilityLabel("Ações de entrega")
+                    }
                     primaryButton.layoutPriority(1)
                 }
                 .buttonStyle(.plain)
@@ -283,9 +370,29 @@ struct ChatConversationView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(session.queue) { pending in
                 HStack {
-                    Label(String(pending.text.prefix(110)), systemImage: "clock")
-                        .lineLimit(1)
+                    let files = [pending.details.textFile?.name].compactMap { $0 } + pending.details.images.map(\.name)
+                    let preview = pending.draft.isEmpty ? (pending.details.quote?.text ?? "Mensagem com anexos") : pending.draft
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(String(preview.prefix(110)), systemImage: pending.state == .waiting ? "clock" : "exclamationmark.circle")
+                            .lineLimit(1)
+                        if !files.isEmpty {
+                            Label(files.joined(separator: ", "), systemImage: "paperclip").lineLimit(1)
+                        }
+                    }
                     Spacer()
+                    Menu {
+                        if pending.state == .waiting {
+                            Button("Editar") {
+                                editingItem = pending.id
+                                editedText = pending.draft
+                                editingQueue = true
+                            }
+                        }
+                        Button("Recuperar como rascunho") { session.recoverQueuedDraft(pending.id) }
+                            .disabled(session.hasDraftContent)
+                    } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .accessibilityLabel("Opções da mensagem na fila")
                     Button { session.removeQueued(pending.id) } label: {
                         Image(systemName: "xmark")
                     }
@@ -293,7 +400,8 @@ struct ChatConversationView: View {
                     .buttonStyle(.plain)
                 }
             }
-            if session.status == .ready {
+            if let notice = session.queueNotice { Text(notice).accessibilityIdentifier("chat-queue-state") }
+            if gate == nil, session.canSend, session.queue.first?.state == .waiting {
                 Button("Enviar a próxima mensagem") { session.sendNextQueued() }
                     .buttonStyle(.link)
             }
@@ -304,12 +412,46 @@ struct ChatConversationView: View {
         .background(colors.surface, in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private struct MentionSearch: Equatable {
+        let project: UUID
+        let path: String
+        let token: ComposerToken
+    }
+
+    private var activeToken: ComposerToken? {
+        guard session.draft != dismissedCommandDraft else { return nil }
+        return ComposerToken.find(in: session.draft, selection: editorSelection)
+    }
+
+    private var mentionSearch: MentionSearch? {
+        guard let token = activeToken, token.kind == .file, let project = session.target?.project?.project else { return nil }
+        return MentionSearch(project: project.id, path: project.path, token: token)
+    }
+
+    private var mentionLoading: Bool { mentionSearch != nil && completedSearch != mentionSearch }
+
+    private func searchMentions() async {
+        guard let request = mentionSearch else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+            let result = try await AIDLCHelper.projectRequest([ProjectDocuments.Entry].self, "search-files", workspace: request.path, [request.token.query])
+            guard !Task.isCancelled, request == mentionSearch else { return }
+            mentionResults = result
+        } catch {
+            guard !Task.isCancelled, request == mentionSearch else { return }
+            mentionResults = []
+        }
+        completedSearch = request
+    }
+
     private var matchingCommands: [ConversationViewModel.SlashCommand] {
-        let draft = session.draft
-        guard gate == nil, session.status == .ready, session.permissions.isEmpty, draft != dismissedCommandDraft,
-              draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
-        let query = draft.dropFirst()
-        return Array(session.commands.filter { query.isEmpty || $0.name.hasPrefix(query) }.prefix(5))
+        guard let token = activeToken else { return [] }
+        if token.kind == .file {
+            guard mentionSearch != nil, completedSearch == mentionSearch else { return [] }
+            return mentionResults.map { .init(name: $0.path, description: $0.directory ? "Pasta" : "Arquivo") }
+        }
+        let candidates = token.kind == .skill ? session.skills : session.commands
+        return Array(candidates.filter { token.query.isEmpty || $0.name.localizedStandardContains(token.query) }.prefix(6))
     }
 
     private var selectedCommand: ConversationViewModel.SlashCommand? {
@@ -318,11 +460,27 @@ struct ChatConversationView: View {
     }
 
     private func composerSuggestion() -> ChatComposer.Suggestion? {
-        if let selectedCommand {
-            return .init(text: "/\(selectedCommand.name) ", acceptsReturn: true)
+        if let selectedCommand, let token = activeToken {
+            return .init(text: completionText(selectedCommand.name, token: token), acceptsReturn: true, range: token.range,
+                         accepted: { session.rememberComposerChoice(selectedCommand.name, kind: token.kind) })
         }
         guard followsLatest else { return nil }
         return replySuggestions.first?.completion.map { .init(text: $0, acceptsReturn: false) }
+    }
+
+    private func completionText(_ choice: String, token: ComposerToken) -> String {
+        (token.kind == .file ? ComposerToken.reference(choice) : token.kind.rawValue + choice) + " "
+    }
+
+    private func recallPrompt(_ direction: Int) -> String? {
+        guard activeToken == nil, recallIndex != nil || session.draft.isEmpty else { return nil }
+        let prompts = session.promptsForRecall
+        let next = (recallIndex ?? -1) - direction
+        guard !prompts.isEmpty else { return nil }
+        recallIndex = next < 0 ? nil : min(next, prompts.count - 1)
+        let text = recallIndex.map { prompts[$0] } ?? ""
+        recalledText = text
+        return text
     }
 
     private func moveCommand(_ offset: Int) -> String? {
@@ -332,7 +490,7 @@ struct ChatConversationView: View {
         let position = (selected + offset + commands.count) % commands.count
         let command = commands[position]
         selectedCommandID = command.id
-        return "\(position + 1) de \(commands.count). /\(command.name). \(command.description)"
+        return "\(position + 1) de \(commands.count). \(command.name). \(command.description)"
     }
 
     private var replySuggestions: [(id: UUID, text: String, completion: String?)] {
@@ -351,8 +509,18 @@ struct ChatConversationView: View {
     }
 
     private func dismissSuggestion() -> Bool {
-        if !matchingCommands.isEmpty {
+        if activeToken != nil, !matchingCommands.isEmpty || mentionLoading {
             dismissedCommandDraft = session.draft
+            return true
+        }
+        if recallIndex != nil {
+            recallIndex = nil
+            recalledText = nil
+            session.updateDraft("")
+            return true
+        }
+        if session.draftDetails.quote != nil {
+            session.removeQuote()
             return true
         }
         guard followsLatest, let replySuggestion = replySuggestions.first else { return false }
@@ -392,11 +560,12 @@ struct ChatConversationView: View {
             ForEach(matchingCommands) { command in
                 let selected = command.id == selectedID
                 Button {
-                    guard matchingCommands.contains(where: { $0.id == command.id }) else { return }
-                    composerInput.accept("/\(command.name) ", extending: session.draft)
+                    guard let token = activeToken, matchingCommands.contains(where: { $0.id == command.id }) else { return }
+                    composerInput.replace(token.range, with: completionText(command.name, token: token), in: session.draft)
+                    session.rememberComposerChoice(command.name, kind: token.kind)
                 } label: {
                     HStack {
-                        Text("/\(command.name)").fontWeight(.medium).layoutPriority(1)
+                        Text((activeToken?.kind.rawValue ?? "/") + command.name).fontWeight(.medium).lineLimit(1).layoutPriority(1)
                         Text(command.description).foregroundStyle(AppTypography.secondaryText).lineLimit(2)
                         Spacer(minLength: 4)
                         Text("Tab").foregroundStyle(AppTypography.secondaryText)
@@ -405,10 +574,10 @@ struct ChatConversationView: View {
                     }
                 }
                 .buttonStyle(WorkspaceButtonStyle(selected: selected))
-                .accessibilityLabel("/\(command.name)")
+                .accessibilityLabel((activeToken?.kind.rawValue ?? "/") + command.name)
                 .accessibilityHint(command.description)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("chat-command-\(command.name)")
+                .accessibilityIdentifier((activeToken?.kind == .file ? "chat-mention-" : "chat-command-") + command.name)
             }
         }
         .padding(9)
@@ -539,7 +708,8 @@ struct ChatConversationView: View {
                             VStack(alignment: .leading, spacing: 9) {
                                 ChatMessageRow(message: message, colors: colors, read: readAction,
                                                stop: { speech.stopSpeaking(at: .immediate) },
-                                               onPreview: imageViewer.show, projectLinks: openArtifact != nil)
+                                               onPreview: imageViewer.show, projectLinks: openArtifact != nil,
+                                               reply: showsComposer ? { session.quote(message); composerInput.focus() } : nil)
                                 if let activity = session.transcript.activities[message.id] {
                                     ChatActivityRow(activity: activity, colors: colors,
                                                     compact: session.connection?.transport == .codexAppServer,
@@ -605,15 +775,20 @@ struct ChatConversationView: View {
     }
 
     private var sendEnabled: Bool {
-        session.canSend && voiceTurn.phase == .idle &&
-            (!session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.attachment != nil)
+        gate == nil && session.canSend && voiceTurn.phase == .idle && session.hasDraftContent
     }
 
     private func send() {
-        let canQueue = session.transcript.hasActiveTurn && !session.stopping &&
+        let canQueue = gate == nil && session.transcript.hasActiveTurn && !session.stopping &&
             voiceTurn.phase == .idle
         guard (sendEnabled || canQueue), session.sendDraft() != nil else { return }
         followsLatest = true
+    }
+
+    private func alternateSend() {
+        guard gate == nil, session.canSteer, voiceTurn.phase == .idle else { return }
+        if session.hasDraftContent { session.steerDraft() }
+        else { session.steerQueueHead() }
     }
 
     private var readAction: ((String) -> Void)? {
@@ -634,6 +809,7 @@ private struct ChatMessageRow: View {
     let stop: () -> Void
     let onPreview: (NSImage) -> Void
     var projectLinks = false
+    var reply: (() -> Void)?
     @State private var hovering = false
     @FocusState private var focused: Bool
 
@@ -648,8 +824,11 @@ private struct ChatMessageRow: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(colors.bubble, in: RoundedRectangle(cornerRadius: 11))
-                copyButton("Copiar mensagem")
-                    .opacity(hovering || focused ? 1 : 0)
+                HStack(spacing: 8) {
+                    copyButton("Copiar mensagem")
+                    replyButton
+                }
+                .opacity(hovering || focused ? 1 : 0)
             }
             .frame(maxWidth: 520, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -666,20 +845,23 @@ private struct ChatMessageRow: View {
                 if !message.text.isEmpty {
                     HStack(spacing: 8) {
                         copyButton("Copiar resposta")
+                            .opacity(hovering || focused ? 1 : 0)
+                        replyButton
                         if let read {
                             Button { read(message.text) } label: { Image(systemName: "speaker.wave.2") }
                                 .help("Ouvir resposta")
                                 .accessibilityLabel("Ouvir resposta")
                                 .buttonStyle(.plain)
                                 .foregroundStyle(.secondary)
+                                .opacity(hovering || focused ? 1 : 0)
                             Button(action: stop) { Image(systemName: "stop.fill") }
                                 .help("Parar áudio")
                                 .accessibilityLabel("Parar áudio")
                                 .buttonStyle(.plain)
                                 .foregroundStyle(.secondary)
+                                .opacity(hovering || focused ? 1 : 0)
                         }
                     }
-                    .opacity(hovering || focused ? 1 : 0)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -690,6 +872,18 @@ private struct ChatMessageRow: View {
                 .font(AppTypography.detail)
                 .foregroundStyle(AppTypography.secondaryText)
                 .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var replyButton: some View {
+        if let reply {
+            Button(action: reply) { Image(systemName: "arrowshape.turn.up.left").font(AppTypography.metadata) }
+                .buttonStyle(.plain)
+                .focused($focused)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Responder")
+                .accessibilityIdentifier("chat-quote-\(message.id.uuidString)")
+                .help("Citar no rascunho")
         }
     }
 

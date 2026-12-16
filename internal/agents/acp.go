@@ -17,7 +17,10 @@ type initializedAgent struct {
 	ProtocolVersion int `json:"protocolVersion"`
 	Capabilities    struct {
 		LoadSession bool `json:"loadSession"`
-		Session     struct {
+		Prompt      struct {
+			Image bool `json:"image"`
+		} `json:"promptCapabilities"`
+		Session struct {
 			Resume *struct{} `json:"resume"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`

@@ -81,6 +81,7 @@ struct ConversationWorkspace: View {
     var showsComposer = true
     var approvalBlocked = false
     var continueInNewConversation: (() -> Void)?
+    var openConsultation: (() -> Void)?
     let onConfigure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -173,7 +174,8 @@ struct ConversationWorkspace: View {
             ChatConversationView(session: session, readReplies: readReplies, voice: voice,
                                  decision: decision, gate: gate, openArtifact: openArtifact,
                                  openDocumentLink: openDocumentLink, showsComposer: showsComposer,
-                                 approvalBlocked: approvalBlocked, continueInNewConversation: continueInNewConversation)
+                                 approvalBlocked: approvalBlocked, continueInNewConversation: continueInNewConversation,
+                                 openConsultation: openConsultation)
         }
         .alert("Renomear conversa", isPresented: $renaming) {
             TextField("Título da conversa", text: $proposedTitle)

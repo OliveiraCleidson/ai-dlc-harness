@@ -45,11 +45,12 @@ func startCodex(ctx context.Context, env []string, executable string) (*acpConne
 }
 
 type codexModel struct {
-	ID            string `json:"id"`
-	Model         string `json:"model"`
-	DisplayName   string `json:"displayName"`
-	DefaultEffort string `json:"defaultReasoningEffort"`
-	Efforts       []struct {
+	ID              string   `json:"id"`
+	Model           string   `json:"model"`
+	DisplayName     string   `json:"displayName"`
+	DefaultEffort   string   `json:"defaultReasoningEffort"`
+	InputModalities []string `json:"inputModalities"`
+	Efforts         []struct {
 		Value string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
 	ServiceTiers []struct {
@@ -123,11 +124,23 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 	}
 	encoder := json.NewEncoder(output)
 	settings := codexChatSettings(available, thread.Model, thread.Effort, thread.Tier)
+	canAttach := func(model string) bool {
+		return slices.ContainsFunc(available, func(item codexModel) bool {
+			return (item.Model == model || item.Model == "" && item.ID == model) && slices.Contains(item.InputModalities, "image")
+		})
+	}
+	skills := codexComposerSkills(startup, connection, connection.artifactWorkspace, profile)
 	ready := settings.event("ready", "Sessão Codex aberta")
 	ready.Provider = "codex"
 	ready.Transport = "codex-app-server"
 	ready.ResumeID = codexResumePrefix + thread.Thread.ID
 	ready.SessionID = ready.ResumeID
+	imageInput := canAttach(settings.model.Current)
+	ready.CanAttachImage = &imageInput
+	ready.CanSteer = true
+	for _, skill := range skills {
+		ready.Skills = append(ready.Skills, slashCommand{Name: skill.Name, Description: skill.Description})
+	}
 	usage := codexContext{thread: thread.Thread.ID, model: thread.Model,
 		tracker: chatContextTracker{session: ready.SessionID, output: encoder}}
 	if resumeID != "" && thread.Model != "" {
@@ -156,6 +169,12 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 		if command.err != nil {
 			return command.err
 		}
+		if command.SteerTurn != "" {
+			if err := encoder.Encode(ChatEvent{Kind: "steerResult", Request: command.DeliveryRequest, Text: "O turno que receberia a orientação já terminou."}); err != nil {
+				return err
+			}
+			continue
+		}
 		if command.Model != "" || command.Control != "" {
 			label := ""
 			oldModel := settings.model.Current
@@ -171,6 +190,8 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 			}
 			event := settings.event("modelResult", label)
 			event.Request = command.OptionRequest
+			imageInput = canAttach(settings.model.Current)
+			event.CanAttachImage = &imageInput
 			if err := encoder.Encode(event); err != nil {
 				return err
 			}
@@ -180,9 +201,25 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 					return err
 				}
 			}
-		} else if strings.TrimSpace(command.Text) != "" {
+		} else if strings.TrimSpace(command.Text) != "" || len(command.Images) != 0 {
+			images, err := composerImageInputs(command.Images, true)
+			if len(command.Images) != 0 && !imageInput {
+				err = errors.New("este modelo não aceita imagens no prompt")
+			}
+			if err != nil {
+				if err := encoder.Encode(composerRejected(err)); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := workflow.ValidateProjectReferences(connection.artifactWorkspace, command.References); err != nil {
+				if err := encoder.Encode(composerRejected(err)); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := beginCoordinatorTurn(ctx, command); err != nil {
-				if err := encoder.Encode(ChatEvent{Kind: "done", Text: "failed", Detail: err.Error()}); err != nil {
+				if err := encoder.Encode(composerRejected(err)); err != nil {
 					return err
 				}
 				continue
@@ -193,7 +230,8 @@ func runCodex(ctx context.Context, connection *acpConnection, workspace, resumeI
 			}
 			turn := codexTurn{connection: connection, output: encoder, threadID: thread.Thread.ID,
 				phases: make(map[string]string), permissions: make(map[string]codexPermission),
-				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox, contextUsage: &usage}
+				readOnly: readOnly || externalSandbox, externallySandboxed: externalSandbox, contextUsage: &usage,
+				imageInputs: images, skills: skills, selectedSkills: command.Skills}
 			if err := turn.run(ctx, settings, text, &commands); err != nil {
 				return fmt.Errorf("turno do Codex: %w", err)
 			}
@@ -299,6 +337,12 @@ type codexTurn struct {
 	cancelled           bool
 	contextUsage        *codexContext
 	pendingUsage        []rpcMessage
+	imageInputs         []map[string]string
+	skills              []composerSkill
+	selectedSkills      []string
+	confirmedTurn       string
+	steerRPC            json.RawMessage
+	steerRequest        string
 }
 
 func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) error {
@@ -309,9 +353,11 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 	defer cancel()
 	cancelWrite := context.AfterFunc(ctx, func() { _ = turn.connection.stdin.Close() })
 	defer cancelWrite()
-	params := map[string]any{"threadId": turn.threadID, "input": []map[string]any{
-		{"type": "text", "text": text, "text_elements": []any{}},
-	}}
+	blocks := append([]map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}, codexSkillInputs(turn.selectedSkills, turn.skills)...)
+	for _, image := range turn.imageInputs {
+		blocks = append(blocks, map[string]any{"type": image["type"], "path": image["path"]})
+	}
+	params := map[string]any{"threadId": turn.threadID, "input": blocks}
 	if turn.externallySandboxed {
 		// The App Server and its children already inherit the host's write restrictions.
 		// A second Seatbelt sandbox cannot be applied inside the first on macOS.
@@ -357,10 +403,29 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 				return turn.connection.disconnected()
 			}
 			if msg.Method == "" {
+				if len(turn.steerRPC) != 0 && bytes.Equal(msg.ID, turn.steerRPC) {
+					var result struct {
+						TurnID string `json:"turnId"`
+					}
+					feedback := ""
+					if msg.Error != nil || json.Unmarshal(msg.Result, &result) != nil || result.TurnID != turn.confirmedTurn {
+						feedback = "O agente não confirmou a orientação deste turno. Confira a conversa antes de reenviar."
+					}
+					if msg.Error != nil && (msg.Error.Code == -32601 || strings.Contains(msg.Error.Message, "unknown variant `turn/steer`")) {
+						if err := turn.output.Encode(ChatEvent{Kind: "steerUnavailable"}); err != nil {
+							return err
+						}
+						feedback = "Esta versão do Codex não aceita orientação durante o turno."
+					}
+					if err := turn.finishSteer(feedback); err != nil {
+						return err
+					}
+					continue
+				}
 				if string(msg.ID) == string(id) {
 					if msg.Error != nil {
 						detail := fmt.Sprintf("O Codex recusou o início do turno (código %d).", msg.Error.Code)
-						return turn.output.Encode(ChatEvent{Kind: "done", Text: "failed", Detail: detail})
+						return turn.output.Encode(composerRejected(errors.New(detail)))
 					}
 					var started struct {
 						Turn struct {
@@ -372,7 +437,8 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 					}
 					turn.setID(started.Turn.ID)
 					if started.Turn.ID != "" {
-						if err := turn.output.Encode(ChatEvent{Kind: "accepted"}); err != nil {
+						turn.confirmedTurn = started.Turn.ID
+						if err := turn.output.Encode(ChatEvent{Kind: "accepted", TurnID: started.Turn.ID}); err != nil {
 							return err
 						}
 						for _, pending := range turn.pendingUsage {
@@ -405,6 +471,10 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 				return command.err
 			}
 			switch {
+			case command.SteerTurn != "":
+				if err := turn.steer(ctx, command); err != nil {
+					return err
+				}
 			case command.Cancel:
 				turn.cancelled = true
 				for token := range turn.permissions {
@@ -423,6 +493,41 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 			}
 		}
 	}
+}
+
+func (turn *codexTurn) steer(ctx context.Context, command chatCommand) error {
+	refuse := func(text string) error {
+		return turn.output.Encode(ChatEvent{Kind: "steerResult", Request: command.DeliveryRequest, Text: text})
+	}
+	if command.DeliveryRequest == "" || command.SteerTurn != turn.confirmedTurn || turn.confirmedTurn == "" ||
+		turn.cancelled || len(turn.permissions) != 0 || len(turn.steerRPC) != 0 || strings.TrimSpace(command.Text) == "" ||
+		len(command.Images) != 0 || command.Intent != nil {
+		return refuse("O turno atual não pode receber esta orientação.")
+	}
+	if project, ok := ctx.Value(turnScopeKey{}).(*coordinatorSession); ok && project.role != consultation {
+		if project.intent != nil || project.store.AdmitTurn(ctx, project.role == construction, nil, command.Text) != nil {
+			return refuse("Use o cartão de revisão para decidir sobre a etapa atual do AI-DLC.")
+		}
+	}
+	if err := workflow.ValidateProjectReferences(turn.connection.artifactWorkspace, command.References); err != nil {
+		return refuse(err.Error())
+	}
+	input := append([]map[string]any{{"type": "text", "text": command.Text, "text_elements": []any{}}}, codexSkillInputs(command.Skills, turn.skills)...)
+	request, err := turn.connection.request("turn/steer", map[string]any{
+		"threadId": turn.threadID, "expectedTurnId": turn.confirmedTurn,
+		"input": input,
+	})
+	if err != nil {
+		return err
+	}
+	turn.steerRPC, turn.steerRequest = request, command.DeliveryRequest
+	return nil
+}
+
+func (turn *codexTurn) finishSteer(text string) error {
+	request := turn.steerRequest
+	turn.steerRPC, turn.steerRequest = nil, ""
+	return turn.output.Encode(ChatEvent{Kind: "steerResult", Request: request, Text: text})
 }
 
 func (turn *codexTurn) setID(id string) {
@@ -571,6 +676,11 @@ func (turn *codexTurn) notification(msg rpcMessage) (bool, error) {
 	turn.setID(eventID)
 	switch msg.Method {
 	case "turn/completed":
+		if len(turn.steerRPC) != 0 {
+			if err := turn.finishSteer("O turno terminou antes de confirmar a orientação. Confira a conversa antes de reenviar."); err != nil {
+				return false, err
+			}
+		}
 		status := "end_turn"
 		detail := ""
 		switch event.Turn.Status {

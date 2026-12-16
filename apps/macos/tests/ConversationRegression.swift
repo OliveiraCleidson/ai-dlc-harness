@@ -28,11 +28,95 @@ struct ConversationRegression {
         try verifyNavigation()
         try verifyConnectionIsolation()
         try verifySessionOptionsAndUsage()
+        try verifyComposerQueue()
+        try verifyComposerAlternativeDelivery()
         try verifyContextHistory()
         try verifyProjectFocusAndResume()
         try await verifyConnectionRecovery()
         try await verifyMetadata()
         try await verifyLateMetadata()
+    }
+
+    @MainActor
+    static func verifyComposerAlternativeDelivery() throws {
+        let fixture = TransportFixture()
+        let model = ConversationViewModel(transport: fixture)
+        model.activate(.free(.codex))
+        fixture.emit(#"{"kind":"ready","provider":"codex","transport":"codex-app-server","resumeId":"codex-app-server:sa","canSteer":true}"#, from: 0)
+        precondition(model.send("Primeiro turno", userInitiated: true) != nil)
+        fixture.emit(#"{"kind":"accepted","turnId":"t1"}"#, from: 0)
+        model.updateDraft("Oriente com um exemplo curto")
+        model.steerDraft()
+        let steer = try JSONSerialization.jsonObject(with: fixture.sent[1]) as! [String: Any]
+        let request = steer["deliveryRequest"] as! String
+        precondition(steer["steerTurn"] as? String == "t1" && model.draft == "Oriente com um exemplo curto")
+        fixture.emit(#"{"kind":"steerResult","request":"antigo"}"#, from: 0)
+        precondition(!model.draft.isEmpty)
+        fixture.emit(#"{"kind":"steerResult","request":"\#(request)"}"#, from: 0)
+        precondition(model.draft.isEmpty && model.status == .waiting)
+        model.updateDraft("Envie depois da parada")
+        model.stopAndSendDraft()
+        let stop = try JSONSerialization.jsonObject(with: fixture.sent[2]) as! [String: Any]
+        precondition(fixture.sent.count == 3 && stop["cancel"] as? Bool == true)
+        fixture.emit(#"{"kind":"done","text":"cancelled"}"#, from: 0)
+        let send = try JSONSerialization.jsonObject(with: fixture.sent[3]) as! [String: Any]
+        precondition(send["text"] as? String == "Envie depois da parada" && model.queue.first?.state == .submitting)
+        fixture.emit(#"{"kind":"done","text":"end_turn"}"#, from: 0)
+        precondition(model.queue.isEmpty)
+        print("Compositor: orientação vinculada ao turno e novo envio após confirmação de parada.")
+    }
+
+    @MainActor
+    static func verifyComposerQueue() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = ChatHistoryStore(databaseURL: root.appendingPathComponent("chat.sqlite"))
+        let target = ConversationTarget.free(.claude)
+        let ready = #"{"kind":"ready","provider":"claude","transport":"acp","sessionId":"queue-session","resumeId":"queue-session"}"#
+        let first = TransportFixture()
+        let initial = ConversationViewModel(history: saved, transport: first)
+        initial.activate(target)
+        first.emit(ready, from: 0)
+        precondition(initial.send("Turno anterior", userInitiated: true) != nil)
+        let quote = ChatTranscript.Message(role: .agent, text: "Evidência da revisão")
+        initial.quote(quote)
+        initial.updateDraft("Conferir evidência em fila")
+        precondition(initial.sendDraft() != nil && initial.queue.count == 1 && initial.draft.isEmpty)
+        first.emit(#"{"kind":"done","text":"cancelled"}"#, from: 0)
+        let id = initial.conversationID
+        initial.close()
+
+        func restore() -> (ConversationViewModel, TransportFixture) {
+            let fixture = TransportFixture()
+            let model = ConversationViewModel(history: saved, transport: fixture)
+            model.activate(target)
+            precondition(model.restore(id, targeting: target))
+            model.reconnect()
+            fixture.emit(ready, from: 1)
+            return (model, fixture)
+        }
+        let (a, transportA) = restore()
+        let (b, transportB) = restore()
+        precondition(a.queue.first?.details.quote?.messageID == quote.id && a.queue.first?.draft == "Conferir evidência em fila")
+        a.sendNextQueued()
+        b.sendNextQueued()
+        precondition(transportA.sent.count == 1 && transportB.sent.isEmpty)
+        let (unconfirmed, unconfirmedTransport) = restore()
+        precondition(unconfirmed.queue.first?.state == .submitting && unconfirmed.queueNotice?.contains("Entrega sem confirmação") == true)
+        unconfirmed.sendNextQueued()
+        precondition(unconfirmedTransport.sent.isEmpty)
+        transportA.end("queda durante entrega", from: 1)
+        let uncertain = try saved.composerQueue(id)
+        precondition(uncertain.first?.state == .uncertain)
+        let (c, transportC) = restore()
+        c.sendNextQueued()
+        precondition(transportC.sent.isEmpty && c.queue.first?.state == .uncertain)
+        c.recoverQueuedDraft(uncertain[0].id)
+        precondition(c.queue.isEmpty && c.draft == "Conferir evidência em fila" && c.draftDetails.quote?.messageID == quote.id)
+        precondition(c.sendDraft() != nil)
+        transportC.emit(#"{"kind":"done","text":"failed","detail":"referência indisponível","deliveryRejected":true}"#, from: 1)
+        precondition(c.draft == "Conferir evidência em fila" && c.draftDetails.quote?.messageID == quote.id)
+        print("Compositor: fila e citação persistidas, entrega única entre janelas e recuperação explícita de envio incerto.")
     }
 
     @MainActor
@@ -129,8 +213,9 @@ struct ConversationRegression {
         fixture.emit(#"{"kind":"done","text":"end_turn"}"#, from: 3)
         precondition(fixture.sent.count == 2 && model.queue.count == 1)
         model.sendNextQueued()
-        precondition(fixture.sent.count == 3 && model.queue.isEmpty)
+        precondition(fixture.sent.count == 3 && model.queue.first?.state == .submitting)
         fixture.end("queda após rearmar tentativas", from: 3)
+        precondition(model.queue.first?.state == .uncertain)
         await waitForAttempt(5)
         fixture.emit(#"{"kind":"error","detail":"resume_unavailable","text":"Sessão expirada"}"#, from: 4)
         precondition(model.status == .closed && model.resumeUnavailable && model.offersNewConversation && !model.canReconnect)

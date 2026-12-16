@@ -22,6 +22,7 @@
 		A1D1C0000000000000000034 /* ChatTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000035 /* ChatTranscript.swift */; };
 		A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000037 /* ChatConversationView.swift */; };
 		A1D1C0000000000000000054 /* ConversationOptionsControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000055 /* ConversationOptionsControls.swift */; };
+		A1D1C0000000000000000056 /* ComposerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000057 /* ComposerPolicy.swift */; };
 		A1D1C0000000000000000038 /* ChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000039 /* ChatComposer.swift */; };
 		A1D1C0000000000000000040 /* ChatScrollObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000041 /* ChatScrollObserver.swift */; };
 		A1D1C0000000000000000042 /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000043 /* ChatMarkdown.swift */; };
@@ -67,6 +68,7 @@
 		A1D1C0000000000000000035 /* ChatTranscript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTranscript.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000037 /* ChatConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConversationView.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000055 /* ConversationOptionsControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationOptionsControls.swift; sourceTree = "<group>"; };
+		A1D1C0000000000000000057 /* ComposerPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPolicy.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000039 /* ChatComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposer.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000041 /* ChatScrollObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScrollObserver.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000043 /* ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMarkdown.swift; sourceTree = "<group>"; };
@@ -168,6 +170,7 @@
 				A1D1C0000000000000000039 /* ChatComposer.swift */,
 				A1D1C0000000000000000037 /* ChatConversationView.swift */,
 				A1D1C0000000000000000055 /* ConversationOptionsControls.swift */,
+				A1D1C0000000000000000057 /* ComposerPolicy.swift */,
 				A1D1C0000000000000000045 /* ChatHistoryStore.swift */,
 				A1D1C0000000000000000043 /* ChatMarkdown.swift */,
 				A1D1C0000000000000000041 /* ChatScrollObserver.swift */,
@@ -317,6 +320,7 @@
 				A1D1C0000000000000000034 /* ChatTranscript.swift in Sources */,
 				A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */,
 				A1D1C0000000000000000054 /* ConversationOptionsControls.swift in Sources */,
+				A1D1C0000000000000000056 /* ComposerPolicy.swift in Sources */,
 				A1D1C0000000000000000038 /* ChatComposer.swift in Sources */,
 				A1D1C0000000000000000040 /* ChatScrollObserver.swift in Sources */,
 				A1D1C0000000000000000042 /* ChatMarkdown.swift in Sources */,

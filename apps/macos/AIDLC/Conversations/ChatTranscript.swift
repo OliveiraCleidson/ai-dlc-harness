@@ -8,6 +8,7 @@ struct ChatTranscript: Codable {
         var text: String
         var artifacts: [ChatArtifact]?
         var workflowInstruction: Bool?
+        var promptDraft: String?
     }
 
     struct CompletedTurn: Equatable {
@@ -65,13 +66,17 @@ struct ChatTranscript: Codable {
         if titleAnchor == nil { titleAnchor = id }
     }
 
-    mutating func begin(_ text: String, workflowInstruction: Bool = false) -> UUID? {
+    mutating func begin(_ text: String, workflowInstruction: Bool = false, promptDraft: String? = nil) -> UUID? {
         guard turn == nil, !text.isEmpty else { return nil }
-        let message = Message(role: .user, text: text, workflowInstruction: workflowInstruction ? true : nil)
+        let message = Message(role: .user, text: text, workflowInstruction: workflowInstruction ? true : nil, promptDraft: promptDraft)
         append(message)
         turn = Turn(id: message.id)
         activities[message.id] = ChatActivity()
         return message.id
+    }
+
+    mutating func recordSteering(_ text: String, draft: String) {
+        append(Message(role: .user, text: text, promptDraft: draft))
     }
 
     mutating func receiveText(_ text: String, itemID: String? = nil, replacing: Bool = false) {

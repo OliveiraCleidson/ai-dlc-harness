@@ -130,6 +130,11 @@ for line in sys.stdin:
         assert params == {"threadId": conversation, "sortDirection": "desc", "limit": 1, "itemsView": "full"}
         entries = [{"id": context_turn.read_text(), "status": "completed", "itemsView": "full", "items": []}] if context_turn.exists() else []
         reply(request, data=entries)
+    elif method == "skills/list":
+        reply(request, data=[{"cwd": str(workspace), "skills": [
+            {"name": "revisao-fixture", "description": "Skill anunciada pela fixture", "enabled": True,
+             "path": str(workspace / "skills" / "revisao-fixture" / "SKILL.md")}
+        ]}])
     elif method == "model/list":
         if params.get("cursor") == "next-models":
             reasoning = {"model": "fixture-reasoning", "displayName": "Codex Raciocínio",
@@ -139,6 +144,7 @@ for line in sys.stdin:
             reply(request, data=[reasoning, *additional])
         else:
             reply(request, data=[{"model": "fixture-model", "displayName": "Codex Fixture", "defaultReasoningEffort": "medium",
+                                  "inputModalities": ["text", "image"],
                                   "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}], nextCursor="next-models")
     elif method == "turn/start":
         prompt = params["input"][0]["text"]

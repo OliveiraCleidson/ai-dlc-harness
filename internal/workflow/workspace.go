@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,100 @@ type ProjectFile struct {
 	Path     string `json:"path"`
 	MIMEType string `json:"mimeType"`
 	Data     []byte `json:"data"`
+}
+
+func SearchProjectFiles(ctx context.Context, workspace, query string) ([]FileEntry, error) {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	query = strings.ToLower(strings.TrimSpace(query))
+	matches := []FileEntry{}
+	directories := []string{"."}
+	remaining := 20000
+	for len(directories) != 0 && remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var directory string
+		directory, directories = directories[0], directories[1:]
+		file, err := root.Open(directory)
+		if err != nil {
+			if directory == "." {
+				return nil, err
+			}
+			continue // A directory can disappear while the picker is loading.
+		}
+		for remaining > 0 && ctx.Err() == nil {
+			entries, readErr := file.ReadDir(min(remaining, 200))
+			remaining -= len(entries)
+			for _, entry := range entries {
+				if entry.Type()&fs.ModeSymlink != 0 || (!entry.IsDir() && !entry.Type().IsRegular()) {
+					continue
+				}
+				path := filepath.ToSlash(filepath.Join(directory, entry.Name()))
+				if _, err := projectPath(path, false); err != nil {
+					continue
+				}
+				if entry.IsDir() && (entry.Name() == "node_modules" || entry.Name() == ".build") {
+					continue
+				}
+				if entry.IsDir() {
+					directories = append(directories, path)
+				}
+				if strings.Contains(strings.ToLower(path), query) {
+					matches = append(matches, FileEntry{path, entry.Name(), entry.IsDir()})
+				}
+			}
+			if readErr != nil {
+				break
+			}
+		}
+		file.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(matches, func(a, b FileEntry) int {
+		aPrefix := strings.HasPrefix(strings.ToLower(a.Name), query)
+		bPrefix := strings.HasPrefix(strings.ToLower(b.Name), query)
+		if aPrefix != bPrefix {
+			if aPrefix {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Path), strings.ToLower(b.Path))
+	})
+	return matches[:min(len(matches), 20)], nil
+}
+
+func ValidateProjectReferences(workspace string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if len(paths) > 20 {
+		return errors.New("use até 20 referências em uma mensagem")
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, path := range paths {
+		name, err := projectPath(path, false)
+		if err != nil {
+			return err
+		}
+		for location := name; location != "."; location = filepath.Dir(location) {
+			info, err := root.Lstat(location)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("referência indisponível no projeto: %s", path)
+			}
+		}
+	}
+	return nil
 }
 
 // The wire format always takes a relative slash-separated project path.

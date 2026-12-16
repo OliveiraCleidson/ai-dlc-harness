@@ -3,8 +3,23 @@ import Foundation
 @main
 struct ArchitectureCoreRegression {
     static func main() {
+        verifyComposerInput()
         verifyRecovery()
         verifyArtifactReferences()
+    }
+
+    private static func verifyComposerInput() {
+        let draft = "🧪 ver @ano/arquivo.txt agora"
+        let cursor = ("🧪 ver @ano/" as NSString).length
+        let token = ComposerToken.find(in: draft, selection: NSRange(location: cursor, length: 0))
+        precondition(token?.kind == .file && token?.query == "ano/")
+        precondition((draft as NSString).replacingCharacters(in: token!.range, with: ComposerToken.reference("docs/Visão geral.md"))
+                     == "🧪 ver @\"docs/Visão geral.md\" agora")
+        precondition(ComposerToken.find(in: "a@b", selection: NSRange(location: 3, length: 0)) == nil)
+        precondition(ComposerToken.find(in: "/plano", selection: NSRange(location: 6, length: 1)) == nil)
+        precondition(ComposerToken.find(in: "antes $work", selection: NSRange(location: 11, length: 0))?.kind == .skill)
+        precondition(ComposerDelivery.canAdvance(explicit: false, stopped: false, permission: false, review: false))
+        precondition(!ComposerDelivery.canAdvance(explicit: false, stopped: false, permission: false, review: true))
     }
 
     private static func verifyRecovery() {

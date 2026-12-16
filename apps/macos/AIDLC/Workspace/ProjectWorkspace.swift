@@ -627,6 +627,9 @@ struct ProjectWorkspace: View {
                     if destination.path == WorkspaceDocument.prototypePath { tabs.openReport(destination.path, in: scope) }
                     else { tabs.openLinkedFile(destination, in: scope) }
                 },
+                                    openConsultation: coordinator && !legacyEntry ? {
+                    if model.selected?.id == project.id { model.openChat(agent: agent) }
+                } : nil,
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                     })
@@ -1041,6 +1044,7 @@ private struct ProjectWorkflowChat: View {
     let onConfigure: () -> Void
     let openArtifact: (String) -> Void
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
+    let openConsultation: (() -> Void)?
     let start: () -> Void
 
     private var actionTitle: String? {
@@ -1072,6 +1076,7 @@ private struct ProjectWorkflowChat: View {
                                   gate: legacy || !coordinator || profile != .execution ? nil : item.decision,
                                   openArtifact: openArtifact, openDocumentLink: openDocumentLink,
                                   showsNewConversation: legacy, continueInNewConversation: continueInNewConversation,
+                                  openConsultation: openConsultation,
                                   onConfigure: onConfigure)
                 .id(conversation.target)
         }

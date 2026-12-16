@@ -16,6 +16,14 @@ final class ChatComposerInput {
         }
     }
 
+    func replace(_ range: NSRange, with text: String, in draft: String) {
+        guard let editor, editor.string == draft, !editor.hasMarkedText(), Range(range, in: draft) != nil else { return }
+        editor.window?.makeFirstResponder(editor)
+        Self.insertCompletion(text, replacing: range, in: editor)
+    }
+
+    func focus() { if let editor { editor.window?.makeFirstResponder(editor) } }
+
     func announce(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
         guard let editor else { return }
         Self.announce(message, in: editor, priority: priority)
@@ -31,10 +39,25 @@ final class ChatComposerInput {
     fileprivate static func insertSuffix(of completion: String, into editor: NSTextView) {
         let draft = editor.string
         let range = NSRange(location: draft.utf16.count, length: 0)
+        insert(String(completion.dropFirst(draft.count)), replacing: range, in: editor)
+    }
+
+    fileprivate static func insertCompletion(_ text: String, replacing range: NSRange, in editor: NSTextView) {
+        let end = NSMaxRange(range)
+        let prefix = (editor.string as NSString).substring(with: range)
+        if editor.selectedRange() == NSRange(location: end, length: 0), text.utf16.starts(with: prefix.utf16) {
+            let suffix = String(decoding: text.utf16.dropFirst(range.length), as: UTF16.self)
+            insert(suffix, replacing: NSRange(location: end, length: 0), in: editor)
+        } else {
+            insert(text, replacing: range, in: editor)
+        }
+    }
+
+    fileprivate static func insert(_ text: String, replacing range: NSRange, in editor: NSTextView) {
         editor.breakUndoCoalescing()
-        editor.insertText(String(completion.dropFirst(draft.count)), replacementRange: range)
+        editor.insertText(text, replacementRange: range)
         editor.breakUndoCoalescing()
-        announce("Texto inserido: \(completion)", in: editor)
+        announce("Texto inserido: \(text)", in: editor)
     }
 }
 
@@ -42,6 +65,8 @@ struct ChatComposer: View {
     struct Suggestion {
         let text: String
         let acceptsReturn: Bool
+        var range: NSRange? = nil
+        var accepted: (() -> Void)? = nil
     }
 
     let placeholder: String
@@ -52,6 +77,10 @@ struct ChatComposer: View {
     var suggestion: () -> Suggestion? = { nil }
     var dismissSuggestion: () -> Bool = { false }
     var moveSuggestion: (Int) -> String? = { _ in nil }
+    var selectionChanged: (NSRange) -> Void = { _ in }
+    var recall: (Int) -> String? = { _ in nil }
+    var alternativeSend: () -> Void = {}
+    var suggestionLoading: () -> Bool = { false }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -68,7 +97,9 @@ struct ChatComposer: View {
                     ComposerEditor(placeholder: placeholder, text: $text, send: send, input: input,
                                    accessibilityID: accessibilityID,
                                    suggestion: suggestion,
-                                   dismissSuggestion: dismissSuggestion, moveSuggestion: moveSuggestion)
+                                   dismissSuggestion: dismissSuggestion, moveSuggestion: moveSuggestion,
+                                   selectionChanged: selectionChanged, recall: recall,
+                                   alternativeSend: alternativeSend, suggestionLoading: suggestionLoading)
                 }
 
             if text.isEmpty {
@@ -91,6 +122,10 @@ private struct ComposerEditor: NSViewRepresentable {
     let suggestion: () -> ChatComposer.Suggestion?
     let dismissSuggestion: () -> Bool
     let moveSuggestion: (Int) -> String?
+    let selectionChanged: (NSRange) -> Void
+    let recall: (Int) -> String?
+    let alternativeSend: () -> Void
+    let suggestionLoading: () -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -128,9 +163,10 @@ private struct ComposerEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let editor = scroll.documentView as? NSTextView else { return }
         editor.setAccessibilityLabel(placeholder)
-        if editor.string != text {
+        if editor.string != text && !editor.hasMarkedText() {
             editor.string = text
             editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+            context.coordinator.refreshStyle(editor)
         }
     }
 
@@ -142,6 +178,34 @@ private struct ComposerEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
             parent.text = editor.string
+            parent.selectionChanged(editor.selectedRange())
+            refreshStyle(editor)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView else { return }
+            DispatchQueue.main.async { [weak self, weak editor] in
+                guard let self, let editor, !editor.hasMarkedText(), editor.string == parent.text else { return }
+                parent.selectionChanged(editor.selectedRange())
+            }
+        }
+
+        @MainActor func refreshStyle(_ editor: NSTextView) {
+            guard !editor.hasMarkedText(), let layout = editor.layoutManager else { return }
+            let range = NSRange(location: 0, length: editor.string.utf16.count)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
+            for (span, style) in ComposerMarkdown.spans(in: editor.string) {
+                let color: NSColor = switch style {
+                case .heading, .emphasis: .labelColor
+                case .code: .systemPurple
+                case .link: .linkColor
+                }
+                layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: span)
+                if style == .emphasis || style == .heading || style == .link {
+                    layout.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, forCharacterRange: span)
+                }
+            }
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -149,8 +213,9 @@ private struct ComposerEditor: NSViewRepresentable {
             let modifiers = NSApp.currentEvent?.modifierFlags ?? []
             let unmodified = modifiers.intersection([.shift, .control, .option, .command]).isEmpty
             let selection = textView.selectedRange()
+            parent.selectionChanged(selection)
             let atEnd = selection.length == 0 && selection.location == textView.string.utf16.count
-            if unmodified && atEnd {
+            if unmodified && selection.length == 0 {
                 let offset: Int? = switch commandSelector {
                 case #selector(NSResponder.moveDown(_:)): 1
                 case #selector(NSResponder.moveUp(_:)): -1
@@ -160,15 +225,25 @@ private struct ComposerEditor: NSViewRepresentable {
                     ChatComposerInput.announce(selection, in: textView)
                     return true
                 }
+                if let offset, let recalled = parent.recall(offset) {
+                    ChatComposerInput.insert(recalled, replacing: NSRange(location: 0, length: textView.string.utf16.count), in: textView)
+                    return true
+                }
             }
             let tab = commandSelector == #selector(NSResponder.insertTab(_:))
             let newline = commandSelector == #selector(NSResponder.insertNewline(_:))
-            if unmodified, atEnd, tab || newline, let candidate = parent.suggestion(),
-               tab || candidate.acceptsReturn, candidate.text.hasPrefix(textView.string),
-               candidate.text != textView.string {
-                ChatComposerInput.insertSuffix(of: candidate.text, into: textView)
-                return true
+            if unmodified, tab || newline, let candidate = parent.suggestion(), tab || candidate.acceptsReturn {
+                if let range = candidate.range, Range(range, in: textView.string) != nil {
+                    ChatComposerInput.insertCompletion(candidate.text, replacing: range, in: textView)
+                    candidate.accepted?()
+                    return true
+                }
+                if atEnd, candidate.text.hasPrefix(textView.string), candidate.text != textView.string {
+                    ChatComposerInput.insertSuffix(of: candidate.text, into: textView)
+                    return true
+                }
             }
+            if unmodified && (tab || newline) && parent.suggestionLoading() { return true }
             if tab && unmodified, let window = textView.window {
                 window.selectNextKeyView(textView)
                 return true
@@ -181,6 +256,11 @@ private struct ComposerEditor: NSViewRepresentable {
                 return parent.dismissSuggestion()
             }
             guard newline, !modifiers.contains(.shift) else { return false }
+            if modifiers.contains(.command) {
+                if NSApp.currentEvent?.isARepeat != true { parent.alternativeSend() }
+                return true
+            }
+            guard unmodified else { return false }
             parent.send()
             return true
         }

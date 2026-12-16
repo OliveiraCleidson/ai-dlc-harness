@@ -87,11 +87,13 @@ When a Construction unit plan is waiting for review, use **Ask** (`Perguntar`) o
 
 If the workflow is waiting for answers while the question document is missing, use **Ask Agent for Questions** (`Pedir perguntas ao agente`) in the decision card.
 
-The chat supports streaming responses, tool activity, Markdown, text attachments, and queued messages. Conversation history stays in local SQLite. Session resume is available when the connection supports it. ElevenLabs voice is optional and uses a Keychain-stored API key.
+The chat supports streaming responses, tool activity, Markdown, text attachments, and up to three PNG or JPEG images when the agent supports images. Each image can be up to 2 MiB and 4096 pixels per side. Conversation history and queued messages stay in local SQLite. Session resume is available when the connection supports it. ElevenLabs voice is optional and uses a Keychain-stored API key.
 
 Reopening a project brings back the last conversation in focus and its unsent text draft. Open **Conversas** in the project tab bar to find other sessions. The saved transcript stays visible while the agent reconnects. If the saved session is unavailable, **Continuar em nova conversa** opens a new one using the project's current AI-DLC stage. Approvals and messages still require an explicit action.
 
-Type `/` to see commands advertised by the agent, use ↑ or ↓ to choose a matching command, and press Tab or Enter to complete it. Shift+Enter adds a newline.
+Type `@` to reference a file or folder in the current project, `/` for available commands, or `$` for eligible Codex skills. Use ↑ or ↓ to choose a result and Tab or Enter to insert it. With an empty editor, ↑ recalls a prompt from the current conversation. Use **Responder** beside a message to quote it in the draft. Escape dismisses the selector, history, or quotation.
+
+Shift+Enter adds a newline. Enter sends when the agent is ready and queues a follow-up during an active turn. For compatible Codex turns, Command+Enter steers the current turn. Use **Interromper e enviar** to request a stop and send after the previous turn ends. During an AI-DLC review, keep writing or use **Abrir consulta** to ask the agent in a read-only chat. Use the review card for the formal decision.
 
 Open the model button beside the composer to change the model, effort, or speed options offered by the agent. A context ring appears when the session reports token usage and its context window. Click it to see token counts and whether the agent supplied an estimate.
 

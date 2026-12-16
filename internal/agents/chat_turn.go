@@ -77,15 +77,13 @@ type promptTurn struct {
 }
 
 func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Encoder, settings *chatSettings,
-	sessionID, text string, commands *chatCommands) error {
+	sessionID, text string, commands *chatCommands, images ...map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	stopTimeout := context.AfterFunc(ctx, func() { _ = connection.stdin.Close() })
 	defer stopTimeout()
-	id, err := connection.request("session/prompt", map[string]any{
-		"sessionId": sessionID,
-		"prompt":    []agentText{{Type: "text", Text: text}},
-	})
+	blocks := append([]map[string]string{{"type": "text", "text": text}}, images...)
+	id, err := connection.request("session/prompt", map[string]any{"sessionId": sessionID, "prompt": blocks})
 	if err != nil {
 		return err
 	}
@@ -132,6 +130,10 @@ func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Enc
 				}
 			case command.Permission != "":
 				if err := turn.answer(command.Permission, command.Option); err != nil {
+					return err
+				}
+			case command.SteerTurn != "":
+				if err := output.Encode(ChatEvent{Kind: "steerResult", Request: command.DeliveryRequest, Text: "Este agente não aceita orientação durante um turno."}); err != nil {
 					return err
 				}
 			default:

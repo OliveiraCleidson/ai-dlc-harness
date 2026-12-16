@@ -18,16 +18,19 @@ printf '#!/bin/sh\nexit 1\n' > "$test_root/context-bin/agy"
 chmod u+x "$test_root/context-bin/agy" "$test_root/context-bin/excalidraw"
 
 swiftc apps/macos/AIDLC/Conversations/ChatTranscript.swift apps/macos/AIDLC/Conversations/ChatMarkdown.swift \
+    apps/macos/AIDLC/Conversations/ComposerPolicy.swift \
     apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/AIDLC/Artifacts/ProjectDocumentLinkFilesystem.swift \
     apps/macos/AIDLC/Conversations/ChatHistoryStore.swift apps/macos/tests/ChatTranscriptRegression.swift -o "$test_root/chat-transcript-regression"
 "$test_root/chat-transcript-regression"
 
 swiftc -swift-version 6 apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
+    apps/macos/AIDLC/Conversations/ComposerPolicy.swift \
     apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/tests/ArchitectureCoreRegression.swift \
     -o "$test_root/architecture-core-regression"
 "$test_root/architecture-core-regression"
 
 swiftc -swift-version 6 apps/macos/AIDLC/Onboarding/JourneyState.swift apps/macos/AIDLC/Conversations/ConversationIdentity.swift \
+    apps/macos/AIDLC/Conversations/ComposerPolicy.swift \
     apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
     apps/macos/AIDLC/Conversations/ConversationViewModel.swift apps/macos/AIDLC/Conversations/ConversationTransport.swift apps/macos/AIDLC/Conversations/ConversationMetadata.swift \
     apps/macos/AIDLC/App/AIDLCHelper.swift apps/macos/AIDLC/Onboarding/AgentSetupService.swift \

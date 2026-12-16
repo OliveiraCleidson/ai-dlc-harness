@@ -18,29 +18,34 @@ import (
 )
 
 type ChatEvent struct {
-	Kind            string            `json:"kind"`
-	Provider        string            `json:"provider,omitempty"`
-	Transport       string            `json:"transport,omitempty"`
-	Text            string            `json:"text,omitempty"`
-	ModelName       string            `json:"modelName,omitempty"`
-	ModelValue      string            `json:"modelValue,omitempty"`
-	Controls        []chatSelect      `json:"controls,omitempty"`
-	Models          []modelChoice     `json:"models,omitempty"`
-	Tool            *chatTool         `json:"tool,omitempty"`
-	Permission      *chatPermission   `json:"permission,omitempty"`
-	Request         string            `json:"request,omitempty"`
-	ResumeID        string            `json:"resumeId,omitempty"`
-	ProfileRevision string            `json:"profileRevision,omitempty"`
-	Commands        []slashCommand    `json:"commands,omitempty"`
-	ItemID          string            `json:"itemId,omitempty"`
-	Replace         bool              `json:"replace,omitempty"`
-	Artifact        *chatArtifact     `json:"artifact,omitempty"`
-	Detail          string            `json:"detail,omitempty"`
-	Workspace       string            `json:"workspace,omitempty"`
-	ProjectRole     projectRole       `json:"projectRole,omitempty"`
-	SessionID       string            `json:"sessionId,omitempty"`
-	ContextRevision string            `json:"contextRevision,omitempty"`
-	ContextUsage    *chatContextUsage `json:"contextUsage,omitempty"`
+	Kind             string            `json:"kind"`
+	Provider         string            `json:"provider,omitempty"`
+	Transport        string            `json:"transport,omitempty"`
+	Text             string            `json:"text,omitempty"`
+	ModelName        string            `json:"modelName,omitempty"`
+	ModelValue       string            `json:"modelValue,omitempty"`
+	Controls         []chatSelect      `json:"controls,omitempty"`
+	Models           []modelChoice     `json:"models,omitempty"`
+	Tool             *chatTool         `json:"tool,omitempty"`
+	Permission       *chatPermission   `json:"permission,omitempty"`
+	Request          string            `json:"request,omitempty"`
+	ResumeID         string            `json:"resumeId,omitempty"`
+	ProfileRevision  string            `json:"profileRevision,omitempty"`
+	Commands         []slashCommand    `json:"commands,omitempty"`
+	ItemID           string            `json:"itemId,omitempty"`
+	Replace          bool              `json:"replace,omitempty"`
+	Artifact         *chatArtifact     `json:"artifact,omitempty"`
+	Detail           string            `json:"detail,omitempty"`
+	Workspace        string            `json:"workspace,omitempty"`
+	ProjectRole      projectRole       `json:"projectRole,omitempty"`
+	SessionID        string            `json:"sessionId,omitempty"`
+	ContextRevision  string            `json:"contextRevision,omitempty"`
+	ContextUsage     *chatContextUsage `json:"contextUsage,omitempty"`
+	CanAttachImage   *bool             `json:"canAttachImage,omitempty"`
+	CanSteer         bool              `json:"canSteer,omitempty"`
+	TurnID           string            `json:"turnId,omitempty"`
+	Skills           []slashCommand    `json:"skills,omitempty"`
+	DeliveryRejected bool              `json:"deliveryRejected,omitempty"`
 }
 
 var ErrResumeUnavailable = errors.New("a sessão anterior não está disponível")
@@ -274,6 +279,9 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 	ready.Provider = provider
 	ready.Transport = "acp"
 	ready.SessionID = session.ID
+	if agent.Capabilities.Prompt.Image {
+		ready.CanAttachImage = &agent.Capabilities.Prompt.Image
+	}
 	if profile != nil {
 		ready.ProfileRevision = profile.Revision
 	}
@@ -315,7 +323,13 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 		if prompt.Cancel || prompt.Permission != "" {
 			continue
 		}
-		if strings.TrimSpace(prompt.Text) == "" {
+		if prompt.SteerTurn != "" {
+			if err := encoder.Encode(ChatEvent{Kind: "steerResult", Request: prompt.DeliveryRequest, Text: "Este agente não aceita orientação durante um turno."}); err != nil {
+				return err
+			}
+			continue
+		}
+		if strings.TrimSpace(prompt.Text) == "" && len(prompt.Images) == 0 {
 			return errors.New("mensagem ACP vazia ou inválida")
 		}
 		if profile != nil && strings.HasPrefix(strings.TrimSpace(prompt.Text), "/") {
@@ -328,8 +342,24 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 			continue
 		}
 		text := prompt.Text
+		images, err := composerImageInputs(prompt.Images, false)
+		if len(prompt.Images) != 0 && !agent.Capabilities.Prompt.Image {
+			err = errors.New("este agente não aceita imagens no prompt")
+		}
+		if err != nil {
+			if err := encoder.Encode(composerRejected(err)); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := workflow.ValidateProjectReferences(workspace, prompt.References); err != nil {
+			if err := encoder.Encode(composerRejected(err)); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := beginCoordinatorTurn(ctx, prompt); err != nil {
-			if err := encoder.Encode(ChatEvent{Kind: "done", Text: "failed", Detail: err.Error()}); err != nil {
+			if err := encoder.Encode(composerRejected(err)); err != nil {
 				return err
 			}
 			continue
@@ -337,23 +367,32 @@ func runChat(ctx context.Context, connection *acpConnection, workspace, resumeID
 		if profile != nil && !kiroProfile {
 			text = profile.TurnPrompt(text)
 		}
-		if err := sendPrompt(ctx, connection, encoder, &settings, session.ID, text, &commands); err != nil {
+		if err := sendPrompt(ctx, connection, encoder, &settings, session.ID, text, &commands, images...); err != nil {
 			return fmt.Errorf("enviar mensagem ACP: %w", err)
 		}
 	}
 }
 
 type chatCommand struct {
-	Intent        *harness.Intent `json:"intent,omitempty"`
-	Text          string          `json:"text"`
-	Model         string          `json:"model"`
-	Control       string          `json:"control"`
-	Value         string          `json:"value"`
-	Cancel        bool            `json:"cancel"`
-	Permission    string          `json:"permission"`
-	Option        string          `json:"option"`
-	OptionRequest string          `json:"optionRequest,omitempty"`
-	err           error
+	Intent          *harness.Intent `json:"intent,omitempty"`
+	Text            string          `json:"text"`
+	Model           string          `json:"model"`
+	Control         string          `json:"control"`
+	Value           string          `json:"value"`
+	Cancel          bool            `json:"cancel"`
+	Permission      string          `json:"permission"`
+	Option          string          `json:"option"`
+	OptionRequest   string          `json:"optionRequest,omitempty"`
+	Images          []string        `json:"images,omitempty"`
+	SteerTurn       string          `json:"steerTurn,omitempty"`
+	DeliveryRequest string          `json:"deliveryRequest,omitempty"`
+	References      []string        `json:"references,omitempty"`
+	Skills          []string        `json:"skills,omitempty"`
+	err             error
+}
+
+func composerRejected(err error) ChatEvent {
+	return ChatEvent{Kind: "done", Text: "failed", Detail: err.Error(), DeliveryRejected: true}
 }
 
 type chatCommands struct {

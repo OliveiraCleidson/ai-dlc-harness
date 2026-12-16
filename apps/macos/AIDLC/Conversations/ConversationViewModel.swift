@@ -32,6 +32,11 @@ final class ConversationViewModel: ObservableObject {
         let sessionId: String?
         let contextRevision: String?
         let contextUsage: ConversationContextUsage?
+        let canAttachImage: Bool?
+        let canSteer: Bool?
+        let turnId: String?
+        let skills: [SlashCommand]?
+        let deliveryRejected: Bool?
     }
 
     struct PermissionRequest: Decodable, Identifiable {
@@ -55,11 +60,6 @@ final class ConversationViewModel: ObservableObject {
         var id: String { name }
     }
 
-    struct QueuedMessage: Identifiable {
-        let id = UUID()
-        let text: String
-    }
-
     struct Control: Decodable, Identifiable {
         let id: String
         let category: String
@@ -79,6 +79,11 @@ final class ConversationViewModel: ObservableObject {
         var option: String?
         var optionRequest: String?
         var intent: StageIntent?
+        var images: [String]?
+        var steerTurn: String?
+        var deliveryRequest: String?
+        var references: [String]?
+        var skills: [String]?
     }
 
     struct StageIntent: Encodable {
@@ -102,7 +107,17 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var permissions: [PermissionRequest] = []
     @Published private(set) var stopping = false
     @Published private(set) var draft = ""
-    @Published private(set) var attachment: TextAttachment?
+    @Published private(set) var draftDetails = ComposerDraftDetails()
+    var attachment: ComposerTextAttachment? { draftDetails.textFile }
+    @Published private(set) var canAttachImage = false
+    @Published private(set) var skills: [SlashCommand] = []
+    @Published private(set) var composerFeedback: String?
+    @Published private var acceptsSteering = false
+    @Published private var remoteTurn: String?
+    private var steering: (id: String, draft: String, details: ComposerDraftDetails, item: UUID?)?
+    private var queueInFlight: UUID?
+    private var sendAfterStop: UUID?
+    private var submittedDraft: (text: String, details: ComposerDraftDetails)?
     @Published private(set) var history: [ChatHistoryStore.Entry] = []
     @Published private(set) var historyError: String?
     @Published private(set) var diagnostics = Diagnostics()
@@ -213,10 +228,6 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
-    struct TextAttachment {
-        let name: String
-        let text: String
-    }
     private struct Capabilities {
         var modelName: String?
         var modelValue: String?
@@ -237,13 +248,42 @@ final class ConversationViewModel: ObservableObject {
     var models: [Model] { capabilities.models }
     var controls: [Control] { capabilities.controls }
     var commands: [SlashCommand] { capabilities.commands }
-    @Published private(set) var queue: [QueuedMessage] = []
+    @Published private(set) var queue: [ComposerQueueItem] = []
 
     @Published private(set) var target: ConversationTarget?
     @Published private(set) var connection: ConversationConnection?
 
     var status: Status { Self.status(of: connection) }
     var canSend: Bool { status == .ready && pendingOption == nil }
+    var canSteer: Bool {
+        acceptsSteering && remoteTurn != nil && status == .waiting && !stopping && permissions.isEmpty &&
+            steering == nil && workflow?.awaitingDecision != true && draftDetails.images.isEmpty
+    }
+    var canSteerQueueHead: Bool {
+        guard canSteer, queueInFlight == nil, let first = queue.first, first.state == .waiting else { return false }
+        return first.details.images.isEmpty && first.session == contextSessionID && first.model == modelValue && first.options == sendingOptions
+    }
+    var hasDraftContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachment != nil ||
+            draftDetails.quote != nil || !draftDetails.images.isEmpty
+    }
+    var promptsForRecall: [String] {
+        transcript.messages.reversed().filter { $0.role == .user && $0.workflowInstruction != true }
+            .map { $0.promptDraft ?? $0.text }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .prefix(50).map { $0 }
+    }
+    var queueNotice: String? {
+        guard !queue.isEmpty else { return nil }
+        if queue.contains(where: { item in
+            item.state == .uncertain ||
+                (item.state == .submitting && item.id != queueInFlight && item.id != steering?.item)
+        }) { return "Entrega sem confirmação. Confira a conversa antes de reenviar." }
+        if workflow?.awaitingDecision == true { return "Fila retida pela revisão do AI-DLC." }
+        if !permissions.isEmpty { return "Fila aguardando uma permissão." }
+        if status == .closed || status == .opening { return "Fila aguardando a conexão." }
+        if heldQueue || requiresExplicitSend { return "Fila aguardando envio explícito." }
+        return nil
+    }
 
     var statusChanges: AnyPublisher<Status, Never> {
         $connection.map(Self.status(of:)).removeDuplicates().eraseToAnyPublisher()
@@ -310,7 +350,8 @@ final class ConversationViewModel: ObservableObject {
         conversationID = UUID()
         transcript.clear()
         draft = ""
-        attachment = nil
+        draftDetails = ComposerDraftDetails()
+        composerFeedback = nil
         queue.removeAll()
         heldQueue = false
         history = []
@@ -438,6 +479,9 @@ final class ConversationViewModel: ObservableObject {
     private func resetCapabilities() {
         capabilities = Capabilities()
         optionsForNextTurn = false
+        canAttachImage = false
+        skills = []
+        acceptsSteering = false
     }
 
     private func open(resuming resumeID: String? = nil) {
@@ -478,7 +522,7 @@ final class ConversationViewModel: ObservableObject {
     func updateDraft(_ value: String) {
         guard draft != value else { return }
         draft = value
-        guard target?.project != nil, let historyStore, let historyKey else { return }
+        guard let historyStore, let historyKey else { return }
         do {
             if !draft.isEmpty {
                 try ensureLocalConversation(in: historyStore, key: historyKey)
@@ -488,16 +532,64 @@ final class ConversationViewModel: ObservableObject {
             historyError = error.localizedDescription
         }
     }
-    func removeAttachment() { attachment = nil }
+    func removeAttachment() { draftDetails.textFile = nil; persistDraftDetails() }
 
-    func send(_ text: String, intent: StageIntent? = nil, userInitiated: Bool = false) -> UUID? {
-        guard !text.isEmpty, canSend, projectConnectionAllowed else { return nil }
+    func quote(_ message: ChatTranscript.Message) {
+        let excerpt = String(message.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
+        guard !excerpt.isEmpty else { return }
+        draftDetails.quote = ComposerQuote(messageID: message.id, text: excerpt, author: message.role == .agent ? agent?.name ?? "Agente" : "Você")
+        persistDraftDetails()
+    }
+
+    func removeQuote() { draftDetails.quote = nil; persistDraftDetails() }
+
+    func removeImage(_ id: String) { draftDetails.images.removeAll { $0.id == id }; persistDraftDetails() }
+
+    func rememberComposerChoice(_ value: String, kind: ComposerToken.Kind) {
+        switch kind {
+        case .file:
+            let active = draftDetails.activeReferences(in: draft).filter { $0 != value }
+            draftDetails.references = Array((active + [value]).suffix(20))
+        case .skill:
+            let active = draftDetails.activeSkills(in: draft).filter { $0 != value }
+            draftDetails.skillNames = Array((active + [value]).suffix(20))
+        case .command: return
+        }
+        persistDraftDetails()
+    }
+
+    private func persistDraftDetails() {
+        guard let historyStore, let historyKey else { return }
+        do {
+            if draftDetails != ComposerDraftDetails() { try ensureLocalConversation(in: historyStore, key: historyKey) }
+            try historyStore.saveComposerDetails(draftDetails, id: conversationID)
+        } catch { historyError = error.localizedDescription }
+    }
+
+    func attachImage(_ url: URL) async throws {
+        guard canAttachImage, draftDetails.images.count < 3 else {
+            throw AIDLCHelper.ProjectRequestFailure(message: "A sessão aceita até três imagens em modelos compatíveis.")
+        }
+        let current = conversationID
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let image = try await AIDLCHelper.request(ComposerImage.self, arguments: ["agents", "stage-image", url.path])
+        guard current == conversationID, canAttachImage, draftDetails.images.count < 3 else { return }
+        draftDetails.images.append(image)
+        persistDraftDetails()
+    }
+
+    func send(_ text: String, intent: StageIntent? = nil, userInitiated: Bool = false,
+              images: [ComposerImage] = [], editorText: String? = nil, payload: ComposerDraftDetails? = nil) -> UUID? {
+        guard !text.isEmpty || !images.isEmpty, canSend, projectConnectionAllowed, permissions.isEmpty,
+              images.isEmpty || canAttachImage else { return nil }
         guard text.utf8.count <= 12_000 else {
             detail = "A mensagem é longa demais para enviar de uma vez."
             return nil
         }
 
-        guard let id = transcript.begin(text, workflowInstruction: !userInitiated || intent != nil) else { return nil }
+        let displayed = images.isEmpty ? text : ([text] + images.map { "Imagem anexada: \($0.name)" }).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard let id = transcript.begin(displayed, workflowInstruction: !userInitiated || intent != nil, promptDraft: editorText) else { return nil }
         if userInitiated, intent == nil { transcript.rememberTitleSource(id) }
         completedTurn = nil
         suggestions = []
@@ -506,7 +598,10 @@ final class ConversationViewModel: ObservableObject {
         diagnostics.firstActivityDuration = nil
         recordEvent("envio ao cliente local")
         saveHistoryIfNeeded()
-        guard write(Command(text: text, intent: intent)) else { return nil }
+        let references = editorText.flatMap { payload?.activeReferences(in: $0) }
+        let skills = editorText.flatMap { payload?.activeSkills(in: $0) }
+        guard write(Command(text: text, intent: intent, images: images.isEmpty ? nil : images.map(\.id),
+                            references: references, skills: skills)) else { return nil }
         beginWork()
         detail = "Aguardando resposta…"
         requestMetadata()
@@ -526,7 +621,8 @@ final class ConversationViewModel: ObservableObject {
               let content = String(data: data, encoding: .utf8), !content.isEmpty else {
             throw AttachmentError()
         }
-        attachment = TextAttachment(name: url.lastPathComponent, text: content)
+        draftDetails.textFile = ComposerTextAttachment(name: url.lastPathComponent, text: content)
+        persistDraftDetails()
     }
 
     private struct AttachmentError: LocalizedError {
@@ -534,38 +630,153 @@ final class ConversationViewModel: ObservableObject {
     }
 
     func sendDraft() -> UUID? {
-        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let attachment {
-            let description = "Arquivo anexado: \(attachment.name)\n\n\(attachment.text)"
-            text = text.isEmpty ? description : "\(text)\n\n\(description)"
-        }
-        guard !text.isEmpty else { return nil }
+        guard hasDraftContent, workflow?.awaitingDecision != true else { return nil }
+        let text = draftDetails.prompt(draft)
+        let images = draftDetails.images
         if transcript.hasActiveTurn, status == .waiting, !stopping {
-            guard text.utf8.count <= 12_000, queue.count < 5 else {
-                detail = "A fila comporta até cinco mensagens de até 12 KB."
-                return nil
-            }
-            let pending = QueuedMessage(text: text)
-            queue.append(pending)
-            updateDraft("")
-            attachment = nil
-            return pending.id
+            return enqueueDraft()
         }
-        guard let id = send(text, userInitiated: true) else { return nil }
-        updateDraft("")
-        attachment = nil
+        guard let id = send(text, userInitiated: true, images: images, editorText: draft, payload: draftDetails) else { return nil }
+        submittedDraft = (draft, draftDetails)
+        clearComposerDraft()
         return id
     }
 
+    private var sendingOptions: [String: String] {
+        Dictionary(controls.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func enqueueDraft() -> UUID? {
+        let pending = ComposerQueueItem(id: UUID(), draft: draft, details: draftDetails,
+                                        session: contextSessionID, model: modelValue, options: sendingOptions)
+        guard pending.text.utf8.count <= 12_000, queue.count < 5 else {
+            composerFeedback = "A fila comporta até cinco mensagens de até 12 KB."
+            return nil
+        }
+        do {
+            if let historyStore {
+                if let historyKey { try ensureLocalConversation(in: historyStore, key: historyKey) }
+                guard try historyStore.enqueueComposerItem(pending, conversation: conversationID) else {
+                    composerFeedback = "A fila já tem cinco mensagens."
+                    return nil
+                }
+            }
+            queue.append(pending)
+            clearComposerDraft()
+            return pending.id
+        } catch {
+            composerFeedback = "Não foi possível salvar a mensagem na fila."
+            return nil
+        }
+    }
+
+    private func clearComposerDraft() {
+        updateDraft("")
+        draftDetails = ComposerDraftDetails()
+        persistDraftDetails()
+        composerFeedback = nil
+    }
+
     func removeQueued(_ id: UUID) {
-        queue.removeAll { $0.id == id }
+        guard let item = queue.first(where: { $0.id == id }), item.id != queueInFlight,
+              replaceQueued(item, previous: item.state, removal: true) else { return }
         if queue.isEmpty { heldQueue = false }
     }
 
     func sendNextQueued() {
-        guard let next = queue.first, send(next.text, userInitiated: true) != nil else { return }
-        queue.removeFirst()
+        guard let id = queue.first?.id else { return }
+        sendQueued(id)
+    }
+
+    func editQueued(_ id: UUID, text: String) {
+        guard var item = queue.first(where: { $0.id == id }), item.state == .waiting else { return }
+        item.draft = text
+        guard !item.text.isEmpty || !item.details.images.isEmpty, item.text.utf8.count <= 12_000 else {
+            composerFeedback = "Mantenha um texto ou anexo na mensagem e respeite o limite de 12 KB."
+            return
+        }
+        _ = replaceQueued(item, previous: .waiting)
+    }
+
+    func recoverQueuedDraft(_ id: UUID) {
+        guard let item = queue.first(where: { $0.id == id }), item.id != queueInFlight, !hasDraftContent else { return }
+        updateDraft(item.draft)
+        draftDetails = item.details
+        persistDraftDetails()
+        removeQueued(id)
+        composerFeedback = item.state == .waiting ? nil : "Confira a entrega anterior antes de enviar este rascunho."
+    }
+
+    private func replaceQueued(_ item: ComposerQueueItem, previous: ComposerQueueItem.State, removal: Bool = false) -> Bool {
+        do {
+            guard let index = queue.firstIndex(where: { $0.id == item.id }) else { return false }
+            if let historyStore, try !historyStore.changeComposerItem(item, conversation: conversationID, replacing: previous, removal: removal) {
+                queue = try historyStore.composerQueue(conversationID)
+                composerFeedback = "A fila mudou em outra janela. Confira o item atual."
+                return false
+            }
+            if removal { queue.remove(at: index) } else { queue[index] = item }
+            return true
+        } catch {
+            composerFeedback = "Não foi possível atualizar a fila local."
+            return false
+        }
+    }
+
+    private func sendQueued(_ id: UUID) {
+        guard canSend, permissions.isEmpty, workflow?.awaitingDecision != true, queueInFlight == nil,
+              var item = queue.first(where: { $0.id == id }), item.state == .waiting else { return }
+        guard item.session == contextSessionID, item.model == modelValue, item.options == sendingOptions,
+              item.details.images.isEmpty || canAttachImage else {
+            composerFeedback = "A sessão ou as opções mudaram. Recupere a mensagem como rascunho para conferir o destino."
+            heldQueue = true
+            return
+        }
+        item.state = .submitting
+        guard replaceQueued(item, previous: .waiting) else { return }
+        queueInFlight = id
+        if send(item.text, userInitiated: true, images: item.details.images, editorText: item.draft, payload: item.details) == nil {
+            finishQueuedDelivery(success: false)
+        }
+    }
+
+    private func finishQueuedDelivery(success: Bool, rejectedBeforeDelivery: Bool = false) {
+        guard let id = queueInFlight else { return }
+        queueInFlight = nil
+        guard var item = queue.first(where: { $0.id == id }) else { return }
+        item.state = rejectedBeforeDelivery ? .waiting : .uncertain
+        _ = replaceQueued(item, previous: .submitting, removal: success)
+        if !success { heldQueue = true }
         if queue.isEmpty { heldQueue = false }
+    }
+
+    func steerDraft() {
+        guard canSteer, hasDraftContent, let remoteTurn else { return }
+        let prompt = draftDetails.prompt(draft)
+        guard !prompt.isEmpty, prompt.utf8.count <= 12_000 else { return }
+        let id = UUID().uuidString
+        steering = (id, draft, draftDetails, nil)
+        composerFeedback = "Aguardando confirmação da orientação…"
+        if !write(Command(text: prompt, steerTurn: remoteTurn, deliveryRequest: id,
+                          references: draftDetails.activeReferences(in: draft), skills: draftDetails.activeSkills(in: draft))) { steering = nil }
+    }
+
+    func steerQueueHead() {
+        guard canSteerQueueHead, var item = queue.first, let remoteTurn else { return }
+        item.state = .submitting
+        guard replaceQueued(item, previous: .waiting) else { return }
+        let id = UUID().uuidString
+        steering = (id, item.draft, item.details, item.id)
+        composerFeedback = "Aguardando confirmação da orientação…"
+        _ = write(Command(text: item.text, steerTurn: remoteTurn, deliveryRequest: id,
+                          references: item.details.activeReferences(in: item.draft), skills: item.details.activeSkills(in: item.draft)))
+    }
+
+    func stopAndSendDraft() {
+        guard status == .waiting, !stopping, permissions.isEmpty, workflow?.awaitingDecision != true,
+              hasDraftContent, let id = enqueueDraft() else { return }
+        sendAfterStop = id
+        cancelTurn()
     }
 
     func appendVoiceDraft(_ text: String) {
@@ -615,7 +826,8 @@ final class ConversationViewModel: ObservableObject {
         transcript.clear()
         showingSavedConversation = false
         draft = ""
-        attachment = nil
+        draftDetails = ComposerDraftDetails()
+        composerFeedback = nil
         queue.removeAll()
         heldQueue = false
         saveProjectFocus()
@@ -640,7 +852,9 @@ final class ConversationViewModel: ObservableObject {
         do {
             let saved = try historyStore.load(id, agent: key)
             let savedTitle = try historyStore.savedTitle(for: id)
-            let savedDraft = (requested ?? target)?.project == nil ? drafts[id] : try historyStore.conversationDraft(id)
+            let savedDraft = try historyStore.conversationDraft(id) ?? drafts[id]
+            let savedDetails = try historyStore.composerDetails(id)
+            let savedQueue = try historyStore.composerQueue(id)
             if let requested { activate(requested, restoreLatest: false, startConnection: false) }
             saveHistoryIfNeeded()
             stopConnection()
@@ -655,9 +869,10 @@ final class ConversationViewModel: ObservableObject {
             titleRequested = true
             draft = savedDraft ?? ""
             showingSavedConversation = target?.project != nil
-            attachment = nil
-            queue.removeAll()
-            heldQueue = false
+            draftDetails = savedDetails
+            queue = savedQueue
+            heldQueue = !savedQueue.isEmpty
+            composerFeedback = nil
             resetCapabilities()
             detail = saved.resumeID == nil ? "Histórico local. Reconecte para abrir uma nova sessão." :
                 "Histórico local. Retome para carregar o contexto do agente."
@@ -773,6 +988,19 @@ final class ConversationViewModel: ObservableObject {
     }
 
     private func stopConnection() {
+        finishQueuedDelivery(success: false)
+        if let steering {
+            composerFeedback = "Orientação sem confirmação. Confira a conversa antes de reenviar."
+            if let id = steering.item, var item = queue.first(where: { $0.id == id }) {
+                item.state = .uncertain
+                _ = replaceQueued(item, previous: .submitting)
+                heldQueue = true
+            }
+        }
+        steering = nil
+        remoteTurn = nil
+        sendAfterStop = nil
+        submittedDraft = nil
         cancelRecovery()
         checkpoint?.cancel()
         checkpoint = nil
@@ -851,7 +1079,10 @@ final class ConversationViewModel: ObservableObject {
             capabilities = Capabilities(modelName: event.modelName, modelValue: event.modelValue,
                                          models: event.models ?? [], controls: event.controls ?? [],
                                          commands: commands)
+            if let capability = event.canAttachImage { canAttachImage = capability }
             if event.kind == "ready" {
+                acceptsSteering = event.canSteer == true
+                skills = event.skills ?? []
                 applyRecovery(.ready(at: recoveryClock()))
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
@@ -880,6 +1111,26 @@ final class ConversationViewModel: ObservableObject {
             return
         case "accepted":
             optionsForNextTurn = false
+            remoteTurn = event.turnId
+        case "steerUnavailable":
+            acceptsSteering = false
+        case "steerResult":
+            guard let delivered = steering, delivered.id == event.request else { return }
+            steering = nil
+            if let id = delivered.item, var item = queue.first(where: { $0.id == id }) {
+                item.state = .uncertain
+                let confirmed = event.text?.isEmpty ?? true
+                _ = replaceQueued(item, previous: .submitting, removal: confirmed)
+                if !confirmed { heldQueue = true }
+            }
+            if let feedback = event.text, !feedback.isEmpty {
+                composerFeedback = feedback
+            } else {
+                transcript.recordSteering(delivered.details.prompt(delivered.draft), draft: delivered.draft)
+                if delivered.item == nil, delivered.draft == draft, delivered.details == draftDetails { clearComposerDraft() }
+                composerFeedback = "Orientação entregue ao turno atual."
+                saveHistoryIfNeeded()
+            }
         case "text":
             transcript.receiveText(event.text ?? "", itemID: event.itemId, replacing: event.replace == true)
         case "progress":
@@ -904,6 +1155,10 @@ final class ConversationViewModel: ObservableObject {
         case "done":
             guard let turn = transcript.finish(cancelled: event.text == "cancelled", failed: event.text == "failed") else { return }
             let wasStopping = stopping
+            let nextAfterStop = sendAfterStop
+            let pendingPermission = !permissions.isEmpty
+            remoteTurn = nil
+            sendAfterStop = nil
             stopping = false
             permissions.removeAll()
             if turn.cancelled {
@@ -920,10 +1175,25 @@ final class ConversationViewModel: ObservableObject {
             Self.logger.notice("Fim do turno \(attempt, privacy: .public)")
             transition(.finishWork(attempt))
             completedTurn = turn
+            let rejected = event.deliveryRejected == true
+            finishQueuedDelivery(success: !turn.cancelled && !turn.failed, rejectedBeforeDelivery: rejected)
+            if rejected, let submittedDraft, !hasDraftContent {
+                updateDraft(submittedDraft.text)
+                draftDetails = submittedDraft.details
+                persistDraftDetails()
+            }
+            submittedDraft = nil
+            if turn.cancelled || turn.failed || wasStopping { heldQueue = !queue.isEmpty }
             transcript.recordContext(contextUsage)
             saveHistoryIfNeeded()
             requestMetadata()
-            if !turn.cancelled && !turn.failed && !wasStopping && !requiresExplicitSend && !heldQueue { sendNextQueued() }
+            if !turn.failed, wasStopping, !pendingPermission, let nextAfterStop {
+                sendQueued(nextAfterStop)
+            } else if !turn.cancelled && !turn.failed && !heldQueue &&
+                        ComposerDelivery.canAdvance(explicit: requiresExplicitSend, stopped: wasStopping,
+                                                    permission: pendingPermission, review: workflow?.awaitingDecision == true) {
+                sendNextQueued()
+            }
         case "error":
             let reason = switch event.detail {
             case "turn_timeout": "tempo limite da resposta atingido"
