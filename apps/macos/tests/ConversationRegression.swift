@@ -8,6 +8,8 @@ struct ConversationRegression {
             try await ChatContractRegression.run(arguments: Array(CommandLine.arguments.dropFirst()))
             return
         }
+        try verifyHistoricalConversation()
+        try await verifyLateQuestionEvents()
         try verifyNativeQuestions()
         try await verifyQuestionReceiptPersistenceRetry(outlastsAutomaticRetries: false)
         try await verifyQuestionReceiptPersistenceRetry(outlastsAutomaticRetries: true)
