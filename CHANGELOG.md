@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-16
+
+### Added
+
+- Highlight Markdown as you write, quote a message in the composer, and recall earlier prompts from the current conversation with the arrow keys.
+- Complete project files and folders with `@`, agent commands with `/`, and eligible Codex skills with `$` at the cursor. Project references send relative paths.
+- Attach up to three PNG or JPEG images in sessions that support image input, with a preview and size limits.
+- Use Command+Enter to steer an active Codex App Server turn when available, or choose to stop the current turn and send the next message after the stop is confirmed.
+
+### Changed
+
+- Save structured drafts and queued messages per conversation. Restore the queue after reopening, and let users edit waiting messages or recover them as drafts.
+- Keep the composer available during an AI-DLC review. Open a read-only consultation in another tab while the formal decision stays in the review card.
+
+### Fixed
+
+- Hold queued messages when delivery cannot be confirmed or when session options have changed. Require a separate action to send again after reviewing the conversation.
+- Preserve cursor position and native undo when completing commands and project references.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added
@@ -127,6 +146,7 @@ Initial release of AI-DLC Harness.
 - Optional ElevenLabs speech-to-text and playback, and a standalone Go helper with build targets for macOS, Linux, and Windows.
 - Contributor setup instructions, local regression suites with agent fixtures, and an animated onboarding preview.
 
+[0.6.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.6.0
 [0.5.0]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.5.0
 [0.4.2]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.2
 [0.4.1]: https://github.com/OliveiraCleidson/ai-dlc-harness/releases/tag/v0.4.1
