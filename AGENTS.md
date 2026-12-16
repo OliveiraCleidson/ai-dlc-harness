@@ -23,4 +23,4 @@ AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [REA
 
 Use the [pull request skill](.agents/skills/aidlc-pull-request/SKILL.md) to prepare, open, or update GitHub PRs.
 
-Use the [release skill](.agents/skills/aidlc-release/SKILL.md) to publish macOS release candidates and stable builds on GitHub.
+Use the [release skill](.agents/skills/aidlc-release/SKILL.md) to update `CHANGELOG.md` and publish macOS release candidates and stable builds on GitHub.

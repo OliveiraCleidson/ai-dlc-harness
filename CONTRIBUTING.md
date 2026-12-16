@@ -97,7 +97,7 @@ The script signs the bundled helper and app with Hardened Runtime, submits the D
 
 ## Publish on GitHub
 
-The [release workflow](.github/workflows/release.yml) builds a universal DMG and publishes it with its SHA-256 checksum when you push a tag such as `v0.3.0-rc.1` or `v0.3.0`. The numeric version must match `MARKETING_VERSION` in the Xcode project. Candidate tags publish as GitHub pre-releases. Follow the [release skill](.agents/skills/aidlc-release/SKILL.md) for release and verification commands.
+The [release workflow](.github/workflows/release.yml) builds a universal DMG and publishes it with its SHA-256 checksum when you push a tag such as `v0.3.0-rc.1` or `v0.3.0`. The numeric version must match `MARKETING_VERSION` in the Xcode project. Candidate tags publish as GitHub pre-releases. Follow the [release skill](.agents/skills/aidlc-release/SKILL.md) to update the changelog, verify the remote tag, and check publication when the task depends on it. The workflow runs in the background after the push.
 
 The default build uses an ad hoc signature and has `-adhoc` in the filename. Gatekeeper may block the downloaded app without an Apple notarization ticket.
 

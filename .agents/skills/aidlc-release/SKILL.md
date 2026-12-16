@@ -1,13 +1,25 @@
 ---
 name: aidlc-release
-description: Prepare, publish, or verify an AI-DLC Harness macOS release on GitHub. Use when tagging stable versions or release candidates, building the universal DMG, or investigating a failed release workflow.
+description: Update the AI-DLC Harness changelog and prepare or publish stable macOS releases and release candidates. Use for Unreleased updates, release commits and tags, or targeted GitHub Actions release verification.
 ---
 
 # Release AI-DLC Harness
 
-1. Check `git status --short --branch`, the remote tags, and GitHub Releases. Confirm the commit and version to ship. Update `CHANGELOG.md` and both Xcode `MARKETING_VERSION` settings for a new version. Increment `CURRENT_PROJECT_VERSION` when advancing the app version. Complete the relevant checks in [CONTRIBUTING.md](../../../CONTRIBUTING.md) before tagging.
-2. Push the release commit and then its annotated tag when publication is authorized. Use `vMAJOR.MINOR.PATCH-rc.N` for candidates and `vMAJOR.MINOR.PATCH` for an authorized stable release. Start candidates at `rc.1` and increment the suffix for a changed commit. The tagged commit must contain [the release workflow](../../../.github/workflows/release.yml).
-3. Find the job for the exact tag with `gh run list --workflow release.yml --branch "$tag"`. If the tag contains the release workflow and has no run or release, request a run with `gh workflow run release.yml --ref "$tag"`. Follow the run with `gh run watch "$run_id" --exit-status` and use `gh run view "$run_id" --log-failed` to diagnose failures. A corrected commit gets a new candidate tag. Inspect existing release state before rerunning a failed publication.
-4. Confirm `gh release view "$tag" --json isPrerelease,isDraft,assets,url` shows a published release with a DMG and its `.sha256` file. Download both into an empty directory with `gh release download "$tag" --pattern '*.dmg*' --dir "$download_dir"`, then run `shasum -a 256 -c` against the checksum from that directory. Report the release URL, the run, and whether the actual DMG was notarized.
+## Update the changelog
 
-GitHub creates the release from the tag. Use [Publish on GitHub](../../../CONTRIBUTING.md#publish-on-github) to configure optional Developer ID signing and notarization. An ad hoc build can be identified by `-adhoc.dmg`.
+1. Check the worktree, remote branch and tags, and the latest published stable GitHub release with `gh release view --json tagName,isDraft,isPrerelease,url`. Confirm that the stable tag is an ancestor of the target commit. Inspect `git log --format='%h %s%n%b' "$base..$target"` and `git diff "$base" "$target"` so changes integrated through merges are covered. For an `Unreleased` update, also inspect changes in the current worktree that belong to the requested scope.
+2. Update `CHANGELOG.md` in English. Preserve published sections and use the existing `Added`, `Changed`, and `Fixed` headings as appropriate. For a changelog-only request, stop after checking the diff.
+3. For a stable release, move the entries shipping in the target commit into `## [X.Y.Z] - YYYY-MM-DD` and add its GitHub release link. Keep `## Unreleased` at the top for items still pending. For a release candidate, keep its entries under `Unreleased` for the stable release.
+
+## Prepare and push an authorized release
+
+1. Match the numeric tag version to both `MARKETING_VERSION` settings in `apps/macos/AIDLC.xcodeproj/project.pbxproj` and increment both `CURRENT_PROJECT_VERSION` settings when advancing the app version. Run the checks relevant to the release in [CONTRIBUTING.md](../../../CONTRIBUTING.md). Keep the release commit scoped to the changes authorized for this release.
+2. Confirm the exact commit to publish and that it contains [the release workflow](../../../.github/workflows/release.yml). Push the release commit to the target branch, then push its annotated tag explicitly. Use `vMAJOR.MINOR.PATCH` for stable releases and `vMAJOR.MINOR.PATCH-rc.N` for candidates. Start at `rc.1` and use the next candidate tag for a corrected commit. Preserve existing published tags.
+3. Verify the remote tag resolves to that commit with `git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"` and compare the peeled SHA with `git rev-parse "$tag^{commit}"`. This is the routine stopping point. The tag push starts GitHub Actions in the background. Report the tag, commit, and workflow link, and say that publication is pending verification.
+
+## Verify publication when required
+
+Investigate when the user asks to wait or verify, a dependent task needs the published DMG, or a failure or missing run has been reported. Use one status lookup with `gh run list --workflow release.yml --branch "$tag" --commit "$commit" --json databaseId,status,conclusion,url` or check the published release with `gh release view "$tag" --json isPrerelease,isDraft,assets,url`. Use `gh run watch "$run_id" --exit-status` only when completion is required and the matching run is still active.
+
+- For a known failure, inspect `gh run view "$run_id" --log-failed` and check the release and its assets before deciding whether to retry. For an authorized publication, dispatch `gh workflow run release.yml --ref "$tag"` only after confirming that the trigger was missed and that GitHub had time to register it.
+- To confirm publication, verify that `isDraft` is `false`, the candidate flag matches the tag, and the DMG and its matching `.sha256` file are present. When the task needs the installer or actual artifact verification, download those files to an empty directory and run `shasum -a 256 -c` against the checksum there. Use `xcrun stapler validate` on the downloaded DMG when notarization must be verified. The default package has `-adhoc.dmg` in its name. [Signing and notarization](../../../CONTRIBUTING.md#publish-on-github)
