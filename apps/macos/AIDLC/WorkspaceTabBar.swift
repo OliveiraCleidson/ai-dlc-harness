@@ -6,6 +6,8 @@ struct WorkspaceTabBar: View {
     let availability: [SetupAgent: AgentAvailability]
     let mainTitle: String
     let mainSymbol: String
+    @Environment(\.appearsActive) private var activeWindow
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let active = tabs.active(in: scope).id
@@ -76,9 +78,9 @@ struct WorkspaceTabBar: View {
                     .frame(minHeight: 20)
                     .fontWeight(selected ? .semibold : .regular)
             }
-            .buttonStyle(WorkspaceButtonStyle(selected: selected))
+            .buttonStyle(WorkspaceButtonStyle())
             .accessibilityLabel(title)
-            .accessibilityValue(document.map { $0.fixed ? "Fixado" : "Prévia" } ?? "")
+            .accessibilityValue(document.map { $0.fixed ? "Fixado" : $0.isTemporary ? "Prévia" : "Aberto" } ?? "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier(identifier(for: tab.id))
             .help(tab.documentPath ?? title)
@@ -109,7 +111,23 @@ struct WorkspaceTabBar: View {
                 .help("Fechar \(title)")
             }
         }
+        .padding(2)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            shape.fill(tabFill(selected: selected))
+                .overlay {
+                    shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.36 : 0.08))
+                }
+                .allowsHitTesting(false)
+        }
         .font(AppTypography.detail)
+    }
+
+    private func tabFill(selected: Bool) -> Color {
+        if selected {
+            return activeWindow ? .accentColor.opacity(contrast == .increased ? 0.24 : 0.17) : .primary.opacity(0.10)
+        }
+        return .primary.opacity(0.035)
     }
 
     private func label(for content: WorkspaceTabs.Content) -> (String, String) {

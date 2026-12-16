@@ -78,6 +78,22 @@ apps/macos/tests/verify-onboarding.sh
 
 The suite also offers `--workflow-real` for an authenticated Kiro CLI and `--codex-real` for an authenticated Codex CLI. Use the real-agent modes to verify a provider integration separately from the fixture checks.
 
+## Package for macOS
+
+From the repository root, run `apps/macos/package-release.sh` to make an ad hoc-signed DMG for local testing. The DMG and its SHA-256 checksum appear under `.build/distribution/`. The DMG name ends in `-local-test.dmg`.
+
+For direct distribution, install a **Developer ID Application** certificate and its private key in the macOS Keychain. Store your Apple notary credentials in a Keychain profile and pass its name to the packaging script. The following commands use an app-specific password entered at the secure prompt. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+
+```sh
+xcrun notarytool store-credentials ai-dlc-harness --apple-id '<apple-id>' --team-id '<team-id>'
+
+MACOS_DEVELOPER_ID='Developer ID Application: <certificate name> (<team-id>)' \
+MACOS_NOTARY_PROFILE=ai-dlc-harness \
+apps/macos/package-release.sh --distribute
+```
+
+The script signs the bundled helper and app with Hardened Runtime, submits the DMG to Apple, and validates the attached notarization ticket before writing the package and checksum. On a target Mac running macOS 13 or later, open the DMG and drag **AI-DLC Harness** into **Applications**. Launch it from Applications and connect a supported agent CLI.
+
 ## Prepare a change
 
 - For SwiftUI changes, follow the repository's [SwiftUI and MVVM guide](.agents/skills/swiftui-mvvm/SKILL.md). Views render state and send user actions. Workspace, conversation, and setup models own the corresponding state transitions.

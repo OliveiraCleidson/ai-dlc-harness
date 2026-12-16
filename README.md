@@ -36,6 +36,8 @@ open .build/macos/Build/Products/Debug/AIDLC.app
 
 For a Release build, run the same build command with `-configuration Release`. The product is `.build/macos/Build/Products/Release/AIDLC.app`. Both configurations contain the Go executable at `Contents/MacOS/aidlc-cli`.
 
+To create a universal macOS disk image with an Applications shortcut, follow the [distribution instructions](CONTRIBUTING.md#package-for-macos). The installed app includes the Go helper. Set up one of the supported agent CLIs to use the AI-DLC workflow.
+
 ### Run or build the CLI
 
 ```sh
@@ -76,7 +78,11 @@ When an adapter is available for installation, **Install ACP** (`Instalar ACP`) 
 
 Filter the artifact panel by title or path, then press Enter when one match remains. Use **Files** (`Arquivos`) in the same panel to browse the project tree.
 
-The selected row follows the active document or report tab. Pin a preview to keep its tab and its reading mode while you open other files.
+The selected row follows the active document or report tab. Pin a preview to keep its tab and its reading mode while you open other files. Markdown previews hide HTML comments. Switch to **View Source** (`Ver fonte`) to read the original. Common source, configuration, and diagram files use syntax highlighting.
+
+Open a project's **…** menu in the sidebar to rename its display name, archive it, remove it from the list, or move its folder to the macOS Trash. Restore archived projects from **Archived** (`Arquivados`). Removing a project from the list keeps its files and lets you recover the entry by opening the folder again.
+
+When a Construction unit plan is waiting for review, use **Ask** (`Perguntar`) or **Request Changes** (`Pedir ajustes`) beside the review card, even before authorizing a Construction session. The reviewer uses the verified Codex App Server in read-only mode. Review the proposal and choose **Apply to Plan** (`Aplicar ao plano`) to update the plan and record the change. Open and approve the new revision in the execution session before implementing it with the project's selected agent.
 
 If the workflow is waiting for answers while the question document is missing, use **Ask Agent for Questions** (`Pedir perguntas ao agente`) in the decision card.
 

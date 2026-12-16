@@ -1,16 +1,20 @@
 import Foundation
 import SQLite3
 
-struct ChatHistoryStore {
+struct ChatHistoryStore: Sendable {
+    enum ProjectVisibility: String, Sendable { case active, archived, removed }
+
     struct Project: Identifiable, Hashable, Sendable {
         let id: UUID
         let path: String
         let displayName: String?
+        let visibility: ProjectVisibility
 
-        init(id: UUID, path: String, displayName: String? = nil) {
+        init(id: UUID, path: String, displayName: String? = nil, visibility: ProjectVisibility = .active) {
             self.id = id
             self.path = path
             self.displayName = displayName
+            self.visibility = visibility
         }
 
         var name: String { displayName ?? URL(fileURLWithPath: path).lastPathComponent }
@@ -50,10 +54,13 @@ struct ChatHistoryStore {
         self.databaseURL = databaseURL
     }
 
-    func registerProject(path: String, name: String? = nil) throws -> Project {
+    func registerProject(path: String, name: String? = nil, newFolder: Bool = false) throws -> Project {
         try withDatabase { database in
             try check(sqlite3_exec(database, "BEGIN IMMEDIATE", nil, nil, nil), equals: SQLITE_OK)
             defer { sqlite3_exec(database, "ROLLBACK", nil, nil, nil) }
+            if newFolder, let previous = try project(at: path, in: database) {
+                try deleteProjectRecord(previous.id, in: database)
+            }
             let id = UUID()
             try statement(database, "INSERT INTO projects (id, path) VALUES (?, ?) ON CONFLICT(path) DO NOTHING") { query in
                 try bind(id.uuidString, at: 1, to: query)
@@ -67,29 +74,43 @@ struct ChatHistoryStore {
                     try check(sqlite3_step(query), equals: SQLITE_DONE)
                 }
             }
-            let project = try statement(database, "SELECT projects.id, project_names.name FROM projects LEFT JOIN project_names USING (id) WHERE path=?") { query in
-                try bind(path, at: 1, to: query)
-                try check(sqlite3_step(query), equals: SQLITE_ROW)
-                guard let value = sqlite3_column_text(query, 0), let id = UUID(uuidString: String(cString: value)) else {
-                    throw StoreError()
-                }
-                return Project(id: id, path: path, displayName: sqlite3_column_text(query, 1).map { String(cString: $0) })
-            }
+            guard let project = try project(at: path, in: database) else { throw StoreError() }
+            try updateVisibility(.active, id: project.id, in: database)
             try check(sqlite3_exec(database, "COMMIT", nil, nil, nil), equals: SQLITE_OK)
             return project
         }
     }
 
+    private func project(at path: String, in database: OpaquePointer) throws -> Project? {
+        try statement(database, "SELECT projects.id, name FROM projects LEFT JOIN project_names USING (id) WHERE path=?") { query in
+            try bind(path, at: 1, to: query)
+            let step = sqlite3_step(query)
+            if step == SQLITE_DONE { return nil }
+            try check(step, equals: SQLITE_ROW)
+            guard let value = sqlite3_column_text(query, 0), let id = UUID(uuidString: String(cString: value)) else {
+                throw StoreError()
+            }
+            return Project(id: id, path: path, displayName: sqlite3_column_text(query, 1).map { String(cString: $0) })
+        }
+    }
+
     func projects() throws -> [Project] {
         try withDatabase { database in
-            try statement(database, "SELECT projects.id, path, project_names.name FROM projects LEFT JOIN project_names USING (id) ORDER BY COALESCE(project_names.name, path) COLLATE NOCASE") { query in
+            try statement(database, """
+                SELECT projects.id, path, name, visibility
+                FROM projects LEFT JOIN project_names USING (id) LEFT JOIN project_visibility USING (id)
+                WHERE visibility IS NULL OR visibility != 'removed'
+                ORDER BY COALESCE(name, path) COLLATE NOCASE
+                """) { query in
                 var projects: [Project] = []
                 var code = sqlite3_step(query)
                 while code == SQLITE_ROW {
                     if let value = sqlite3_column_text(query, 0), let id = UUID(uuidString: String(cString: value)),
                        let path = sqlite3_column_text(query, 1) {
+                        let visibility = sqlite3_column_text(query, 3).flatMap { ProjectVisibility(rawValue: String(cString: $0)) }
                         projects.append(Project(id: id, path: String(cString: path),
-                                                displayName: sqlite3_column_text(query, 2).map { String(cString: $0) }))
+                                                displayName: sqlite3_column_text(query, 2).map { String(cString: $0) },
+                                                visibility: visibility ?? .active))
                     }
                     code = sqlite3_step(query)
                 }
@@ -97,6 +118,103 @@ struct ChatHistoryStore {
                 return projects
             }
         }
+    }
+
+    func renameProject(_ id: UUID, to proposedName: String) throws {
+        let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw ProjectLibraryError(message: "Informe um nome válido para o projeto.")
+        }
+        try withDatabase { database in
+            try statement(database, """
+                INSERT INTO project_names (id, name) SELECT id, ? FROM projects WHERE id=?
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name
+                """) { query in
+                try bind(name, at: 1, to: query)
+                try bind(id.uuidString, at: 2, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+                guard sqlite3_changes(database) == 1 else { throw StoreError() }
+            }
+        }
+    }
+
+    func setProjectVisibility(_ visibility: ProjectVisibility, id: UUID) throws {
+        try withDatabase { try updateVisibility(visibility, id: id, in: $0) }
+    }
+
+    private func updateVisibility(_ visibility: ProjectVisibility, id: UUID, in database: OpaquePointer) throws {
+        try statement(database, """
+            INSERT INTO project_visibility (id, visibility) SELECT id, ? FROM projects WHERE id=?
+            ON CONFLICT(id) DO UPDATE SET visibility=excluded.visibility
+            """) { query in
+            try bind(visibility.rawValue, at: 1, to: query)
+            try bind(id.uuidString, at: 2, to: query)
+            try check(sqlite3_step(query), equals: SQLITE_DONE)
+            guard sqlite3_changes(database) == 1 else { throw StoreError() }
+        }
+    }
+
+    func trashProject(_ project: Project) throws {
+        try withDatabase { database in
+            try check(sqlite3_exec(database, "BEGIN IMMEDIATE", nil, nil, nil), equals: SQLITE_OK)
+            defer { sqlite3_exec(database, "ROLLBACK", nil, nil, nil) }
+            guard try self.project(at: project.path, in: database)?.id == project.id else { throw StoreError() }
+            let nestedProject = try statement(database, """
+                SELECT 1 FROM projects LEFT JOIN project_visibility USING (id)
+                WHERE substr(path, 1, length(?)) = ? COLLATE NOCASE
+                  AND (visibility IS NULL OR visibility != 'removed') LIMIT 1
+                """) { query in
+                let prefix = project.path + "/"
+                try bind(prefix, at: 1, to: query)
+                try bind(prefix, at: 2, to: query)
+                let result = sqlite3_step(query)
+                if result == SQLITE_ROW { return true }
+                try check(result, equals: SQLITE_DONE)
+                return false
+            }
+            guard !nestedProject else {
+                throw ProjectLibraryError(message: "A pasta contém outro projeto da lista. Remova o projeto interno da lista primeiro.")
+            }
+            let folder = URL(fileURLWithPath: project.path, isDirectory: true).standardizedFileURL
+            let files = FileManager.default
+            let home = files.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+            let storePath = try storageURL().resolvingSymlinksInPath().path
+            let attributes = try folder.resourceValues(forKeys: [.isDirectoryKey, .isVolumeKey])
+            let homeFolders = ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]
+            guard folder.path != "/", folder.resolvingSymlinksInPath().path == project.path,
+                  attributes.isDirectory == true, attributes.isVolume != true,
+                  folder.path != home, !home.hasPrefix(folder.path + "/"), !storePath.hasPrefix(folder.path + "/"),
+                  !homeFolders.contains(where: { folder.path.caseInsensitiveCompare(home + "/" + $0) == .orderedSame }) else {
+                throw ProjectLibraryError(message: "Esta pasta não pode ser movida para a Lixeira pelo app.")
+            }
+
+            try deleteProjectRecord(project.id, in: database)
+            var trashed: NSURL?
+            try files.trashItem(at: folder, resultingItemURL: &trashed)
+            do {
+                try check(sqlite3_exec(database, "COMMIT", nil, nil, nil), equals: SQLITE_OK)
+            } catch {
+                if let trashed {
+                    do { try files.moveItem(at: trashed as URL, to: folder) }
+                    catch { throw ProjectLibraryError(message: "A pasta está na Lixeira e a lista não pôde ser atualizada.") }
+                }
+                throw error
+            }
+        }
+    }
+
+    private func deleteProjectRecord(_ id: UUID, in database: OpaquePointer) throws {
+        for table in ["project_names", "project_visibility", "projects"] {
+            try statement(database, "DELETE FROM \(table) WHERE id=?") { query in
+                try bind(id.uuidString, at: 1, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+            }
+        }
+    }
+
+    private struct ProjectLibraryError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     func workflowDraft(_ key: String) throws -> String? {
@@ -194,16 +312,16 @@ struct ChatHistoryStore {
 
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
+    private func storageURL() throws -> URL {
+        if let databaseURL { return databaseURL }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true)
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "AIDLC", isDirectory: true)
+            .appendingPathComponent("chat.sqlite3")
+    }
+
     private func withDatabase<Result>(_ action: (OpaquePointer) throws -> Result) throws -> Result {
-        let url: URL
-        if let databaseURL {
-            url = databaseURL
-        } else {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                     appropriateFor: nil, create: true)
-            url = support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "AIDLC", isDirectory: true)
-                .appendingPathComponent("chat.sqlite3")
-        }
+        let url = try storageURL()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         var handle: OpaquePointer?
@@ -219,6 +337,7 @@ struct ChatHistoryStore {
             );
             CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE)
             ;CREATE TABLE IF NOT EXISTS project_names (id TEXT PRIMARY KEY, name TEXT NOT NULL)
+            ;CREATE TABLE IF NOT EXISTS project_visibility (id TEXT PRIMARY KEY, visibility TEXT NOT NULL)
             ;CREATE TABLE IF NOT EXISTS workflow_drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL)
             """, nil, nil, nil), equals: SQLITE_OK)
         return try action(handle)

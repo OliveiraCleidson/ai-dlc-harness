@@ -23,6 +23,7 @@ struct ProjectProgress: Decodable, Sendable {
     let gateIssue: String?
     let gateDocument: String?
     let gateDocumentDigest: String?
+    let gateUnit: String?
     let questionRecoveryRevision: String?
     let gateApprovalStarted: Bool?
     let visualReview: WorkflowDecision.Gate.VisualReview?
@@ -41,6 +42,11 @@ struct ProjectProgress: Decodable, Sendable {
     }
 
     var unresolvedConstructionReview: Bool { phase == "construction" && gate == nil && gateIssue != nil }
+
+    var planReviewScope: ConstructionPlanReviewModel.Scope? {
+        guard gate == "construction-plan", let gateDocument, let gateRevision, let gateUnit else { return nil }
+        return .init(document: gateDocument, revision: gateRevision, unit: gateUnit)
+    }
 
     var nextAction: NextAction? {
         guard installed, gate == nil, phaseOutcomes?["operations"] != "complete",
@@ -151,6 +157,9 @@ final class ProjectWorkspaceModel: ObservableObject {
         var pendingProjectFolder: URL?
         var registrationError: String?
         var projectCreationError: String?
+        var projectManagementError: String?
+        var movingProjectID: UUID?
+        var movingProjectFolder: Bool { movingProjectID != nil }
     }
 
     @Published private(set) var state: State
@@ -222,8 +231,10 @@ final class ProjectWorkspaceModel: ObservableObject {
         return nil
     }
 
-    var selected: ChatHistoryStore.Project? { state.projects.first { $0.id == state.selection.projectID } }
-    var canChangeProject: Bool { session.status != .waiting && !state.creatingProject }
+    var projects: [ChatHistoryStore.Project] { state.projects.filter { $0.visibility == .active } }
+    var archivedProjects: [ChatHistoryStore.Project] { state.projects.filter { $0.visibility == .archived } }
+    var selected: ChatHistoryStore.Project? { projects.first { $0.id == state.selection.projectID } }
+    var canChangeProject: Bool { session.status != .waiting && !state.creatingProject && !state.movingProjectFolder }
     var decision: WorkflowDecision? { state.selection.projectID.flatMap { decisions[$0] } }
 
     func load() async {
@@ -232,9 +243,9 @@ final class ProjectWorkspaceModel: ObservableObject {
         defer { loadingProjects = false }
         do {
             state.projects = try repository.projects()
-            if !legacyEntry && !state.selection.isFreeChat && !state.projects.isEmpty {
+            if !legacyEntry && !state.selection.isFreeChat && !projects.isEmpty {
                 let original = state.selection
-                let candidates = [selected].compactMap { $0 } + state.projects.filter { $0.id != original.projectID }
+                let candidates = [selected].compactMap { $0 } + projects.filter { $0.id != original.projectID }
                 let available = await Task.detached(priority: .utility) {
                     candidates.first { candidate in
                         var directory = ObjCBool(false)
@@ -242,7 +253,8 @@ final class ProjectWorkspaceModel: ObservableObject {
                     }
                 }.value
                 guard !Task.isCancelled else { return }
-                if state.selection == original, let project = available ?? candidates.first {
+                if state.selection == original, let project = available ?? candidates.first,
+                   projects.contains(where: { $0.id == project.id }) {
                     changeSelection(.project(project.id, profiles[project.id]))
                 }
             } else if state.selection.projectID != nil && selected == nil {
@@ -250,7 +262,7 @@ final class ProjectWorkspaceModel: ObservableObject {
             }
             state.projectsLoaded = true
             if let current = selected { await refresh(current) }
-            for project in state.projects where project.id != selected?.id {
+            for project in projects where project.id != selected?.id {
                 if Task.isCancelled { break }
                 await refresh(project)
             }
@@ -261,9 +273,72 @@ final class ProjectWorkspaceModel: ObservableObject {
     }
 
     func select(_ project: ChatHistoryStore.Project) {
-        guard canChangeProject, state.selection.projectID != project.id else { return }
+        guard canChangeProject, state.selection.projectID != project.id,
+              projects.contains(where: { $0.id == project.id }) else { return }
         changeSelection(.project(project.id, legacyEntry ? nil : profiles[project.id]))
         Task { await refresh(project) }
+    }
+
+    func renameProject(_ project: ChatHistoryStore.Project, to name: String) throws {
+        try repository.renameProject(project.id, to: name)
+        state.projects = try repository.projects()
+    }
+
+    func changeProjectVisibility(_ project: ChatHistoryStore.Project, to visibility: ChatHistoryStore.ProjectVisibility) {
+        guard canManageProject(project) else { return }
+        do {
+            try repository.setProjectVisibility(visibility, id: project.id)
+            state.projects = try repository.projects()
+            if visibility != .active { closeProject(project.id) }
+        } catch {
+            state.projectManagementError = error.localizedDescription
+        }
+    }
+
+    func trashProject(_ project: ChatHistoryStore.Project) async {
+        guard canManageProject(project) else { return }
+        let previousSelection = state.selection.projectID == project.id ? state.selection : nil
+        state.movingProjectID = project.id
+        defer { state.movingProjectID = nil }
+        if previousSelection != nil { changeSelection(.projects) }
+        for (_, conversation) in tabs.assistants(in: .project(project.id)) { conversation.close() }
+        do {
+            let repository = repository
+            try await Task.detached(priority: .userInitiated) { try repository.trashProject(project) }.value
+            closeProject(project.id)
+            state.projects.removeAll { $0.id == project.id }
+        } catch {
+            if let previousSelection { changeSelection(previousSelection) }
+            state.projectManagementError = error.localizedDescription
+        }
+    }
+
+    func clearProjectManagementError() { state.projectManagementError = nil }
+
+    private func canManageProject(_ project: ChatHistoryStore.Project) -> Bool {
+        guard !state.movingProjectFolder, !state.creatingProject,
+              state.projects.contains(where: { $0.id == project.id }) else { return false }
+        guard !state.loading.contains(project.id), reviewTasks[project.id] == nil,
+              !(state.selection.projectID == project.id && session.status == .waiting),
+              !tabs.assistants(in: .project(project.id)).contains(where: { $0.1.status == .waiting }) else {
+            state.projectManagementError = "Aguarde o trabalho em andamento neste projeto e tente novamente."
+            return false
+        }
+        return true
+    }
+
+    private func closeProject(_ id: UUID) {
+        if state.selection.projectID == id { changeSelection(.projects) }
+        if preferences.string(forKey: "projects.selectedID") == id.uuidString {
+            preferences.removeObject(forKey: "projects.selectedID")
+            preferences.removeObject(forKey: "projects.profile")
+        }
+        let scope = WorkspaceTabs.Scope.project(id)
+        for tab in tabs.tabs(in: scope) where tab.id != .main { tabs.close(tab.id, in: scope) }
+        state.progress.removeValue(forKey: id)
+        state.errors.removeValue(forKey: id)
+        state.documentRevisions.removeValue(forKey: id)
+        decisions.removeValue(forKey: id)
     }
 
     func openFreeChat(agent: SetupAgent?) {
@@ -599,14 +674,14 @@ final class ProjectWorkspaceModel: ObservableObject {
                 folder = requested
             } else {
                 folder = try ChatHistoryStore.Project.reserveFolder(
-                    in: projectRoot, named: state.projects.isEmpty ? "Meu primeiro projeto" : "Novo projeto"
+                    in: projectRoot, named: projects.isEmpty ? "Meu primeiro projeto" : "Novo projeto"
                 )
             }
             state.pendingProjectFolder = folder
             let item = try await Task.detached(priority: .utility) {
                 try ProjectWorkspaceService.load(path: folder.path, operation: .initialize)
             }.value
-            let project = try repository.registerProject(path: folder.resolvingSymlinksInPath().path, name: name)
+            let project = try repository.registerProject(path: folder.resolvingSymlinksInPath().path, name: name, newFolder: true)
             state.projects = try repository.projects()
             state.projectsLoaded = true
             state.progress[project.id] = item
@@ -626,6 +701,7 @@ final class ProjectWorkspaceModel: ObservableObject {
     }
 
     func refresh(_ project: ChatHistoryStore.Project, prepare: Bool = false, repeatIfLoading: Bool = false) async {
+        guard projects.contains(where: { $0.id == project.id }), state.movingProjectID != project.id else { return }
         guard state.loading.insert(project.id).inserted else {
             if repeatIfLoading { refreshAgain.insert(project.id) }
             return

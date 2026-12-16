@@ -41,7 +41,8 @@ enum ProjectDocuments {
     static func request<Value: Decodable>(_ type: Value.Type, _ command: String, project: ChatHistoryStore.Project,
                                           _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
         let process = try AIDLCHelper.process(["project", command, project.path] + parameters)
-        let cancellable = ["render-diagram", "review-inception", "inspect-import", "analyze-import"].contains(command)
+        let cancellable = ["render-diagram", "review-inception", "inspect-import", "analyze-import",
+                           "review-construction-plan"].contains(command)
         let request = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             let output = Pipe()
@@ -72,13 +73,6 @@ enum ProjectDocuments {
         }
         try Task.checkCancellation()
         return try JSONDecoder().decode(type, from: data)
-    }
-
-    static func relativeLink(_ url: URL) -> String? {
-        guard url.scheme == "aidlc-file", url.host == "project",
-              url.query == nil, url.fragment == nil else { return nil }
-        let path = String(url.path.dropFirst())
-        return !path.isEmpty ? path : nil
     }
 }
 
@@ -463,7 +457,7 @@ struct ProjectDocumentReader: View {
     let onMode: (WorkspaceDocument.Mode) -> Void
     let onOpenReport: () -> Void
     let onOpenSource: () -> Void
-    let onLink: (String) -> Void
+    let onLink: (ProjectDocumentLink.Destination) -> Void
     var onPresented: (() -> Void)? = nil
     var artifacts: [String: String]? = nil
     @Environment(\.colorScheme) private var colorScheme
@@ -472,6 +466,7 @@ struct ProjectDocumentReader: View {
     private var file: ProjectDocuments.File? { preview.file }
     private var failure: String? { preview.failure }
     @State private var retry = 0
+    @State private var linkError: String?
 
     private var ext: String { URL(fileURLWithPath: document.path).pathExtension.lowercased() }
 
@@ -503,6 +498,17 @@ struct ProjectDocumentReader: View {
             .font(AppTypography.detail)
             .padding(10)
             Divider()
+            if let linkError {
+                HStack {
+                    Label(linkError, systemImage: "exclamationmark.circle")
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button("Dispensar") { self.linkError = nil }
+                }
+                .font(AppTypography.detail)
+                .padding(8)
+                .accessibilityIdentifier("project-reference-error")
+            }
             if let failure {
                 VStack(spacing: 8) {
                     Text(failure)
@@ -535,21 +541,42 @@ struct ProjectDocumentReader: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(document.path)
         } else if let content = String(data: file.data, encoding: .utf8) {
-            ScrollView {
-                Group {
-                    if ["md", "markdown"].contains(ext), document.mode == .preview {
-                        ChatMarkdownView(source: content, dark: colorScheme == .dark, projectLinks: true,
-                                         projectDirectory: (document.path as NSString).deletingLastPathComponent)
-                            .environment(\.openURL, OpenURLAction { url in
-                                if let path = ProjectDocuments.relativeLink(url) { onLink(path); return .handled }
-                                return .systemAction
-                            })
-                    } else {
-                        Text(content).font(AppTypography.code).textSelection(.enabled)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    Group {
+                        if ["md", "markdown"].contains(ext), document.mode == .preview {
+                            ChatMarkdownView(source: content, dark: colorScheme == .dark, projectLinks: true,
+                                             projectDirectory: (document.path as NSString).deletingLastPathComponent,
+                                             projectDocument: document.path, hideHTMLComments: true)
+                                .environment(\.openURL, OpenURLAction { url in
+                                    guard let link = ProjectDocumentLink(url) else { return .systemAction }
+                                    guard let destination = link.resolve(in: project.path) else {
+                                        linkError = "Referência não encontrada no projeto: \(link.path)"
+                                        return .handled
+                                    }
+                                    linkError = nil
+                                    if destination.path == document.path, let anchor = destination.anchor {
+                                        scroll.scrollTo(anchor, anchor: .top)
+                                    } else {
+                                        onLink(destination)
+                                    }
+                                    return .handled
+                                })
+                                .task(id: document.anchor) {
+                                    if let anchor = document.anchor {
+                                        await Task.yield()
+                                        scroll.scrollTo(anchor, anchor: .top)
+                                    }
+                                }
+                        } else {
+                            Text(CodeHighlight.text(content, language: ChatMarkdown.language(forPath: document.path),
+                                                    dark: colorScheme == .dark))
+                                .font(AppTypography.code).textSelection(.enabled)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
             }
             .accessibilityIdentifier("project-document-preview")
             .onAppear { onPresented?() }

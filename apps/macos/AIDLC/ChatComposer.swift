@@ -48,6 +48,7 @@ struct ChatComposer: View {
     @Binding var text: String
     let send: () -> Void
     let input: ChatComposerInput
+    var accessibilityID = "chat-composer"
     var suggestion: () -> Suggestion? = { nil }
     var dismissSuggestion: () -> Bool = { false }
     var moveSuggestion: (Int) -> String? = { _ in nil }
@@ -65,6 +66,7 @@ struct ChatComposer: View {
                 .accessibilityHidden(true)
                 .overlay(alignment: .topLeading) {
                     ComposerEditor(placeholder: placeholder, text: $text, send: send, input: input,
+                                   accessibilityID: accessibilityID,
                                    suggestion: suggestion,
                                    dismissSuggestion: dismissSuggestion, moveSuggestion: moveSuggestion)
                 }
@@ -85,6 +87,7 @@ private struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     let send: () -> Void
     let input: ChatComposerInput
+    let accessibilityID: String
     let suggestion: () -> ChatComposer.Suggestion?
     let dismissSuggestion: () -> Bool
     let moveSuggestion: (Int) -> String?
@@ -110,7 +113,7 @@ private struct ComposerEditor: NSViewRepresentable {
         editor.autoresizingMask = [.width]
         editor.delegate = context.coordinator
         editor.setAccessibilityLabel(placeholder)
-        editor.setAccessibilityIdentifier("chat-composer")
+        editor.setAccessibilityIdentifier(accessibilityID)
         input.editor = editor
 
         let scroll = NSScrollView()

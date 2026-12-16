@@ -7,6 +7,8 @@ struct WorkspaceDocument: Equatable {
     let path: String
     var mode: Mode = .preview
     var fixed = false
+    var isTemporary = true
+    var anchor: String?
 
     static func isReport(_ path: String) -> Bool {
         ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
@@ -123,23 +125,42 @@ final class WorkspaceTabs: ObservableObject {
     }
 
     func openFile(_ path: String, in scope: Scope, fixed: Bool = false) {
+        openFile(path, in: scope, fixed: fixed, fromLink: false, anchor: nil)
+    }
+
+    func openLinkedFile(_ destination: ProjectDocumentLink.Destination, in scope: Scope) {
+        openFile(destination.path, in: scope, fixed: false, fromLink: true, anchor: destination.anchor)
+    }
+
+    private func openFile(_ path: String, in scope: Scope, fixed: Bool, fromLink: Bool, anchor: String?) {
         let id = ID.file(path)
         var stack = stacks[scope] ?? Stack()
+        if fromLink, stack.active != id, let origin = stack.tabs.firstIndex(where: { $0.id == stack.active }),
+           case .file(var document) = stack.tabs[origin].content {
+            document.isTemporary = false
+            stack.tabs[origin].content = .file(document)
+        }
         if let index = stack.tabs.firstIndex(where: { $0.id == id }) {
-            if fixed, case .file(var document) = stack.tabs[index].content, !document.fixed {
-                document.fixed = true
+            if case .file(var document) = stack.tabs[index].content {
+                let previous = document
+                if fixed { document.fixed = true }
+                if fromLink {
+                    document.isTemporary = false
+                    document.anchor = anchor
+                    if anchor != nil { document.mode = .preview }
+                }
+                if document == previous && stack.active == id { return }
                 stack.tabs[index].content = .file(document)
-            } else if stack.active == id {
-                return
             }
         } else {
-            if !fixed {
+            if !fixed && !fromLink {
                 stack.tabs.removeAll {
-                    if case .file(let document) = $0.content { return !document.fixed }
+                    if case .file(let document) = $0.content { return !document.fixed && document.isTemporary }
                     return false
                 }
             }
-            stack.tabs.append(Tab(id: id, content: .file(WorkspaceDocument(path: path, fixed: fixed))))
+            stack.tabs.append(Tab(id: id, content: .file(WorkspaceDocument(path: path, fixed: fixed,
+                                                                          isTemporary: !fromLink, anchor: anchor))))
         }
         stack.active = id
         stacks[scope] = stack

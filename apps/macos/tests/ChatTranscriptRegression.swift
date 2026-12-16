@@ -37,7 +37,9 @@ struct ChatTranscriptRegression {
         ])
         print("Transcript: streaming, avisos, finalização única, turnos e falha parcial")
         verifyMarkdown()
+        try! verifyDocumentReferences()
         try! verifyActivityAndHistory()
+        try! verifyProjectLibrary()
         try! verifyCodexTurn()
     }
 
@@ -154,6 +156,106 @@ struct ChatTranscriptRegression {
         print("Projetos: pastas com identificadores estáveis no SQLite")
     }
 
+    static func verifyProjectLibrary() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let projectFolder = directory.appendingPathComponent("original")
+        let document = projectFolder.appendingPathComponent("vision.md")
+        try files.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: directory) }
+        try "Visão preservada".write(to: document, atomically: true, encoding: .utf8)
+        let database = directory.appendingPathComponent("history.sqlite")
+        let store = ChatHistoryStore(databaseURL: database)
+        let project = try store.registerProject(path: projectFolder.resolvingSymlinksInPath().path)
+        let reopened = ChatHistoryStore(databaseURL: database)
+        try store.renameProject(project.id, to: "  Novo nome  ")
+        let renamed = try reopened.projects().first!
+        precondition(renamed.name == "Novo nome" && renamed.path == project.path && renamed.id == project.id)
+        try store.setProjectVisibility(.archived, id: project.id)
+        let archived = try reopened.projects().first!
+        precondition(archived.visibility == .archived && archived.id == project.id && files.fileExists(atPath: document.path))
+        try store.setProjectVisibility(.active, id: project.id)
+        let restored = try reopened.projects().first!
+        precondition(restored == renamed)
+        try store.setProjectVisibility(.removed, id: project.id)
+        let listed = try reopened.projects()
+        precondition(listed.isEmpty)
+        let readded = try reopened.registerProject(path: project.path)
+        let content = try String(contentsOf: document, encoding: .utf8)
+        precondition(readded == renamed && content == "Visão preservada")
+        let nested = try store.registerProject(path: project.path + "/outro")
+        do {
+            try store.trashProject(project)
+            preconditionFailure("Um projeto da lista impede mover sua pasta pai.")
+        } catch {
+            precondition(error.localizedDescription.contains("outro projeto") && files.fileExists(atPath: document.path))
+        }
+        try store.setProjectVisibility(.removed, id: nested.id)
+        let missing = try store.registerProject(path: project.path + "/inexistente")
+        do {
+            try store.trashProject(missing)
+            preconditionFailure("A pasta ausente precisa gerar uma falha.")
+        } catch {
+            let unchanged = try reopened.projects()
+            precondition(unchanged.contains(missing))
+        }
+        try store.setProjectVisibility(.removed, id: missing.id)
+        let replacement = try reopened.registerProject(path: missing.path, name: "Novo", newFolder: true)
+        precondition(replacement.id != missing.id && replacement.name == "Novo")
+        print("Projetos: renomear, arquivar, restaurar, remover da lista, preservar arquivos e proteger pastas aninhadas.")
+    }
+
+    static func verifyDocumentReferences() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let project = folder.appendingPathComponent("Projeto", isDirectory: true)
+        try files.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let source = "docs/subpasta/origem.md"
+        let review = "docs/Visão de revisão.md"
+        let examples = [source, review, "aidlc-docs/aidlc-state.md", "docs/subpasta/docs/mesmo.md", "docs/mesmo.md"]
+        for path in examples {
+            let item = project.appendingPathComponent(path)
+            try files.createDirectory(at: item.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "# Visão de revisão\n".write(to: item, atomically: true, encoding: .utf8)
+        }
+
+        func resolves(_ href: String) -> ProjectDocumentLink.Destination? {
+            guard let url = URL(string: href),
+                  let address = ProjectDocumentLink.encode(url, directory: "docs/subpasta", document: source) else { return nil }
+            return ProjectDocumentLink(address)?.resolve(in: project.path)
+        }
+        precondition(resolves("../Vis%C3%A3o%20de%20revis%C3%A3o.md#vis%C3%A3o-de-revis%C3%A3o") ==
+                     .init(path: review, anchor: "visão-de-revisão"))
+        precondition(resolves("aidlc-docs/aidlc-state.md")?.path == "aidlc-docs/aidlc-state.md")
+        precondition(resolves("/aidlc-docs/aidlc-state.md")?.path == "aidlc-docs/aidlc-state.md")
+        precondition(resolves("docs/mesmo.md")?.path == "docs/subpasta/docs/mesmo.md")
+        precondition(resolves("./aidlc-docs/aidlc-state.md") == nil)
+        precondition(resolves("#vis%C3%A3o") == .init(path: source, anchor: "visão"))
+        precondition(resolves(project.appendingPathComponent(review).absoluteString)?.path == review)
+        precondition(resolves("../nao-existe.md") == nil)
+        precondition(resolves("../../../fora.md") == nil)
+        precondition(resolves("../../../Projeto/" + source) == nil)
+        precondition(resolves("../../.git/config") == nil)
+        precondition(resolves("file:///etc/hosts") == nil)
+        precondition(resolves("file://servidor/aidlc-docs/aidlc-state.md") == nil)
+        precondition(resolves("https://example.com") == nil)
+
+        let outside = folder.appendingPathComponent("fora.md")
+        try "fora".write(to: outside, atomically: true, encoding: .utf8)
+        try files.createSymbolicLink(at: project.appendingPathComponent("docs/externo.md"), withDestinationURL: outside)
+        precondition(resolves("../externo.md") == nil)
+        precondition(resolves(outside.absoluteString) == nil)
+
+        let blocks = ChatMarkdown.blocks(in: "# Visão de revisão\n\n## Visão de revisão\n\n[Local](#vis%C3%A3o-de-revis%C3%A3o)",
+                                         projectLinks: true, projectDirectory: "docs/subpasta", projectDocument: source)
+        precondition(ChatMarkdown.headingAnchors(in: blocks) == [0: "visão-de-revisão", 1: "visão-de-revisão-1"])
+        guard case .prose(let link, _, _, _) = blocks.last,
+              let address = link.runs.first?.link else { preconditionFailure("Âncora perdeu o link") }
+        precondition(ProjectDocumentLink(address)?.resolve(in: project.path) == .init(path: source, anchor: "visão-de-revisão"))
+        print("Referências Markdown: caminhos relativos, raiz, nomes codificados, seções e limites do projeto.")
+    }
+
     static func verifyMarkdown() {
         let source = """
         ## Título
@@ -189,14 +291,57 @@ struct ChatTranscriptRegression {
             preconditionFailure("Incomplete code must remain readable during streaming")
         }
         precondition(partial == "let x =\n")
-        let projectMarkdown = "[Relatório](relatorio.html) e `aidlc-docs/aidlc-state.md` e [fora](/tmp/teste)"
+        let projectMarkdown = "[Relatório](relatorio.html) e `aidlc-docs/aidlc-state.md` e [fora](/etc/hosts)"
         if case .prose(let projectText, _, _, _) = ChatMarkdown.blocks(in: projectMarkdown, projectLinks: true, projectDirectory: "docs")[0] {
             precondition(projectText.runs.compactMap(\.link).map(\.absoluteString) == [
-                "aidlc-file://project/docs/relatorio.html", "aidlc-file://project/aidlc-docs/aidlc-state.md"
+                "aidlc-file://project/docs/relatorio.html", "aidlc-file://project/aidlc-docs/aidlc-state.md",
+                "aidlc-file://absolute/etc/hosts"
             ])
         } else {
             preconditionFailure("Expected project Markdown links")
         }
+        let artifact = """
+        <!-- instrução
+        interna -->
+        # Artefato
+        Um <!-- comentário inline --> texto.
+        \u{60}<!-- exemplo inline -->\u{60}
+        \u{60}\u{60}\u{60}html
+        <!-- exemplo citado -->
+        \u{60}\u{60}\u{60}
+        """
+        let rendered = ChatMarkdown.blocks(in: artifact, hideHTMLComments: true).map { block in
+            switch block {
+            case .prose(let text, _, _, _): String(text.characters)
+            case .code(let code, _): code
+            }
+        }.joined(separator: "\n")
+        precondition(rendered.contains("Artefato") && rendered.contains("<!-- exemplo inline -->"))
+        precondition(rendered.contains("<!-- exemplo citado -->"))
+        precondition(!rendered.contains("instrução") && !rendered.contains("comentário inline"))
+        precondition(ChatMarkdown.blocks(in: "<!-- só metadados -->", hideHTMLComments: true).isEmpty)
+
+        let samples: [(path: String, source: String, highlighted: String, tone: ChatMarkdown.Token.Tone)] = [
+            ("config.YAML", "port: 3000 # listen", "# listen", .comment),
+            ("config.toml", "enabled = true", "enabled", .keyword),
+            (".env.example", "BASE_URL=https://example.com", "BASE_URL", .keyword),
+            ("Dockerfile.dev", "FROM alpine", "FROM", .keyword),
+            ("api.ts", "const fetchURL = 'https://example.com'", "'https://example.com'", .literal),
+            ("design.excalidraw", #"{"visible":false}"#, "false", .keyword),
+            ("report.html", "<!-- author --><h1>Texto</h1>", "<!-- author -->", .comment),
+            ("theme.css", "color: #f0a;", "#f0a", .literal),
+            ("query.sql", "SELECT id -- comment", "SELECT", .keyword),
+            ("flow.mmd", "flowchart LR\nA --> B", "flowchart", .keyword),
+            ("notes.md", "# Header", "#", .keyword)
+        ]
+        for sample in samples {
+            let tokens = ChatMarkdown.tokens(in: sample.source, language: ChatMarkdown.language(forPath: sample.path))
+            precondition(tokens.map(\.text).joined() == sample.source)
+            precondition(tokens.contains { $0.text == sample.highlighted && $0.tone == sample.tone }, sample.path)
+        }
+        let unknown = ChatMarkdown.tokens(in: "false + true", language: ChatMarkdown.language(forPath: "notes.txt"))
+        precondition(unknown.count == 1 && unknown[0].tone == .plain)
         print("Markdown: título, lista, links e bloco de código completo e parcial")
+        print("Artefatos: comentários ocultos na leitura, exemplos preservados e realce por tipo de arquivo.")
     }
 }

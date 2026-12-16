@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -19,6 +20,7 @@ workspace = None
 portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
 import_review = False
+plan_review = False
 
 def emit(**message):
     print(json.dumps(message), flush=True)
@@ -98,9 +100,10 @@ for line in sys.stdin:
         workspace = Path(params["cwd"])
         artifact_review = params.get("sandbox") == "read-only"
         import_review = artifact_review and (workspace / "aidlc-state.md").is_file()
+        plan_review = artifact_review and (workspace / "plano-atual.md").is_file()
         if artifact_review:
             assert params["approvalPolicy"] == "never"
-            if not import_review:
+            if not import_review and not plan_review:
                 assert (workspace / "aidlc-docs/inception/application-design/visual-review.json").is_file()
             assert not (workspace / "code").exists()
         (probe / "codex-workspace").write_text(str(workspace))
@@ -117,7 +120,21 @@ for line in sys.stdin:
         prompt = params["input"][0]["text"]
         turn = str(request["id"])
         reply(request, turn={"id": turn})
-        if import_review:
+        if plan_review:
+            assert "Revisão do plano de Construction" in prompt and not (workspace / "aidlc-docs").exists()
+            context = json.loads(prompt.split("Conversa em JSON:\n", 1)[1])
+            current = (workspace / "plano-atual.md").read_bytes()
+            scope = context["scope"]
+            assert hashlib.sha256(scope["document"].encode() + b"\x00" + current).hexdigest() == scope["revision"]
+            assert scope["unit"] == "U3 Pedidos"
+            if "objeto JSON" in prompt:
+                assert any("O que cobre esta unidade?" in item["question"] for item in context["history"])
+                summary = {"answer": "Incluí a conferência de devoluções na proposta.",
+                           "plan": "# Plano revisado no chat da U3\n\n1. Validar pedidos.\n2. Conferir devoluções.\n"}
+                text(turn, "final", "final_answer", json.dumps(summary))
+            else:
+                text(turn, "final", "final_answer", "A revisão atual trata a unidade de pedidos.")
+        elif import_review:
             assert "Adotar um projeto AI-DLC" in prompt
             summary = {"stateSource": "aidlc-state.md", "observations": [
                 {"path": "aidlc-state.md", "text": "O estado histórico registra Construction."}

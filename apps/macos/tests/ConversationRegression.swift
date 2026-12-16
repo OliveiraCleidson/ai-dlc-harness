@@ -77,6 +77,11 @@ struct ConversationRegression {
         precondition(viewModel.status == .waiting && viewModel.latestAnswer == nil && viewModel.permissions.isEmpty)
         transport.emit(#"{"kind":"permission","permission":{"request":"atual","toolCall":{"toolCallId":"current"},"options":[]}}"#, from: 1)
         precondition(viewModel.permissions.map(\.request) == ["atual"])
+        let renamed = ChatHistoryStore.Project(id: project.id, path: project.path, displayName: "Projeto renomeado")
+        let renamedContext = ConversationTarget.project(ProjectConversation(project: renamed, profile: .execution, agent: .kiro))
+        let beforeRename = transport.closes
+        viewModel.activate(renamedContext)
+        precondition(transport.closes == beforeRename && viewModel.permissions.map(\.request) == ["atual"])
         transport.emit(#"{"kind":"text","text":"resposta B"}"#, from: 1)
         transport.emit(#"{"kind":"done"}"#, from: 1)
         precondition(viewModel.latestAnswer == "resposta B" && viewModel.completedTurn?.text == "resposta B")

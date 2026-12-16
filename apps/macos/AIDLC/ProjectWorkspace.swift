@@ -15,6 +15,8 @@ struct ProjectWorkspace: View {
 
     @Environment(\.appearsActive) private var appearsActive
     @State private var creatingProjectSheet = false
+    @State private var renamingProject: ChatHistoryStore.Project?
+    @State private var projectRemoval: ProjectRemoval?
     @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
     @AppStorage("workspace.artifactsSidebarWidth") private var artifactsWidth = 320.0
     @State private var documentsVisible = false
@@ -27,7 +29,8 @@ struct ProjectWorkspace: View {
     private var selected: ChatHistoryStore.Project? { model.selected }
     private var selectedProfile: String { model.state.selection.profile?.rawValue ?? "" }
     private var showingFreeChat: Bool { model.state.selection.isFreeChat }
-    private var projects: [ChatHistoryStore.Project] { model.state.projects }
+    private var projects: [ChatHistoryStore.Project] { model.projects }
+    private var archivedProjects: [ChatHistoryStore.Project] { model.archivedProjects }
     private var progress: [UUID: ProjectProgress] { model.state.progress }
     private var errors: [UUID: String] { model.state.errors }
     private var loading: Set<UUID> { model.state.loading }
@@ -61,6 +64,16 @@ struct ProjectWorkspace: View {
                                     }
                                 }
                             }
+                            if let selected {
+                                Menu("Gerenciar projeto ativo") { projectActions(selected) }
+                            }
+                            if !archivedProjects.isEmpty {
+                                Menu("Arquivados") {
+                                    ForEach(archivedProjects) { project in
+                                        Menu(project.name) { projectActions(project) }
+                                    }
+                                }
+                            }
                         } label: {
                             Label("Projetos", systemImage: "sidebar.left")
                         }
@@ -79,6 +92,9 @@ struct ProjectWorkspace: View {
         .sheet(isPresented: $creatingProjectSheet, onDismiss: model.clearProjectCreationError) {
             ProjectCreationSheet(model: model)
         }
+        .sheet(item: $renamingProject) { project in
+            ProjectRenameSheet(project: project) { try model.renameProject(project, to: $0) }
+        }
         .sheet(isPresented: Binding(get: { model.importFlow != nil }, set: { if !$0 { model.closeImport() } })) {
             if let flow = model.importFlow {
                 ProjectImportSheet(flow: flow, canAnalyze: model.canAnalyzeImport, openProject: model.openInspectedProject,
@@ -95,6 +111,29 @@ struct ProjectWorkspace: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.state.registrationError ?? "")
+        }
+        .alert("Não foi possível atualizar o projeto", isPresented: Binding(
+            get: { model.state.projectManagementError != nil },
+            set: { if !$0 { model.clearProjectManagementError() } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.state.projectManagementError ?? "")
+        }
+        .alert(projectRemoval?.title ?? "", isPresented: Binding(
+            get: { projectRemoval != nil },
+            set: { if !$0 { projectRemoval = nil } }
+        ), presenting: projectRemoval) { removal in
+            Button("Cancelar", role: .cancel) {}
+            Button(removal.actionTitle, role: .destructive) {
+                if removal.trash {
+                    Task { await model.trashProject(removal.project) }
+                } else {
+                    model.changeProjectVisibility(removal.project, to: .removed)
+                }
+            }
+        } message: { removal in
+            Text(removal.message)
         }
         .onChange(of: selected?.id) { _ in artifactSearchRequest = nil }
         .onChange(of: documentsVisible) { visible in
@@ -158,40 +197,34 @@ struct ProjectWorkspace: View {
             .controlSize(.small)
             List {
                 ForEach(projects) { project in
-                    Button { model.select(project) } label: {
-                        HStack(spacing: 6) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Label(project.name, systemImage: "folder")
-                                    .font(AppTypography.label).lineLimit(1)
-                                if errors[project.id] != nil && progress[project.id] == nil {
-                                    Text("Pasta indisponível").font(AppTypography.metadata)
-                                        .foregroundStyle(AppTypography.secondaryText)
-                                } else if loading.contains(project.id) && progress[project.id] == nil {
-                                    Text("Verificando projeto…").font(AppTypography.metadata)
-                                        .foregroundStyle(AppTypography.secondaryText)
-                                } else if let item = progress[project.id] {
-                                    Text(item.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
-                                }
+                    HStack(spacing: 2) {
+                        projectSelectionButton(project)
+                        projectActionMenu(project)
+                    }
+                    .contextMenu { projectActions(project) }
+                    .modifier(ProjectListRow())
+                }
+                if !archivedProjects.isEmpty {
+                    DisclosureGroup("Arquivados (\(archivedProjects.count))") {
+                        ForEach(archivedProjects) { project in
+                            HStack {
+                                Label(project.name, systemImage: "archivebox").lineLimit(1)
+                                Spacer(minLength: 0)
+                                projectActionMenu(project)
                             }
-                            Spacer(minLength: 0)
-                            Image(systemName: "checkmark").font(AppTypography.metadata)
-                                .opacity(selected == project ? 1 : 0)
-                                .accessibilityHidden(true)
+                            .contextMenu { projectActions(project) }
+                            .help(project.path)
                         }
                     }
-                    .buttonStyle(WorkspaceButtonStyle(selected: selected == project))
-                    .accessibilityAddTraits(selected == project ? .isSelected : [])
-                    .accessibilityValue(selected == project ? "Projeto ativo" : "")
-                    .accessibilityIdentifier("project-\(project.id.uuidString)")
-                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .disabled(!canChangeProject)
-                    .help(project.path)
+                    .font(AppTypography.label)
+                    .modifier(ProjectListRow())
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            if model.state.movingProjectFolder {
+                ProgressView("Movendo pasta para a Lixeira…").controlSize(.small)
+            }
             Divider()
             if legacyEntry {
                 Button(action: onFreeChat) {
@@ -206,6 +239,88 @@ struct ProjectWorkspace: View {
         }
         .padding(12)
         .background(.regularMaterial)
+    }
+
+    private func projectSelectionButton(_ project: ChatHistoryStore.Project) -> some View {
+        let active = selected?.id == project.id
+        return Button { model.select(project) } label: {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(project.name, systemImage: "folder")
+                        .font(AppTypography.label).lineLimit(1)
+                    if errors[project.id] != nil && progress[project.id] == nil {
+                        Text("Pasta indisponível").font(AppTypography.metadata)
+                            .foregroundStyle(AppTypography.secondaryText)
+                    } else if loading.contains(project.id) && progress[project.id] == nil {
+                        Text("Verificando projeto…").font(AppTypography.metadata)
+                            .foregroundStyle(AppTypography.secondaryText)
+                    } else if let item = progress[project.id] {
+                        Text(item.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").font(AppTypography.metadata)
+                    .opacity(active ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(WorkspaceButtonStyle(selected: active))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue(active ? "Projeto ativo" : "")
+        .accessibilityIdentifier("project-\(project.id.uuidString)")
+        .disabled(!canChangeProject)
+        .help(project.path)
+    }
+
+    private func projectActionMenu(_ project: ChatHistoryStore.Project) -> some View {
+        Menu { projectActions(project) } label: {
+            Label("Opções de \(project.name)", systemImage: "ellipsis")
+                .labelStyle(.iconOnly).frame(width: 18, height: 22)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Opções de \(project.name)")
+        .accessibilityIdentifier("project-actions-\(project.id.uuidString)")
+        .help("Opções de \(project.name)")
+        .disabled(model.state.movingProjectFolder)
+    }
+
+    @ViewBuilder
+    private func projectActions(_ project: ChatHistoryStore.Project) -> some View {
+        Button("Renomear projeto…") { renamingProject = project }
+        if project.visibility == .archived {
+            Button("Restaurar projeto") { model.changeProjectVisibility(project, to: .active) }
+        } else {
+            Button("Arquivar projeto") { model.changeProjectVisibility(project, to: .archived) }
+        }
+        Divider()
+        Button("Remover da lista…") { projectRemoval = ProjectRemoval(project: project, trash: false) }
+        Button("Mover pasta para a Lixeira…", role: .destructive) {
+            projectRemoval = ProjectRemoval(project: project, trash: true)
+        }
+    }
+
+    private struct ProjectRemoval {
+        let project: ChatHistoryStore.Project
+        let trash: Bool
+
+        var title: String { trash ? "Mover pasta e arquivos para a Lixeira?" : "Remover projeto da lista?" }
+        var actionTitle: String { trash ? "Mover pasta para a Lixeira" : "Remover da lista" }
+        var message: String {
+            if trash { return "A pasta de “\(project.name)” e todo o conteúdo serão movidos para a Lixeira.\n\n\(project.path)" }
+            return "Os arquivos de “\(project.name)” continuam na pasta atual. Abra a pasta novamente para voltar a ver o projeto e seu histórico."
+        }
+    }
+
+    private struct ProjectListRow: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
     private var settingsMenu: some View {
@@ -306,7 +421,8 @@ struct ProjectWorkspace: View {
     }
 
     private func workspaceMenu(compact: Bool) -> WorkspaceMenuActions? {
-        guard !creatingProjectSheet, model.importFlow == nil, model.state.registrationError == nil else { return nil }
+        guard !creatingProjectSheet, renamingProject == nil, projectRemoval == nil, model.importFlow == nil,
+              model.state.registrationError == nil, model.state.projectManagementError == nil else { return nil }
         let canSearch = selected.map { progress[$0.id]?.artifacts?.isEmpty == false } ?? false
         return WorkspaceMenuActions(
             showMainTab: {
@@ -385,7 +501,7 @@ struct ProjectWorkspace: View {
                     }, onOpenReport: {
                         tabs.openReport(document.path, in: .project(selected.id))
                     }, onOpenSource: {}, onLink: {
-                        tabs.openFile($0, in: .project(selected.id))
+                        tabs.openLinkedFile($0, in: .project(selected.id))
                     }, onPresented: reviewPresentation(document.path, project: selected),
                                           artifacts: reviewArtifacts(document.path, project: selected))
                     .id(reviewDocumentIdentity(document.path, project: selected))
@@ -398,7 +514,7 @@ struct ProjectWorkspace: View {
                                           revision: model.state.documentRevisions[selected.id, default: 0],
                                           onMode: { _ in }, onOpenReport: {}, onOpenSource: {
                         tabs.openFile(path, in: .project(selected.id))
-                    }, onLink: { tabs.openFile($0, in: .project(selected.id)) },
+                    }, onLink: { tabs.openLinkedFile($0, in: .project(selected.id)) },
                                           onPresented: reviewPresentation(path, project: selected),
                                           artifacts: reviewArtifacts(path, project: selected))
                     .id(reviewDocumentIdentity(path, project: selected))
@@ -444,7 +560,9 @@ struct ProjectWorkspace: View {
            let profile = ProjectProfile(rawValue: selectedProfile),
            profile != .execution || (item.vision && item.environment) {
             let coordinator = legacyEntry || conversation === session
-            if coordinator, !legacyEntry, item.boundary?.mode == .ready {
+            if coordinator, !legacyEntry, let scope = item.planReviewScope, let decision = model.decision, let gate = item.decision {
+                constructionPlanStage(project, item: item, gate: gate, scope: scope, decision: decision)
+            } else if coordinator, !legacyEntry, item.boundary?.mode == .ready {
                 VStack(spacing: 0) {
                     lifecyclePanel(project, item: item, compact: true)
                     reviewPanel(project, item: item)
@@ -490,6 +608,11 @@ struct ProjectWorkspace: View {
                     if path == WorkspaceDocument.prototypePath { tabs.openReport(path, in: scope) }
                     else { tabs.openFile(path, in: scope) }
                 },
+                                    openDocumentLink: { destination in
+                    let scope = WorkspaceTabs.Scope.project(project.id)
+                    if destination.path == WorkspaceDocument.prototypePath { tabs.openReport(destination.path, in: scope) }
+                    else { tabs.openLinkedFile(destination, in: scope) }
+                },
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                     })
@@ -497,6 +620,32 @@ struct ProjectWorkspace: View {
             }
         } else {
             projectIntro(project)
+        }
+    }
+
+    private func constructionPlanStage(_ project: ChatHistoryStore.Project, item: ProjectProgress, gate: WorkflowDecision.Gate,
+                                       scope: ConstructionPlanReviewModel.Scope, decision: WorkflowDecision) -> some View {
+        let codex = availability[.codex]
+        return ConstructionPlanStage(
+            scope: scope, gate: gate, decision: decision, planReview: decision.planReview, session: session,
+            reviewerReady: codex?.state == .ready && codex?.transport == "app-server",
+            readReplies: readReplies, voice: voice, waitingForAgents: waitingForAgents,
+            onConfigure: onConfigure, openArtifact: { path in tabs.openFile(path, in: .project(project.id)) },
+            openDocumentLink: { tabs.openLinkedFile($0, in: .project(project.id)) },
+            onApplied: { await model.refresh(project, repeatIfLoading: true) }
+        ) {
+            if item.boundary?.mode == .ready {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Abra o plano desta unidade para revisar. A autorização abre a sessão do agente. A implementação depende da sua aprovação do plano.")
+                        .font(AppTypography.detail).foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { lifecycleActions(project, closed: false, item: item) }
+                        VStack(alignment: .leading) { lifecycleActions(project, closed: false, item: item) }
+                    }
+                    .disabled(loading.contains(project.id) || session.status == .waiting || decision.planReview.applying)
+                }
+                .padding(8)
+            }
         }
     }
 
@@ -858,6 +1007,7 @@ private struct ProjectWorkflowChat: View {
     let hasError: Bool
     let onConfigure: () -> Void
     let openArtifact: (String) -> Void
+    let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
     let start: () -> Void
 
     private var actionTitle: String? {
@@ -887,7 +1037,8 @@ private struct ProjectWorkflowChat: View {
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,
                                   gate: legacy || !coordinator || profile != .execution ? nil : item.decision,
-                                  openArtifact: openArtifact, showsNewConversation: legacy, onConfigure: onConfigure)
+                                  openArtifact: openArtifact, openDocumentLink: openDocumentLink,
+                                  showsNewConversation: legacy, onConfigure: onConfigure)
                 .id(conversation.target)
         }
     }

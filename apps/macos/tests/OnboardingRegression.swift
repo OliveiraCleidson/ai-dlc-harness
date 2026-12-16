@@ -367,6 +367,50 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard try sqlite("SELECT count(*) FROM projects;") == "1" else {
             throw RegressionFailure(message: "Reabrir um projeto compatível duplicou o cadastro.")
         }
+        let currentPlan = plans.appendingPathComponent("u3-pedidos-code-generation-plan.md")
+        let originalPlan = try Data(contentsOf: currentPlan)
+        let constructionDB = folder.appendingPathComponent(".aidlc-interface/workflow.sqlite3")
+        let codeFixture = folder.appendingPathComponent("fonte-preservada.txt")
+        try "Código preservado".write(to: codeFixture, atomically: true, encoding: .utf8)
+        try enter("O que cobre esta unidade?", into: "plan-review-composer")
+        try press("Abrir plano da unidade")
+        _ = try wait("plano original antes da autorização") { locate("Plano original da U3") }
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("rascunho preservado ao abrir o plano") {
+            locate("plan-review-composer").flatMap {
+                attribute($0, kAXValueAttribute) as? String == "O que cobre esta unidade?" ? $0 : nil
+            }
+        }
+        try press("Enviar pergunta")
+        _ = try wait("pergunta respondida antes de autorizar") { locate("A revisão atual trata a unidade de pedidos.") }
+        try press("Pedir ajustes")
+        try enter("Acrescente uma conferência de devoluções.", into: "plan-review-composer")
+        try press("Enviar pedido de ajuste")
+        _ = try wait("proposta visível sem alteração implícita") { locate("Proposta de ajuste") }
+        try press("Ver alterações no plano")
+        _ = try wait("alteração de escopo apresentada") {
+            locate("1. Validar pedidos.\n2. Conferir devoluções.") ?? locate("Proposta")
+        }
+        guard try Data(contentsOf: currentPlan) == originalPlan,
+              try String(contentsOf: audit, encoding: .utf8) == oldAudit,
+              try String(contentsOf: source, encoding: .utf8) == oldState else {
+            throw RegressionFailure(message: "A conversa de revisão alterou o plano, andamento ou auditoria antes de aplicar.")
+        }
+        try press("Aplicar ao plano")
+        _ = try wait("aplicação exige abrir a nova revisão") { locate("construction-plan-applied") }
+        let auditAfterPlanReview = try String(contentsOf: audit, encoding: .utf8)
+        guard auditAfterPlanReview.contains("Ajuste aplicado ao plano de Construction"),
+              try String(contentsOf: codeFixture, encoding: .utf8) == "Código preservado",
+              try String(contentsOf: source, encoding: .utf8) == oldState,
+              FileManager.default.fileExists(atPath: constructionDB.path),
+              !FileManager.default.fileExists(atPath: probe.appendingPathComponent("construction-plan-sends").path) else {
+            throw RegressionFailure(message: "Aplicar a proposta alterou arquivos fora do plano e auditoria ou iniciou a execução.")
+        }
+        if let approval = locate("Aprovar plano e continuar"),
+           attribute(approval, kAXEnabledAttribute) as? Bool == true {
+            throw RegressionFailure(message: "Aplicar um ajuste liberou o aceite sem sessão autorizada.")
+        }
+        print("Revisão do plano no chat: contexto preservado, pergunta e proposta antes da autorização, aplicação e auditoria isoladas.")
         let ambiguousState = oldState.replacingOccurrences(of: "Code Generation (Part 1: Planning)", with: "Code Generation")
             .replacingOccurrences(of: "Plano da U3 aguardando aprovação", with: "Awaiting approval")
         try ambiguousState.write(to: source, atomically: true, encoding: .utf8)
@@ -428,7 +472,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             locate("project-document-vision.md") == nil ? locate(planItem) : nil
         }
         pressReturn()
-        _ = try wait("plano correto aberto na prévia") { locate("Plano original da U3") }
+        _ = try wait("plano correto aberto na prévia") { locate("Plano revisado no chat da U3") }
         pressKey(18, modifiers: .maskCommand)
         _ = try wait("aprovação disponível após visualizar o plano") {
             locate("Aprovar plano e continuar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
@@ -480,7 +524,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("aprovação com conteúdo antigo pede atualizar a revisão") {
             locate("O workflow ou o documento mudou. Atualize o andamento e confira a versão atual.")
         }
-        guard !FileManager.default.fileExists(atPath: sends.path), try String(contentsOf: audit, encoding: .utf8) == oldAudit else {
+        guard !FileManager.default.fileExists(atPath: sends.path), try String(contentsOf: audit, encoding: .utf8) == auditAfterPlanReview else {
             throw RegressionFailure(message: "O agente recebeu a aprovação de outra versão do plano.")
         }
         try reviewed.write(to: plan, options: .atomic)
@@ -489,7 +533,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("aprovação incerta encaminha à auditoria") { locate("construction-approval-started") }
         guard locate("Confirmar envio da aprovação") == nil,
               try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == 1,
-              try String(contentsOf: audit, encoding: .utf8) == oldAudit else {
+              try String(contentsOf: audit, encoding: .utf8) == auditAfterPlanReview else {
             throw RegressionFailure(message: "A desconexão confirmou a aprovação ou ofereceu repetir a mesma revisão.")
         }
         try press("Abrir auditoria")
@@ -540,6 +584,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try enter(custom.path, into: "new-project-path")
         try press("new-project-confirm", didAct: { locate("Preparar projeto") != nil })
         _ = try wait("projeto disponível") { locate("Preparar projeto") }
+        let projectID = try sqlite("SELECT id FROM projects;")
         guard try sqlite("SELECT path FROM projects;") == custom.resolvingSymlinksInPath().path,
               try sqlite("SELECT name FROM project_names;") == name,
               !FileManager.default.fileExists(atPath: suggested.path) else {
@@ -635,7 +680,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("atalho seguinte retorna à conversa") { locate(shellConversation) }
 
         let notes = custom.appendingPathComponent("notas.md")
-        let notesContent = Data("# Notas da revisão\n".utf8)
+        let notesContent = Data("<!-- metadados internos -->\n\n# Notas da revisão\n".utf8)
         let secondPreview = custom.appendingPathComponent("rascunho.md")
         let secondContent = Data("# Rascunho da revisão\n".utf8)
         try notesContent.write(to: notes)
@@ -646,6 +691,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("pasta carregada e realmente vazia") { locate("Pasta vazia") }
         try press("project-document-notas.md")
         _ = try wait("a seleção acompanha a primeira prévia") { selectedControl("project-document-notas.md") }
+        _ = try wait("Markdown apresenta o título") { locate("Notas da revisão") }
+        guard locate("<!-- metadados internos -->") == nil else {
+            throw RegressionFailure(message: "A prévia mostrou os comentários do Markdown.")
+        }
         try press("Ver fonte")
         try press("Fixar prévia")
         let otherRow = try wait("segunda prévia disponível no painel") { locate("project-document-rascunho.md") }
@@ -707,6 +756,77 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         pressKey(18, modifiers: .maskCommand)
         _ = try wait("conversa principal depois de navegar pelos arquivos") { locate(shellConversation) }
         print("Arquivos: seleção segue abas e relatórios, fixação preserva modo e conteúdo, atualização reflete edição externa.")
+
+        let references = custom.appendingPathComponent("docs/referencias", isDirectory: true)
+        try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true)
+        let linkSource = references.appendingPathComponent("origem.md")
+        let linkTarget = custom.appendingPathComponent("docs/Destino com Espaço.md")
+        try """
+        # Origem da referência
+
+        [Abrir nota vinculada](../Destino%20com%20Espa%C3%A7o.md#se%C3%A7%C3%A3o-do-destino)
+
+        [Abrir destino pela raiz](docs/Destino%20com%20Espa%C3%A7o.md)
+
+        [Abrir referência ausente](../nao-encontrado.md)
+        """.write(to: linkSource, atomically: true, encoding: .utf8)
+        let paragraphs = (1...32).map { "Parágrafo de navegação \($0)." }.joined(separator: "\n\n")
+        try ("# Documento vinculado\n\n" + paragraphs + "\n\n## Seção do destino\n\nConteúdo do destino.\n")
+            .write(to: linkTarget, atomically: true, encoding: .utf8)
+        try press("Atualizar arquivos")
+        try press("project-folder-docs")
+        try press("project-folder-docs/referencias")
+        try press("project-document-docs/referencias/origem.md")
+        let sourceTab = "workspace-tab-file-docs/referencias/origem.md"
+        let targetTab = "workspace-tab-file-docs/Destino com Espaço.md"
+        func followReference(_ label: String) throws {
+            let link = try wait(label) { locate(label) }
+            if attribute(link, kAXRoleAttribute) as? String == "AXLink",
+               AXUIElementPerformAction(link, kAXPressAction as CFString) == .success { return }
+            guard let origin = position(of: label), let rawSize = attribute(link, kAXSizeAttribute),
+                  CFGetTypeID(rawSize) == AXValueGetTypeID() else {
+                throw RegressionFailure(message: "Não foi possível localizar o link \(label) na janela.")
+            }
+            var size = CGSize.zero
+            guard AXValueGetValue(rawSize as! AXValue, .cgSize, &size) else {
+                throw RegressionFailure(message: "Não foi possível medir o link \(label).")
+            }
+            let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+            let previousPointer = CGEvent(source: nil)?.location
+            defer { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } }
+            _ = app.activate()
+            for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+                event?.setIntegerValueField(.mouseEventClickState, value: 1)
+                event?.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.08)
+            }
+        }
+        try followReference("Abrir nota vinculada")
+        _ = try wait("link relativo abre outra aba e preserva a origem") {
+            locate(sourceTab) == nil ? nil : locate(targetTab)
+        }
+        _ = try wait("link rola até a seção indicada") {
+            guard let heading = position(of: "Seção do destino"), let preview = position(of: "project-document-preview") else { return nil as Bool? }
+            return heading.y >= preview.y && heading.y < preview.y + 580 ? true : nil
+        }
+        try press(sourceTab)
+        try followReference("Abrir destino pela raiz")
+        _ = try wait("referência pela raiz seleciona o destino já aberto") { selectedControl("project-document-docs/Destino com Espaço.md") }
+        try press(targetTab + "-close")
+        _ = try wait("fechar a aba do link volta à origem") {
+            locate(targetTab) == nil ? locate("Origem da referência") : nil
+        }
+        try followReference("Abrir referência ausente")
+        _ = try wait("erro de referência preserva o documento atual") {
+            guard locate("project-reference-error") != nil,
+                  locate("workspace-tab-file-docs/nao-encontrado.md") == nil else { return nil as AXUIElement? }
+            return locate("Origem da referência")
+        }
+        try press(sourceTab + "-close")
+        pressKey(18, modifiers: .maskCommand)
+        _ = try wait("retorno à conversa depois da referência") { locate(shellConversation) }
+        print("Referências: link entre documentos em abas separadas, âncora, resolução pela raiz e erro sem substituir a origem.")
 
         try press("workspace-tab-more", didAct: { locate("Abrir navegador") != nil })
         try press("Abrir navegador", didAct: { locate("workspace-browser-address") != nil })
@@ -914,6 +1034,45 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Retomar etapa")
         _ = try wait("agente retoma o estado aprovado") { locate("Construção retomada após a revisão visual.") }
         print("Revisão visual: diagrama e fonte, três telas por links e teclado, ajustes, revisão alterada, aprovação única, queda ACP, auditoria e retomada.")
+
+        try resize(try wait("janela restaurada para verificar a sidebar") { windows().first },
+                   to: CGSize(width: 1200, height: 710))
+        let options = "project-actions-\(projectID)"
+        try press(options, didAct: { locate("Renomear projeto…") != nil })
+        try press("Renomear projeto…", didAct: { locate("rename-project-name") != nil })
+        try enter("Café renomeado", into: "rename-project-name")
+        try press("Salvar nome", didAct: { locate("rename-project-name") == nil })
+        _ = try wait("nome alterado no cadastro") {
+            (try? sqlite("SELECT name FROM project_names WHERE id='\(projectID)';")) == "Café renomeado" ? true : nil
+        }
+        guard try sqlite("SELECT path FROM projects WHERE id='\(projectID)';") == custom.resolvingSymlinksInPath().path else {
+            throw RegressionFailure(message: "Renomear alterou a pasta cadastrada.")
+        }
+        _ = try wait("sessão continua exibindo a resposta após renomear") { locate("Construção retomada após a revisão visual.") }
+        try press(options, didAct: { locate("Arquivar projeto") != nil })
+        try press("Arquivar projeto", didAct: { locate("Arquivados (1)") != nil })
+        _ = try wait("projeto arquivado sai da lista ativa") {
+            locate("project-\(projectID)") == nil ? locate("Arquivados (1)") : nil
+        }
+        try press("Arquivados (1)", didAct: { locate(options) != nil })
+        try press(options, didAct: { locate("Restaurar projeto") != nil })
+        try press("Restaurar projeto", didAct: { locate("project-\(projectID)") != nil })
+        _ = try wait("restaurar devolve o mesmo projeto à lista") { locate("project-\(projectID)") }
+        try press(options, didAct: { locate("Mover pasta para a Lixeira…") != nil })
+        try press("Mover pasta para a Lixeira…", didAct: { locate("Cancelar") != nil })
+        try press("Cancelar", didAct: { locate("Mover pasta para a Lixeira") == nil })
+        guard try Data(contentsOf: notes) == updatedNotes else {
+            throw RegressionFailure(message: "Cancelar o envio à Lixeira não preservou os arquivos.")
+        }
+        try press(options, didAct: { locate("Remover da lista…") != nil })
+        try press("Remover da lista…", didAct: { locate("Cancelar") != nil })
+        try press("Remover da lista", didAct: { locate("project-\(projectID)") == nil })
+        _ = try wait("remoção oculta o projeto") { locate("project-\(projectID)") == nil ? true : nil }
+        guard try sqlite("SELECT visibility FROM project_visibility WHERE id='\(projectID)';") == "removed",
+              try Data(contentsOf: notes) == updatedNotes else {
+            throw RegressionFailure(message: "Remover da lista alterou arquivos ou não persistiu a operação.")
+        }
+        print("Projetos: renomear sem interromper a sessão, arquivar e restaurar, cancelar Lixeira e remover preservando a pasta.")
         return
     }
 

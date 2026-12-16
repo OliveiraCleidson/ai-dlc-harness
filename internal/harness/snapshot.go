@@ -47,6 +47,10 @@ func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
 }
 
 func writeFile(root *os.Root, name string, data []byte) error {
+	return writeFileMode(root, name, data, 0o600)
+}
+
+func writeFileMode(root *os.Root, name string, data []byte, mode fs.FileMode) error {
 	if err := checkDirectories(root, path.Dir(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -54,7 +58,7 @@ func writeFile(root *os.Root, name string, data []byte) error {
 		return err
 	}
 	temporary := path.Join(path.Dir(name), ".aidlc-"+rand.Text())
-	if err := root.WriteFile(temporary, data, 0o600); err != nil {
+	if err := root.WriteFile(temporary, data, mode); err != nil {
 		return err
 	}
 	defer root.Remove(temporary)

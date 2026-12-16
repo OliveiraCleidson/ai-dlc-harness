@@ -14,6 +14,10 @@ const ConstructionPlanGate = "construction-plan"
 const constructionPlans = "aidlc-docs/construction/plans"
 const codePlanSuffix = "-code-generation-plan.md"
 
+func ConstructionPlanRevision(document string, plan []byte) string {
+	return digest(append([]byte(document+"\x00"), plan...))
+}
+
 func awaitingConstructionPlan(state State) (pending, planning bool) {
 	normalize := strings.NewReplacer("-", " ", "_", " ", "–", " ", "—", " ")
 	stage := normalize.Replace(strings.ToLower(state.Stage))

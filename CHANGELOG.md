@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Add a macOS app icon based on Pétala and a universal DMG build with an Applications shortcut, a checksum, and an optional Developer ID and notarization workflow.
+- Add project actions for renaming, archiving, restoring, removing from the list, and moving a project folder to the Trash.
+- Highlight common source and configuration formats in the artifact reader.
+- Add a read-only Codex review chat for the current Construction unit plan, with proposal preview and explicit application before approval.
+
+### Fixed
+
+- Hide HTML comments in Markdown previews while preserving examples and the original source.
+
 ## [0.2.1] - 2026-12-16
 
 ### Changed

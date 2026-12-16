@@ -93,6 +93,18 @@ func main() {
 		decode(&request)
 		state, err := harness.Decide(context.Background(), arguments[2], request)
 		encode(state, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "review-construction-plan":
+		var request agents.PlanReviewRequest
+		decodeLimit(&request, 384*1024)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		reply, err := agents.ReviewConstructionPlan(ctx, arguments[2], request)
+		encode(reply, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "apply-construction-plan":
+		var proposal harness.PlanProposal
+		decodeLimit(&proposal, 384*1024)
+		receipt, err := harness.ApplyConstructionPlan(context.Background(), arguments[2], proposal)
+		encode(receipt, err)
 	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "project" && arguments[1] == "inspect-import":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -166,7 +178,11 @@ func encode(value any, err error) {
 }
 
 func decode(value any) {
-	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 64*1024))
+	decodeLimit(value, 64*1024)
+}
+
+func decodeLimit(value any, limit int64) {
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		fail(err)

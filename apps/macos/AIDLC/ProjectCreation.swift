@@ -38,6 +38,46 @@ struct ProjectCreationDraft {
     }
 }
 
+struct ProjectRenameSheet: View {
+    let project: ChatHistoryStore.Project
+    let save: (String) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameFocused: Bool
+    @State private var name: String
+    @State private var error: String?
+
+    init(project: ChatHistoryStore.Project, save: @escaping (String) throws -> Void) {
+        self.project = project
+        self.save = save
+        _name = State(initialValue: project.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Renomear projeto").font(AppTypography.itemTitle)
+            TextField("Nome do projeto", text: $name)
+                .focused($nameFocused)
+                .accessibilityIdentifier("rename-project-name")
+            LabeledContent("Pasta atual", value: project.path)
+                .font(AppTypography.detail)
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Salvar nome") {
+                    do { try save(name); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(minWidth: 400, idealWidth: 460)
+        .task { nameFocused = true }
+    }
+}
+
 struct ProjectCreationSheet: View {
     @ObservedObject var model: ProjectWorkspaceModel
     @Environment(\.dismiss) private var dismiss

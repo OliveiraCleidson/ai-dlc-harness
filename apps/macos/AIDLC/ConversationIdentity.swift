@@ -7,6 +7,22 @@ struct ProjectConversation: Hashable, Sendable {
     var managed = false
     var construction = false
     var observer = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.project.id == rhs.project.id && lhs.project.path == rhs.project.path &&
+        lhs.profile == rhs.profile && lhs.agent == rhs.agent && lhs.managed == rhs.managed &&
+        lhs.construction == rhs.construction && lhs.observer == rhs.observer
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(project.id)
+        hasher.combine(project.path)
+        hasher.combine(profile)
+        hasher.combine(agent)
+        hasher.combine(managed)
+        hasher.combine(construction)
+        hasher.combine(observer)
+    }
 }
 
 enum ConversationTarget: Hashable, Sendable {

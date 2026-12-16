@@ -21,13 +21,16 @@ struct ChatConversationView: View {
     var decision: WorkflowDecision?
     var gate: WorkflowDecision.Gate?
     var openArtifact: ((String) -> Void)?
+    var openDocumentLink: ((ProjectDocumentLink.Destination) -> Void)?
     var showsComposer = true
+    var approvalBlocked = false
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var voiceTurn = VoiceTurn()
     @State private var followsLatest = true
     @State private var speech = AVSpeechSynthesizer()
     @State private var choosingFile = false
+    @State private var linkError: String?
     @State private var attachmentError: String?
     @State private var dismissedCommandDraft: String?
     @State private var selectedCommandID: String?
@@ -41,6 +44,10 @@ struct ChatConversationView: View {
     var body: some View {
         let centersDecision = showsComposer && gate != nil && session.transcript.messages.isEmpty
         VStack(spacing: 0) {
+            if let linkError {
+                Label(linkError, systemImage: "exclamationmark.circle")
+                    .font(AppTypography.detail).padding(8).textSelection(.enabled)
+            }
             if centersDecision {
                 Spacer(minLength: 0)
             } else {
@@ -63,6 +70,7 @@ struct ChatConversationView: View {
             selectedCommandID = nil
         }
         .onChange(of: session.conversationID) { _ in
+            linkError = nil
             dismissedCommandDraft = nil
             selectedCommandID = nil
             dismissedReply = nil
@@ -101,7 +109,8 @@ struct ChatConversationView: View {
                 permissionCard(request)
             }
             if let gate, let decision, let openArtifact {
-                WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact)
+                WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact,
+                                     approvalBlocked: approvalBlocked)
                     .id(gate.kind)
                 if session.status != .ready || decision.busy {
                     connectionFeedback
@@ -551,11 +560,16 @@ struct ChatConversationView: View {
                 }
                 .accessibilityIdentifier("chat-transcript")
                 .environment(\.openURL, OpenURLAction { url in
-                    if let path = ProjectDocuments.relativeLink(url), let openArtifact {
-                        openArtifact(path)
+                    guard let link = ProjectDocumentLink(url) else { return .systemAction }
+                    guard let root = session.target?.project?.project.path ?? decision?.project.path,
+                          let destination = link.resolve(in: root) else {
+                        linkError = "Referência não encontrada no projeto: \(link.path)"
                         return .handled
                     }
-                    return .systemAction
+                    linkError = nil
+                    if let openDocumentLink { openDocumentLink(destination) }
+                    else { openArtifact?(destination.path) }
+                    return .handled
                 })
                 .onAppear { scroll.scrollTo(endID, anchor: .bottom) }
                 .onChange(of: geometry.size) { _ in
@@ -935,9 +949,13 @@ struct ChatMarkdownView: View, Equatable {
     let dark: Bool
     var projectLinks = false
     var projectDirectory = ""
+    var projectDocument: String? = nil
+    var hideHTMLComments = false
 
     var body: some View {
-        let blocks = ChatMarkdown.blocks(in: source, projectLinks: projectLinks, projectDirectory: projectDirectory)
+        let blocks = ChatMarkdown.blocks(in: source, projectLinks: projectLinks, projectDirectory: projectDirectory,
+                                         projectDocument: projectDocument, hideHTMLComments: hideHTMLComments)
+        let anchors = projectDocument == nil ? [:] : ChatMarkdown.headingAnchors(in: blocks)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
@@ -959,6 +977,7 @@ struct ChatMarkdownView: View, Equatable {
                     .overlay(alignment: .leading) {
                         if quoted { Capsule().fill(.secondary.opacity(0.55)).frame(width: 2) }
                     }
+                    .id(anchors[index] ?? "block:\(index)")
                 case .code(let code, let language):
                     codeBlock(code, language: language)
                 }
@@ -986,7 +1005,7 @@ struct ChatMarkdownView: View, Equatable {
             .padding(.vertical, 7)
             Divider()
             ScrollView(.horizontal) {
-                Text(highlight(code, language: language))
+                Text(CodeHighlight.text(code, language: language, dark: dark))
                     .font(AppTypography.code)
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -1000,7 +1019,10 @@ struct ChatMarkdownView: View, Equatable {
                 .allowsHitTesting(false)
         }
     }
-    private func highlight(_ code: String, language: String?) -> AttributedString {
+}
+
+enum CodeHighlight {
+    static func text(_ code: String, language: String?, dark: Bool) -> AttributedString {
         var result = AttributedString()
         for token in ChatMarkdown.tokens(in: code, language: language) {
             var part = AttributedString(token.text)
@@ -1018,5 +1040,4 @@ struct ChatMarkdownView: View, Equatable {
         }
         return result
     }
-
 }

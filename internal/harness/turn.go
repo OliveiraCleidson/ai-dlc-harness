@@ -98,10 +98,16 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	default:
 		return errors.New("decisão de etapa desconhecida")
 	}
-	payload, err := json.Marshal(struct {
-		Intent *Intent
-		Text   string
-	}{intent, text})
+	record := struct {
+		Intent   *Intent
+		Text     string
+		Document string `json:",omitempty"`
+		Unit     string `json:",omitempty"`
+	}{Intent: intent, Text: text}
+	if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "approve" {
+		record.Document, record.Unit = state.GateDocument, state.GateUnit
+	}
+	payload, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}

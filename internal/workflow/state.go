@@ -30,6 +30,7 @@ type State struct {
 	GateIssue                string            `json:"gateIssue,omitempty"`
 	GateDocument             string            `json:"gateDocument,omitempty"`
 	GateDocumentDigest       string            `json:"gateDocumentDigest,omitempty"`
+	GateUnit                 string            `json:"gateUnit,omitempty"`
 	QuestionRecoveryRevision string            `json:"questionRecoveryRevision,omitempty"`
 	VisualReview             *VisualReview     `json:"visualReview,omitempty"`
 	VisualSkillsAvailable    bool              `json:"visualSkillsAvailable,omitempty"`
@@ -40,6 +41,10 @@ type State struct {
 
 func ProjectState(workspace string) (State, error) {
 	return projectState(workspace, stateSource, true)
+}
+
+func InspectState(workspace string) (State, error) {
+	return projectState(workspace, stateSource, false)
 }
 
 func projectState(workspace, source string, persist bool) (State, error) {
@@ -86,7 +91,8 @@ func projectState(workspace, source string, persist bool) (State, error) {
 				state.Gate = ConstructionPlanGate
 				state.GateDocument = document
 				state.GateDocumentDigest = digest(plan)
-				state.GateRevision = digest(append([]byte(document+"\x00"), plan...))
+				state.GateRevision = ConstructionPlanRevision(document, plan)
+				state.GateUnit = currentUnit(string(data))
 				state.Artifacts = append(state.Artifacts, Artifact{document, "Plano de geração de código", "Construction"})
 			}
 		}

@@ -141,6 +141,7 @@ final class WorkflowDecision: ObservableObject {
     private static var answerWrites: Set<String> = []
 
     let project: ChatHistoryStore.Project
+    let planReview: ConstructionPlanReviewModel
     private let store: ChatHistoryStore
     private var questionDocument = WorkflowDecision.questionsPath
     private var key: String {
@@ -163,6 +164,7 @@ final class WorkflowDecision: ObservableObject {
     init(project: ChatHistoryStore.Project, store: ChatHistoryStore) {
         self.project = project
         self.store = store
+        planReview = ConstructionPlanReviewModel(project: project)
     }
 
     var pending: [Question] { batch?.questions.filter { ($0.answer ?? "").isEmpty } ?? [] }
@@ -614,6 +616,7 @@ struct WorkflowDecisionCard: View {
     @ObservedObject var decision: WorkflowDecision
     @ObservedObject var session: ConversationViewModel
     let openArtifact: (String) -> Void
+    var approvalBlocked = false
 
     @Environment(\.appearsActive) private var appearsActive
     @State private var collapsed = false
@@ -821,7 +824,7 @@ struct WorkflowDecisionCard: View {
         if gate.approvalStarted {
             Text("O envio da aprovação foi iniciado. Confira a auditoria e atualize o andamento antes de decidir novamente.")
                 .accessibilityIdentifier("construction-approval-started")
-            Text("Se a auditoria não registrar a aprovação, revise o plano e salve as correções antes de aprovar a nova versão.")
+            Text("Confira a tentativa anterior antes de substituir o plano ou iniciar outra revisão.")
                 .foregroundStyle(AppTypography.secondaryText)
             HStack {
                 Button("Abrir auditoria") { openArtifact("aidlc-docs/audit.md") }
@@ -907,7 +910,7 @@ struct WorkflowDecisionCard: View {
             Task { await decision.review(session, gate: gate) }
         }
             .buttonStyle(.borderedProminent)
-            .disabled(!canSend || gate.revision == nil || ((gate.isDesign || gate.isConstructionPlan) && !decision.hasViewedReview(gate))
+            .disabled(approvalBlocked || !canSend || gate.revision == nil || ((gate.isDesign || gate.isConstructionPlan) && !decision.hasViewedReview(gate))
                       || (gate.isConstructionPlan && session.target?.project?.construction != true))
     }
 }
