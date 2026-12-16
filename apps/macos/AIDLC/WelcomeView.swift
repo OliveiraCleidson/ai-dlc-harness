@@ -65,7 +65,7 @@ private struct WelcomeView: View {
                 let elapsed = context.date.timeIntervalSince(startedAt)
                 let entry = WelcomeEntrance(elapsed: introFinished ? max(elapsed, WelcomeEntrance.duration) : elapsed)
                 let reveal = reduceMotion ? 1 : entry.reveal
-                let pose = reduceMotion ? PetalaPose() : entry.pose(from: 12 - geometry.size.width / 2)
+                let pose = reduceMotion ? PetalaPose() : entry.pose(from: 12 - Double(geometry.size.width) / 2)
 
                 VStack(spacing: 0) {
                     PetalaFrame(image: Image("Petala"), pose: pose)
