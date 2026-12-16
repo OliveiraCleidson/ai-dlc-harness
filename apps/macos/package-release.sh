@@ -52,9 +52,14 @@ fi
 icon=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$plist")
 test -f "$app/Contents/Resources/${icon%.icns}.icns"
 helper="$app/Contents/MacOS/aidlc-cli"
-for arch in arm64 x86_64; do
-    xcrun lipo -verify_arch "$arch" "$app/Contents/MacOS/AIDLC"
-    xcrun lipo -verify_arch "$arch" "$helper"
+for executable in "$app/Contents/MacOS/AIDLC" "$helper"; do
+    architectures=$(xcrun lipo -archs "$executable")
+    for arch in arm64 x86_64; do
+        if ! printf '%s\n' "$architectures" | grep -Eq "(^|[[:space:]])$arch([[:space:]]|$)"; then
+            printf 'Missing %s architecture in %s.\n' "$arch" "$executable" >&2
+            exit 1
+        fi
+    done
 done
 
 notices="$app/Contents/Resources/Third-Party Notices"
