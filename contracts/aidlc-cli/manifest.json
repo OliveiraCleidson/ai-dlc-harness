@@ -6,7 +6,10 @@
       "family": "chat",
       "fixture": "apps/macos/tests/Presentation/Contracts/question-v1.json",
       "transport": "jsonl",
-      "directions": ["Go → Swift", "Swift → Go"],
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
       "producer": "Go ChatEvent encoder and Swift ConversationViewModel",
       "consumer": "Swift ConversationViewModel and Go readChatCommands",
       "precondition": "Active Codex turn with native questions advertised",
@@ -17,11 +20,27 @@
       "family": "chat",
       "fixture": "apps/macos/tests/Presentation/Contracts/codex-question-v1.json",
       "transport": "process",
-      "directions": ["Go → Swift", "Swift → Go"],
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
       "producer": "Bundled Go helper and Swift ConversationViewModel",
       "consumer": "Swift ConversationViewModel and simulated Codex App Server",
       "precondition": "Native questions enabled, temporary database and fixture-only Codex",
       "expectation": "One prompt, one RPC response with exact values, then one reopened written receipt"
+    },
+    {
+      "id": "chat.acp-form.v1",
+      "family": "chat",
+      "transport": "jsonl",
+      "directions": [
+        "Go → Swift",
+        "Swift → Go"
+      ],
+      "producer": "Go promptTurn and Swift ConversationViewModel",
+      "consumer": "Swift ConversationViewModel and Go ACP result encoder",
+      "precondition": "ACP elicitation enabled at initialization",
+      "expectation": "Native form projects optional text, enum and boolean. Each action writes one typed result."
     }
   ]
 }

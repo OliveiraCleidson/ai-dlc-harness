@@ -17,6 +17,8 @@ enum ChatContractRegression {
         switch arguments[0] {
         case "isolated", "receipt":
             try isolated(root, checkResult: arguments[0] == "receipt")
+        case "forms", "form-receipts":
+            try forms(root, checkResult: arguments[0] == "form-receipts")
         case "codex", "codex-disabled":
             try await codex(root, enabled: arguments[0] == "codex")
         default:
@@ -63,6 +65,38 @@ enum ChatContractRegression {
                             "Go → Swift $.text: written receipt and done must be projected")
             } else {
                 try transport.sent[1].write(to: root.appendingPathComponent("command.jsonl"))
+            }
+        }
+    }
+
+    private static func forms(_ root: URL, checkResult: Bool) throws {
+        for action in ["accept", "decline", "cancel", "disabled"] {
+            let transport = TransportFixture()
+            let viewModel = model(ChatHistoryStore(databaseURL: root.appendingPathComponent("form.sqlite")), transport)
+            defer { viewModel.close() }
+            viewModel.activate(.free(.claude), restoreLatest: false)
+            let frames = try records(root, "form-\(action).jsonl")
+            transport.emit(frames[0], from: 0)
+            try require(viewModel.send("Pergunte", userInitiated: true) != nil, "ACP $.kind: ready must enable sending")
+            for frame in frames.dropFirst() { transport.emit(frame, from: 0) }
+            if action == "disabled" {
+                try require(viewModel.question == nil && transport.sent.count == 1, "ACP disabled form was projected")
+                continue
+            }
+            guard let question = viewModel.question else { throw Failure(detail: "ACP $.question: form missing") }
+            try require(question.form == true && question.fields.map(\.id) == ["format", "include", "notes"] &&
+                        question.fields[1].boolean == true && question.fields[2].optional == true,
+                        "ACP $.question.fields: lost boolean or optional field")
+            let values = action == "accept" ? ["format": "Curto", "include": "false"] : [:]
+            viewModel.answerQuestion(question.id, values: values, action: action == "accept" ? nil : action)
+            viewModel.answerQuestion(question.id, values: values, action: action == "accept" ? nil : action)
+            try require(transport.sent.count == 2, "ACP: expected one answer after prompt")
+            if checkResult {
+                for frame in try records(root, "form-result-\(action).jsonl") { transport.emit(frame, from: 0) }
+                let expected = action == "accept" ? "written" : action
+                try require(viewModel.questionReceipts.first?.state.rawValue == expected, "ACP $.text: expected \(expected)")
+            } else {
+                try transport.sent[1].write(to: root.appendingPathComponent("form-command-\(action).jsonl"))
             }
         }
     }

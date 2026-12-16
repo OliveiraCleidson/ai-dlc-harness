@@ -22,7 +22,7 @@ class ContractFailure(Exception):
     pass
 
 
-def execute(command, *, env=None, timeout=90):
+def execute(command, *, env=None, timeout=90, output_limit=MAX_OUTPUT):
     with subprocess.Popen(command, cwd=ROOT, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         captured = bytearray()
@@ -38,7 +38,7 @@ def execute(command, *, env=None, timeout=90):
                     if not chunk:
                         selector.unregister(child.stdout)
                     captured.extend(chunk)
-                    if len(captured) > MAX_OUTPUT:
+                    if len(captured) > output_limit:
                         raise ContractFailure(f"{command[0]} exceeded the diagnostic output limit")
             remaining = max(0.01, deadline - time.monotonic())
             status = child.wait(timeout=remaining)
@@ -120,18 +120,18 @@ def swift_case(case, root):
     execute(["apps/macos/tests/verify-headless.sh", "conversation"], env=env)
 
 
-def history_reference(base):
+def history_reference(base, path=HISTORY):
     if base:
         base_ref = execute(["git", "merge-base", "HEAD", base]).decode().strip()
-        available = execute(["git", "ls-tree", "--name-only", base_ref, "--", str(HISTORY)]).strip()
+        available = execute(["git", "ls-tree", "--name-only", base_ref, "--", str(path)]).strip()
         if available:
-            return json.loads(execute(["git", "show", f"{base_ref}:{HISTORY}"])), base_ref
+            return json.loads(execute(["git", "show", f"{base_ref}:{path}"])), base_ref
         # For the first rollout the originating revision predates the catalog.
-        candidate = json.loads((ROOT / HISTORY).read_bytes())
+        candidate = json.loads((ROOT / path).read_bytes())
         if base_ref != candidate["revision"]:
             raise ContractFailure(f"FA36: required historical reference missing in merge base {base_ref}")
         return candidate, base_ref
-    candidate = json.loads((ROOT / HISTORY).read_bytes())
+    candidate = json.loads((ROOT / path).read_bytes())
     return candidate, candidate["revision"]
 
 
@@ -171,7 +171,20 @@ def codex(entry, root, _base):
     return entry["directions"]
 
 
-RUNNERS = {"chat.question.v1": isolated, "chat.codex-question.v1": codex}
+def acp_form(entry, root, base):
+    env = {**os.environ, "AIDLC_CONTRACT_DIR": str(root)}
+    go = ["go", "test", "-count=1", "./internal/agents", "-run"]
+    execute([*go, "^TestACPContractExchange$/./^produce$"], env=env)
+    swift_case("forms", root)
+    execute([*go, "^TestACPContractExchange$/./^consume$"], env=env)
+    swift_case("form-receipts", root)
+    reference, comparison = history_reference(base, CATALOG / "history/v1/chat.acp-form.json")
+    for name, expected in reference["records"].items():
+        assert_record(expected, json_lines(root / name), f"FA36 {name} ({reference['revision']} via {comparison})")
+    return entry["directions"]
+
+
+RUNNERS = {"chat.question.v1": isolated, "chat.codex-question.v1": codex, "chat.acp-form.v1": acp_form}
 
 
 def main():

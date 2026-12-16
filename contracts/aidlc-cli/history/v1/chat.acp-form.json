@@ -1,0 +1,9 @@
+{
+  "revision": "3309893a44daec0c133238f411e9a390718a0d6b",
+  "case": "chat.acp-form.v1",
+  "records": {
+    "form-rpc-accept.jsonl": [{"jsonrpc": "2.0", "id": 43, "result": {"action": "accept", "content": {"format": "Curto", "include": false}}}],
+    "form-rpc-decline.jsonl": [{"jsonrpc": "2.0", "id": 43, "result": {"action": "decline"}}],
+    "form-rpc-cancel.jsonl": [{"jsonrpc": "2.0", "id": 43, "result": {"action": "cancel"}}]
+  }
+}
