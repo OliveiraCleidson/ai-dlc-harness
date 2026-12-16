@@ -86,6 +86,17 @@ func reduce(_ phase: inout SessionPhase, _ action: SessionAction) {
 
 Use `async let` ou grupos para trabalho concorrente de escopo conhecido. Uma `Task { }` criada pelo aplicativo é não estruturada e pode herdar o isolamento do ator atual. Em streams e tarefas de vida longa, guarde o handle no dono do efeito e ligue o cancelamento ao encerramento do recurso. Em um subprocesso, coordene leitura de saída, término do processo e descarte de eventos antigos. `async` indica suspensão possível. O executor depende da declaração e dos ajustes do alvo. Nos modos de Swift 6.2 ou posterior com `NonisolatedNonsendingByDefault`, use `@concurrent` quando a função assíncrona precisa executar fora do ator que a chamou. Coloque chamadas bloqueantes em uma fronteira apropriada, como uma fila dedicada para APIs síncronas legadas.
 
+## Diagnosticar streaming e ciclo de vida
+
+1. Reproduza com a mesma sequência de fragmentos, mensagens e ações em duas revisões, no mesmo hardware e configuração de build. Teste a pessoa acompanhando o fim da resposta e lendo acima enquanto edita. Registre texto final, cursor, âncora e latência da edição.
+2. Identifique onde o tempo é gasto. Compare o custo de decodificação, projeção, Markdown, layout e rolagem. No Instruments, observe a frequência das atualizações do cabeçalho e do compositor quando só uma linha mudou. Conte também as linhas anteriores recalculadas.
+3. Ajuste a menor fronteira demonstrada pela medição. Restrinja a observação da linha ou evite publicar uma projeção equivalente. Antes de introduzir cache, liste as entradas que o invalidam, incluindo tema e contexto dos links quando aplicáveis. Para agrupar fragmentos, teste o último lote em conclusão, erro e cancelamento.
+4. Repita a carga após a mudança. Compare as distribuições de latência e os travamentos visíveis. Verifique que a atualização final aparece uma vez e que nenhuma tarefa da sessão anterior publica no novo destino.
+
+Uma tarefa iniciada por `.task(id:)` deve acompanhar a identidade da view quando essa for a duração desejada. Se o trabalho precisar continuar ao alternar abas, atribua-o à sessão ou ao serviço apropriado. Proteja o estado da interface com `@MainActor`, transporte valores `Sendable` entre isolamentos e confira a tentativa após cada suspensão relevante.
+
+Para investigar retenção, repita o ciclo abrir, receber fragmentos, fechar e reabrir. Compare recursos ativos após o encerramento com a linha de base. Inspecione as relações entre tarefa, dono, observador e subprocesso. Cancele tarefas, remova observadores e finalize recursos conforme sua propriedade. Uma captura fraca sozinha não encerra um stream.
+
 ## Disponibilidade e bibliotecas
 
 - No macOS 13, use `@StateObject` para o `ObservableObject` criado pela view e `@ObservedObject` quando essa instância vem de um dono externo. Use `let` para entradas de renderização e `private(set)` em propriedades observáveis que exigem uma transição.

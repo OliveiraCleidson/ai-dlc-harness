@@ -8,6 +8,7 @@ AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [REA
 | --- | --- |
 | macOS startup and setup | [App](apps/macos/AIDLC/App/) composes the app and launches the helper. [Onboarding](apps/macos/AIDLC/Onboarding/) owns setup and agent discovery. Read the [SwiftUI and MVVM skill](.agents/skills/swiftui-mvvm/SKILL.md) for macOS changes. |
 | Conversations and reconnection | [Conversations](apps/macos/AIDLC/Conversations/) contains the chat, recovery reducer, transport, and SQLite history. The ViewModel runs the effects returned by the recovery reducer. Go transports live in [agent adapters](internal/agents/). |
+| Chat presentation and regression tests | Use the [Presentation Lab skill](.agents/skills/presentation-lab/SKILL.md) to reproduce scenarios, verify interaction payloads and recovery, or review visual differences in the [Lab](apps/macos/PresentationLab/). |
 | AI-DLC workflow and approvals | [Workflow UI](apps/macos/AIDLC/Workflow/) presents decisions. [Methodology state](internal/workflow/) reads `aidlc-docs/aidlc-state.md`. [Harness policies](internal/harness/) decide turn admission and lifecycle changes from snapshots. The adapter holds the project lease and persists receipts. Preserve historical approvals and require explicit authorization before Construction. |
 | Project creation, import, and navigation | [Projects](apps/macos/AIDLC/Projects/) handles the forms. [Import policies](internal/projectimport/) validate the inspected snapshot, and [Workspace](apps/macos/AIDLC/Workspace/) owns the active project, tabs, and navigation. |
 | Artifacts and links | [Artifacts](apps/macos/AIDLC/Artifacts/) contains the file tree, readers, and link policy. The filesystem adapter supplies canonical paths and file existence to that flow. |
@@ -15,10 +16,9 @@ AI-DLC Harness is a SwiftUI macOS app with a bundled Go CLI. Start with the [REA
 
 ## Verification
 
-- For Go changes, run `go test -race ./...` and `go vet ./...` from the repository root.
-- For workflow or import changes, also run `apps/macos/tests/verify-lifecycle.sh` or `apps/macos/tests/verify-import.sh` as appropriate. These use disposable projects and local fixtures.
-- For macOS changes, build the `AIDLC` scheme and run the relevant [GUI regression](CONTRIBUTING.md#run-the-checks). Use the fixture modes for changes that can be verified without a provider account.
-- `apps/macos/tests/verify-onboarding.sh` builds and runs [the recovery and artifact policy regression](apps/macos/tests/ArchitectureCoreRegression.swift) on its own before opening the app. Keep time, subprocesses, SQLite, and filesystem reads at the boundary of these policies.
+- Run `python3 scripts/check.py --explain` to see affected suites, then run the selector or the relevant [test layers](CONTRIBUTING.md#run-the-checks). Use `--base` when checking committed changes against a target branch.
+- Run Swift policy, persistence, and conversation tests with `apps/macos/tests/verify-headless.sh`. For macOS UI changes, run the selected Accessibility scenarios with `apps/macos/tests/verify-onboarding.sh` in an unlocked macOS session. Use deterministic fixtures when a provider account is unnecessary.
+- Keep time, subprocesses, SQLite, and filesystem reads at the boundary of policy tests. Use the CLI lifecycle and import fixtures to verify those paths across the Go helper boundary.
 - Keep generated builds, local plans, provider credentials, and real project data out of commits. Use [CONTRIBUTING](CONTRIBUTING.md#prepare-a-change) for commit conventions and [CHANGELOG.md](CHANGELOG.md) for releases.
 
 Use the [pull request skill](.agents/skills/aidlc-pull-request/SKILL.md) to prepare, open, or update GitHub PRs.

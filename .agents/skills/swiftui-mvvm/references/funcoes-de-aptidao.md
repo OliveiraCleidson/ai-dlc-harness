@@ -20,6 +20,17 @@ Uma função de aptidão traduz uma propriedade arquitetural em uma verificaçã
 | O alvo de implantação e o isolamento seguem suportados | Em CI, compile o scheme com o alvo macOS definido pelo projeto e modo de linguagem Swift 6. Use um ambiente macOS 13 para um smoke test quando precisar comprovar execução nessa versão. | O build passa com as verificações do compilador. Uso de API moderna em uma fronteira disponível funciona conforme o guard e o caminho compatível. Exceções a `@unchecked Sendable` ou `@preconcurrency` ficam em adaptadores com garantia de isolamento verificável. |
 | Streaming mantém a interface responsiva | Rode um replay local de uma sequência fixa de fragmentos e mensagens. Meça hitches e invalidações no Instruments ou por signposts em um teste XCTest de desempenho. Use o mesmo hardware e fixture para estabelecer a linha de base e a tolerância. | O texto final permanece correto, a composição continua operável e as métricas ficam dentro do orçamento adotado. Eventos do transcript deixam controles sem dependência fora das atualizações desnecessárias. |
 
-Ordem sugerida para o AI DLC. Primeiro automatize independência de agente e descarte de eventos antigos. Cubra decisões e histórico ao migrar as respectivas features. Aplique a análise estrutural ao código migrado e amplie sua cobertura conforme as fronteiras forem extraídas. Meça desempenho em um ambiente repetível antes de tornar o orçamento bloqueante.
+## Verificar a apresentação e a distribuição
+
+Estas são propostas de verificação. Confira a cobertura real antes de descrever uma regra como automatizada.
+
+| Invariante | Controle positivo e falha deliberada em teste isolado | Onde verificar |
+| --- | --- | --- |
+| A projeção e a política concordam | Habilite uma ação válida. Remova a autorização antes do clique e injete a intenção antiga. Espere zero escritas | Teste puro e transporte falso |
+| A ação corresponde ao conteúdo exibido | Copie um bloco longo inteiro. Trunque apenas a carga de uma cópia simulada. O teste funcional precisa falhar mesmo se todos os pixels coincidirem | Componente com coletor de efeitos |
+| O comando pertence à cena ativa | Abra duas conversas com o mesmo texto. Troque a cena e acione o comando. Apenas o destino atual deve recebê-lo | Regressão gráfica com janela |
+| O build de produção permanece independente do laboratório | Confira Sources, Resources, dependências e conteúdo do pacote Release. Teste o verificador com um pacote sintético contendo uma fixture indevida | Verificação de distribuição |
+
+Ao adicionar uma suíte, teste a seleção por um arquivo da funcionalidade, pela fixture e pela referência visual isolada, se existir. Diferencie uma suíte sem casos de uma verificação bem-sucedida. Em migrações, comece pelas fronteiras alteradas e registre a dívida anterior. Consulte o [Presentation Lab](../../presentation-lab/SKILL.md) para calibração e evidências do chat.
 
 Consulte as [referências de desenvolvimento](../../../../docs/referencias-externas.md#development-toolchain).
