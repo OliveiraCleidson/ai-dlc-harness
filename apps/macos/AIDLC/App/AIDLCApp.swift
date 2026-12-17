@@ -28,6 +28,8 @@ struct WorkspaceMenuActions {
     let showMainTab: @MainActor () -> Void
     let canToggleArtifacts: Bool
     let toggleArtifacts: @MainActor () -> Void
+    let canShowAgent: Bool
+    let showAgent: @MainActor () -> Void
     let canSearchArtifacts: Bool
     let searchArtifacts: @MainActor () -> Void
     let canMoveTab: Bool
@@ -67,6 +69,12 @@ private struct WorkspaceMenuCommands: Commands {
             }
                 .keyboardShortcut("2", modifiers: [.option, .command])
                 .disabled(actions?.canToggleArtifacts != true)
+
+            Button("Mostrar ou ocultar a consulta ao agente") {
+                if canActInWindow, let actions, actions.canShowAgent { actions.showAgent() }
+            }
+                .keyboardShortcut("3", modifiers: [.option, .command])
+                .disabled(actions?.canShowAgent != true)
 
             Button("Buscar artefatos") {
                 if canActInWindow, let actions, actions.canSearchArtifacts { actions.searchArtifacts() }

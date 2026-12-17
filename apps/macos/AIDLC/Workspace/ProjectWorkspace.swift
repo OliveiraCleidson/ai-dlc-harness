@@ -21,6 +21,7 @@ struct ProjectWorkspace: View {
     @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
     @AppStorage("workspace.artifactsSidebarWidth") private var artifactsWidth = 320.0
     @State private var documentsVisible = false
+    @AppStorage("workspace.inspectorTab") private var inspectorTab = WorkspaceInspectorTab.artifacts
     @State private var artifactSearchRequest: ArtifactSearchRequest?
     @State private var phasesVisible = false
     @State private var seenProjectTurn: UUID?
@@ -376,6 +377,9 @@ struct ProjectWorkspace: View {
         let compact = width < WorkspacePanelLimits.contentMinimum + WorkspacePanelLimits.right.lowerBound + WorkspacePanelLimits.divider
         let active = tabs.active(in: scope)
         let showsMain = active.id == .main && (!compact || !documentsVisible || selected == nil)
+        let rail = railPhases
+        let panelSpace = documentsVisible && selected != nil ? rightWidth(in: width) + WorkspacePanelLimits.divider : 0
+        let showsRail = !rail.isEmpty && !compact && width - panelSpace - Self.railWidth >= WorkspacePanelLimits.contentMinimum
         VStack(spacing: 0) {
             if let selected {
                 projectHeader(selected, compact: compact)
@@ -390,6 +394,12 @@ struct ProjectWorkspace: View {
                         model.openChat(agent: agent)
                     }
                     if let selected {
+                        if !rail.isEmpty && !showsRail {
+                            StageRailMenu(phases: rail)
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                                .padding(.horizontal, 6)
+                        }
                         ProjectConversationMenu(read: model.projectConversations, select: model.showSavedConversation)
                             .disabled(session.status == .waiting)
                             .id(selected.id)
@@ -399,6 +409,12 @@ struct ProjectWorkspace: View {
                 Divider()
             }
             HStack(spacing: 0) {
+                if showsRail {
+                    StageRail(phases: rail)
+                        .frame(width: Self.railWidth)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                    Divider()
+                }
                 if !compact || !documentsVisible || selected == nil {
                     tabContent(compact: compact)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -411,17 +427,23 @@ struct ProjectWorkspace: View {
                         }
                         .accessibilityIdentifier("workspace-artifacts-divider")
                     }
-                    ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
-                                         revision: model.state.documentRevisions[selected.id, default: 0],
-                                         activeDocumentPath: active.documentPath,
-                                         treeState: model.fileTree, searchRequest: $artifactSearchRequest, openFile: { path, fixed in
-                        tabs.openFile(path, in: .project(selected.id), fixed: fixed)
-                        if compact { documentsVisible = false }
-                    }, openReport: { path in
-                        tabs.openReport(path, in: .project(selected.id))
-                        if compact { documentsVisible = false }
-                    }, close: { documentsVisible = false })
-                    .id(selected.id)
+                    WorkspaceInspector(tab: legacyEntry ? .constant(.artifacts) : $inspectorTab,
+                                       consultation: model.consultationConversation,
+                                       requested: model.consultationRequested, readReplies: readReplies, voice: voice,
+                                       waitingForAgents: waitingForAgents, ask: model.askConsultation,
+                                       onConfigure: onConfigure) {
+                        ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
+                                             revision: model.state.documentRevisions[selected.id, default: 0],
+                                             activeDocumentPath: active.documentPath,
+                                             treeState: model.fileTree, searchRequest: $artifactSearchRequest, openFile: { path, fixed in
+                            tabs.openFile(path, in: .project(selected.id), fixed: fixed)
+                            if compact { documentsVisible = false }
+                        }, openReport: { path in
+                            tabs.openReport(path, in: .project(selected.id))
+                            if compact { documentsVisible = false }
+                        }, close: { documentsVisible = false })
+                        .id(selected.id)
+                    }
                     .frame(width: compact ? nil : panelWidth)
                 }
             }
@@ -455,11 +477,14 @@ struct ProjectWorkspace: View {
                 showMainTab(compact: compact)
             },
             canToggleArtifacts: selected != nil,
-            toggleArtifacts: { if selected != nil { documentsVisible.toggle() } },
+            toggleArtifacts: { showInspector(.artifacts) },
+            canShowAgent: selected != nil && !legacyEntry,
+            showAgent: { showInspector(.agent) },
             canSearchArtifacts: canSearch,
             searchArtifacts: {
                 guard let selected, progress[selected.id]?.artifacts?.isEmpty == false else { return }
                 model.fileTree.browse(false, project: selected.id)
+                inspectorTab = .artifacts
                 documentsVisible = true
                 artifactSearchRequest = ArtifactSearchRequest(projectID: selected.id)
             },
@@ -473,6 +498,25 @@ struct ProjectWorkspace: View {
                 tabs.openBrowser(in: scope)
             }
         )
+    }
+
+    private static let railWidth = 210.0
+
+    private var railPhases: [ProcessRailPhase] {
+        guard let selected, !legacyEntry, let item = progress[selected.id], let stages = item.stages else { return [] }
+        let running = session.status == .waiting && session.target?.project?.project.id == selected.id
+        return ProcessRail.phases(stages, stopOpen: item.gate != nil, turnRunning: running)
+    }
+
+    /// Shows the side panel at a tab, or hides it when that tab is already shown.
+    private func showInspector(_ tab: WorkspaceInspectorTab) {
+        guard selected != nil else { return }
+        if documentsVisible && (inspectorTab == tab || legacyEntry) {
+            documentsVisible = false
+        } else {
+            if !legacyEntry { inspectorTab = tab }
+            documentsVisible = true
+        }
     }
 
     private func showMainTab(compact: Bool) {

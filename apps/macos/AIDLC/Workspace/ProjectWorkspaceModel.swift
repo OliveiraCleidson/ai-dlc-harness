@@ -23,19 +23,7 @@ struct ProjectProgress: Decodable, Sendable {
         var canBuild: Bool { mode == .authorized || mode == .construction }
     }
 
-    /// One stage of the journey as the project files record it. Status and
-    /// approval stay strings so a newer helper can add values.
-    struct Stage: Decodable, Sendable, Equatable {
-        let id: String
-        let phase: String
-        let title: String
-        let scope: String
-        let status: String
-        let decision: String?
-        let reason: String?
-        let approval: String
-        let source: String?
-    }
+    typealias Stage = ProcessStage
 
     struct GateDocument: Decodable, Sendable, Equatable {
         let path: String
@@ -226,6 +214,11 @@ final class ProjectWorkspaceModel: ObservableObject {
     @Published private(set) var projectAgent: SetupAgent?
     @Published private(set) var importFlow: ProjectImport?
     @Published private(set) var conversationHistoryError: String?
+    /// Whether the side panel consultation of the selected project was asked a question.
+    @Published private(set) var consultationRequested = false
+    private var consultation: (project: UUID, agent: SetupAgent, conversation: ConversationViewModel)?
+    private var consultationQuestion: String?
+    private var consultationSubscription: AnyCancellable?
     private var availability: [SetupAgent: Bool] = [:]
 
     let fileTree = ProjectFileTree()
@@ -447,6 +440,53 @@ final class ProjectWorkspaceModel: ObservableObject {
             Task { await self?.refresh(project, repeatIfLoading: true) }
         }
         Task { await refresh(project, repeatIfLoading: true) }
+    }
+
+    /// The read-only consultation of the side panel. It exists without a
+    /// connection until the first question.
+    var consultationConversation: ConversationViewModel? {
+        guard let consultation, consultation.project == selected?.id else { return nil }
+        return consultation.conversation
+    }
+
+    func askConsultation(_ question: String) {
+        guard let consultation, consultation.project == selected?.id else { return }
+        consultationQuestion = question
+        consultationRequested = true
+        consultationSubscription = consultation.conversation.statusChanges
+            .filter { $0 == .ready }
+            .first()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.sendConsultationQuestion() }
+            }
+        reconcileConnection()
+    }
+
+    private func sendConsultationQuestion() {
+        guard let consultation, consultation.project == selected?.id, let question = consultationQuestion else { return }
+        consultationQuestion = nil
+        consultation.conversation.updateDraft(question)
+        _ = consultation.conversation.sendDraft()
+    }
+
+    private func ensureConsultation(for project: ChatHistoryStore.Project) {
+        if let current = consultation, current.project != project.id || current.agent != projectAgent {
+            dropConsultation()
+        }
+        guard consultation == nil, !legacyEntry, let agent = projectAgent, let profile = state.selection.profile else { return }
+        let conversation = ConversationViewModel(history: repository)
+        conversation.activate(.project(ProjectConversation(project: project, profile: profile, agent: agent,
+                                                           observer: true, assistant: true)),
+                              restoreLatest: false, startConnection: false)
+        consultation = (project.id, agent, conversation)
+    }
+
+    private func dropConsultation() {
+        consultation?.conversation.close()
+        consultation = nil
+        consultationQuestion = nil
+        consultationSubscription = nil
+        if consultationRequested { consultationRequested = false }
     }
 
     func projectConversations() throws -> [ChatHistoryStore.ProjectEntry] {
@@ -1095,16 +1135,20 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     private func reconcileConnection(workflowRefreshed: Bool = false, restoreLegacyHistory: Bool = true) {
         if case .freeChat(let agent) = state.selection {
+            dropConsultation()
             session.activate(agent.map(ConversationTarget.free))
             return
         }
         guard let project = selected else {
+            dropConsultation()
             if !(legacyEntry && state.selection == .projects && session.target?.project == nil) { session.activate(nil) }
             return
         }
         let scope = WorkspaceTabs.Scope.project(project.id)
         let last = tabs.lastChat(in: scope)
-        let assistants = tabs.assistants(in: scope)
+        ensureConsultation(for: project)
+        let side = consultation.map { [($0.agent, $0.conversation)] } ?? []
+        let assistants = tabs.assistants(in: scope) + side
         for (_, conversation) in assistants {
             if case .assistant(_, let active) = last.content, active === conversation { continue }
             conversation.setProjectFocus(false)
@@ -1154,10 +1198,14 @@ final class ProjectWorkspaceModel: ObservableObject {
 
         for conversation in [session] + assistants.map(\.1) {
             guard let target = conversation.target?.project, target.project.id == project.id else { continue }
-            let focused = switch last.content {
-            case .main: conversation === session
-            case .assistant(_, let active): conversation === active
-            default: false
+            let focused = if conversation === consultation?.conversation {
+                consultationRequested
+            } else {
+                switch last.content {
+                case .main: conversation === session
+                case .assistant(_, let active): conversation === active
+                default: false
+                }
             }
             let compatible = target.profile == profile && (conversation === session
                 ? target.construction == (!legacyEntry && item?.boundary?.canBuild == true)

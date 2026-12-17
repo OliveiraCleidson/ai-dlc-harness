@@ -1,0 +1,97 @@
+import SwiftUI
+
+enum WorkspaceInspectorTab: String { case agent, artifacts }
+
+/// The side panel of a project: a read-only consultation with the agent, or
+/// the project artifacts. The consultation connects on the first message.
+struct WorkspaceInspector<Artifacts: View>: View {
+    @Binding var tab: WorkspaceInspectorTab
+    let consultation: ConversationViewModel?
+    let requested: Bool
+    let readReplies: Bool
+    @ObservedObject var voice: ElevenVoiceSettings
+    let waitingForAgents: Bool
+    let ask: (String) -> Void
+    let onConfigure: () -> Void
+    @ViewBuilder let artifacts: () -> Artifacts
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Lateral", selection: $tab) {
+                Text("Agente").tag(WorkspaceInspectorTab.agent)
+                Text("Artefatos").tag(WorkspaceInspectorTab.artifacts)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(8)
+            .accessibilityIdentifier("workspace-inspector-tab")
+            Divider()
+            switch tab {
+            case .artifacts:
+                artifacts()
+            case .agent:
+                if let consultation, requested {
+                    ConversationWorkspace(readReplies: readReplies, session: consultation, voice: voice,
+                                          waitingForAgents: waitingForAgents, showsNewConversation: false, onConfigure: onConfigure)
+                } else if consultation != nil {
+                    ConsultationStart(ask: ask)
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.text.bubble.right")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text("Consulta indisponível").font(AppTypography.label)
+                        Text("Escolha um agente para o AI-DLC para consultar o projeto.")
+                            .font(AppTypography.detail)
+                            .foregroundStyle(AppTypography.secondaryText)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .accessibilityIdentifier("workspace-inspector")
+    }
+}
+
+private struct ConsultationStart: View {
+    let ask: (String) -> Void
+    @State private var question = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Consultar o agente")
+                .font(AppTypography.itemTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("O agente lê o projeto e responde sem registrar decisões. A conversa começa quando você envia a primeira pergunta.")
+                .font(AppTypography.detail)
+                .foregroundStyle(AppTypography.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Pergunte sobre o projeto", text: $question, axis: .vertical)
+                .lineLimit(3...8)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(send)
+                .accessibilityIdentifier("inspector-consultation-question")
+            HStack {
+                Spacer()
+                Button("Perguntar", action: send)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("inspector-consultation-ask")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+
+    private func send() {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        question = ""
+        ask(text)
+    }
+}

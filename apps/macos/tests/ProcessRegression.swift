@@ -8,6 +8,7 @@ struct ProcessRegression {
         verifyRefusedActions()
         verifyPresentation()
         verifyOverviewDecoding()
+        verifyRail()
         await verifyOverviewModel()
         print("process: mode policy, actions, presentation, overview decoding, and overview model")
     }
@@ -128,6 +129,26 @@ struct ProcessRegression {
         }
         precondition(overview.units.first?.column == "future-column" && overview.work == nil && overview.codePlan == nil &&
                      overview.timeline.first?.at == nil && overview.truncated == ["timeline"], "overview fields")
+    }
+
+    private static func verifyRail() {
+        func stage(_ id: String, _ phase: String, _ status: String, approval: String = "pending", reason: String? = nil) -> ProcessStage {
+            ProcessStage(id: id, phase: phase, title: id.capitalized, scope: "project", status: status, decision: nil,
+                         reason: reason, approval: approval, source: nil)
+        }
+        let stages = [stage("requirements", "inception", "done", approval: "missing"),
+                      stage("stories", "inception", "skipped", approval: "not-required", reason: "Uma persona"),
+                      stage("planning", "inception", "current"), stage("design", "inception", "undecided"),
+                      stage("code", "construction", "planned"), stage("threat-modeling", "construction", "future-status")]
+        let phases = ProcessRail.phases(stages, stopOpen: false, turnRunning: true)
+        precondition(phases.map(\.id) == ["inception", "construction"] && phases[0].doneCount == 1 && phases[0].isCurrent &&
+                     !phases[1].isCurrent, "phases keep their order and count finished stages")
+        precondition(phases[0].items.map(\.situation) == [.done, .skipped, .agent, .undecided], "inception situations")
+        precondition(phases[1].items.map(\.situation) == [.next, .unrecorded], "unknown status is unrecorded")
+        precondition(phases[0].items[0].accessibilityLabel == "Requirements, Pronta, sem registro de aprovação", "missing approval is read aloud")
+        precondition(phases[0].items[1].accessibilityLabel == "Stories, Pulada, Uma persona", "skip reason is read aloud")
+        precondition(ProcessRail.phases(stages, stopOpen: true, turnRunning: true)[0].items[2].situation == .yourTurn, "an open stop is the person's turn")
+        precondition(ProcessRail.phases(stages, stopOpen: false, turnRunning: false)[0].items[2].situation == .stopped, "nothing running")
     }
 
     // MARK: - Overview model
