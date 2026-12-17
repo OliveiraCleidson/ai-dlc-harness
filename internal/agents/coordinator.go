@@ -233,10 +233,10 @@ func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.
 			"Execute as etapas aplicáveis até Units Generation quando previsto. Ao concluir as etapas aplicáveis, atualize o checklist sob '### 🔵 INCEPTION PHASE', com [x] para itens aprovados e '(skipped)' para dispensas confirmadas. " +
 			"No bloco '## Current Status', mantenha 'Lifecycle Phase: INCEPTION' e registre 'Status: Ready for handoff' somente após concluir a última revisão aplicável. " +
 			"Pare antes de Construction, inclusive após aprovar requisitos, plano ou design. A autorização para implementar é uma ação separada no aplicativo. " +
-			"Leia o código somente como contexto; concentre a saída nos artefatos de Inception."
+			"Leia o código somente como contexto; concentre a saída nos artefatos de Inception." + inceptionStopGuide
 	} else {
 		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia. " +
-			"Quando o estado indicar uma revisão pendente, identifique o artefato e aguarde uma decisão explícita antes de avançar."
+			"Quando o estado indicar uma revisão pendente, identifique o artefato e aguarde uma decisão explícita antes de avançar." + constructionStopGuide
 	}
 	if session.managedJourney {
 		profile.Prompt += " O aplicativo apresenta o AI-DLC uma única vez no início. Continue do contexto confirmado, sem repetir a apresentação. " +
@@ -250,6 +250,23 @@ func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.
 	}
 	return profile
 }
+
+// The app recognizes each human stop from the state file. These formats keep
+// the stop, its documents, and the projections readable without changing the
+// installed rules.
+const inceptionStopGuide = " Em cada parada humana, grave primeiro os documentos da revisão e depois registre em '## Current Status' " +
+	"a etapa exata em Current Stage, com a parte quando houver, como 'User Stories - Part 1 Planning' ou 'Units Generation - Part 2 Generation', " +
+	"e 'Status: Awaiting approval'. Em execution-plan.md, liste cada etapa com EXECUTE ou SKIP e uma linha 'Rationale'. " +
+	"Identifique cada história com um ID como 'US-01' no título. Registre as dependências em " + workflow.UnitDependenciesPath +
+	" como tabela com as colunas 'Unit' e 'Depends on', e o mapa de histórias em " + workflow.UnitStoryMapPath + " como tabela com 'Story' e 'Unit'."
+
+const constructionStopGuide = " Em cada parada humana, grave primeiro os documentos da revisão e depois registre em '## Current Status' " +
+	"'Current Unit' com o nome da pasta da unidade em aidlc-docs/construction/, Current Stage com a etapa e a parte, " +
+	"como 'Functional Design' ou 'Code Generation - Part 2 Generation', e 'Status: Awaiting approval'. " +
+	"Salve as perguntas da etapa em aidlc-docs/construction/plans/{unidade}-{etapa}-plan.md, com cabeçalhos '## Question N', " +
+	"alternativas com letra e campos '[Answer]:' em branco, e registre 'Status: Waiting for user answers' somente depois de gravá-las. " +
+	"No plano de geração de código, use caixas '- [ ]' agrupadas por título e marque '- [x]' a cada passo concluído. " +
+	"Ao concluir o código da unidade, registre um resumo em aidlc-docs/construction/{unidade}/code/ antes de pedir a revisão."
 
 type reviewOutput struct {
 	start  func() error
