@@ -208,10 +208,39 @@ enum LocalRoutesRegression {
         let status = try ProjectWorkspaceService.load(path: workspace.path, operation: .status)
         try require(prepared.installed && status.installed && status.phase == "preparation" && status.nextAction == .prepare,
                     "Go → Swift project status: initialization should expose the prepare action")
+        let durable = try folder("Jornada durável", under: root)
+        _ = try ProjectWorkspaceService.load(path: durable.path, operation: .initialize)
+        try await preparationJourney(durable)
         try await projectImport(root)
         try await workflowQuestions(root)
         try await inceptionReview(root)
         try await constructionReview(root)
+    }
+
+    static func preparationJourney(_ workspace: URL) async throws {
+        func decide(_ action: String, id: String, revision: String) async throws -> ProjectProgress {
+            let request = ProjectWorkspaceModel.LifecycleRequest(id: id, action: action, revision: revision)
+            return try await AIDLCHelper.projectRequest(ProjectProgress.self, "decide", workspace: workspace.path,
+                                                       payload: JSONEncoder().encode(request))
+        }
+        let first = try await decide("start-preparation", id: "contract-start", revision: "initial")
+        try require(first.journey?.action == "prepare" && first.nextAction == .prepare,
+                    "managed preparation should accept incremental drafts")
+        try write("# Visão\n", at: "vision.md", under: workspace)
+        try write("# Ambiente\n", at: "tech-env.md", under: workspace)
+        let edited = try await AIDLCHelper.projectRequest(ProjectProgress.self, "status", workspace: workspace.path)
+        guard let review = edited.journey?.preparationRevision, edited.nextAction == .confirmPreparation else {
+            throw Failure("current preparation revision should offer confirmation")
+        }
+        try await expectRefused("stale preparation confirmation") {
+            _ = try await decide("confirm-preparation", id: "obsolete", revision: "obsolete")
+        }
+        let confirmed = try await decide("confirm-preparation", id: "contract-confirm", revision: review)
+        try require(confirmed.journey?.action == "prepare-questions" && confirmed.journey?.preparationConfirmed == review &&
+                    confirmed.decision?.questionRecoveryRevision != nil && confirmed.decision?.document == WorkflowDecision.questionsPath,
+                    "confirmed inputs should project the pending requirements card")
+        let restored = try await AIDLCHelper.projectRequest(ProjectProgress.self, "status", workspace: workspace.path)
+        try require(restored.decision == confirmed.decision, "first questions must restore the pending revision")
     }
 
     static func wait(_ step: String, until condition: () -> Bool) async throws {

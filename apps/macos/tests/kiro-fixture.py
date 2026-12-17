@@ -143,7 +143,25 @@ for line in sys.stdin:
                     skills = project / ".aidlc-interface/skills"
                     stage, status, phase = "Application Design", "Awaiting approval", "INCEPTION"
                     checklist = ""
-                    if prompt.startswith("Confira o andamento"):
+                    if prompt.startswith("Prepare o documento de perguntas"):
+                        requirements = state.parent / "inception/requirements"
+                        requirements.mkdir(parents=True, exist_ok=True)
+                        (requirements / "requirement-verification-questions.md").write_text(
+                            "# Perguntas do projeto visual\n\n## Question 1\nQual interface é necessária?\n"
+                            "\nA) Lista e detalhe\nB) Painel\n\n[Answer]:\n"
+                        )
+                        stage, status = "Requirements Analysis - Questions", "Waiting for user answers"
+                        stream("Perguntas da jornada visual preparadas.")
+                    elif prompt.startswith("Preenchi os campos"):
+                        requirements = state.parent / "inception/requirements"
+                        assert "[Answer]: A" in (requirements / "requirement-verification-questions.md").read_text()
+                        (requirements / "requirements.md").write_text("# Requisitos da jornada visual\n\nRF-01 cobre lista e detalhe.")
+                        stage, status = "Requirements Analysis - Formal Review", "Review required"
+                        stream("Requisitos da jornada visual prontos.")
+                    elif prompt.startswith("Aprovo explicitamente os requisitos"):
+                        stage, status = "Workflow Planning", "Ready to proceed"
+                        stream("Requisitos da jornada visual aprovados.")
+                    elif prompt.startswith("Confira o andamento"):
                         assert "Excalidraw" in kiro["customAgents"][0]["prompt"]
                         if "Build and Test" in state.read_text():
                             stream("Construção retomada após a revisão visual.")
@@ -206,7 +224,7 @@ for line in sys.stdin:
                     requirements.mkdir(parents=True, exist_ok=True)
                     questions = requirements / "requirement-verification-questions.md"
                     phase = "INCEPTION"
-                    if prompt.startswith("Vamos usar vision.md"):
+                    if prompt.startswith(("Vamos usar vision.md", "Prepare o documento de perguntas")):
                         questions.write_text("# Perguntas da fixture\n\n## Question 1\nQual é o público?\n\n"
                                              "A) Equipe interna\nB) Clientes\n\n[Answer]:\n\n"
                                              "## Question 2\nQual é o formato?\n\nA) Texto\n"
@@ -234,15 +252,22 @@ for line in sys.stdin:
                         assert "revisão " in prompt and "Aprovo" not in prompt
                         stage, status = "Units Generation", "Review required"
                         stream("Respostas das unidades recebidas. Aguardo a revisão formal.")
-                    elif prompt.startswith("Preenchi os campos"):
+                    elif prompt.startswith(("Preenchi os campos", "Retome a etapa atual usando as respostas")):
                         contents = questions.read_text()
                         assert "[Answer]: A\n" in contents and "[Answer]: X - CSV diário\n" in contents
-                        if probe and not (probe / "notice-disconnected").exists():
+                        if probe and prompt.startswith("Preenchi os campos") and not (probe / "notice-disconnected").exists():
                             (probe / "notice-disconnected").touch()
                             sys.exit(0)
                         (requirements / "requirements.md").write_text("# Requisitos da fixture\n\nExportar CSV diário.\n")
                         stage, status = "Requirements Analysis - Formal Review", "Review required"
                         stream("Requisitos prontos para revisão.")
+                    elif prompt.startswith("Confira o andamento atual"):
+                        plan = state.parent / "inception/plans/unit-of-work-plan.md"
+                        plan.parent.mkdir(parents=True, exist_ok=True)
+                        plan.write_text("# Plano de divisão em unidades\n\n## Question 1\nComo organizar a implementação?\n"
+                                        "\nA) Por camada\nB) Por etapa da jornada\nX) Outro\n\n[Answer]:\n")
+                        stage, status = "Units Generation", "Waiting for user answers"
+                        stream("Perguntas sobre as unidades preparadas.")
                     elif prompt.startswith("Solicito ajustes"):
                         assert prompt.endswith("Confirme que a exportação funciona sem rede.")
                         (state.parent / "audit.md").write_text(f"# Audit Log\n\n**User Response**: {prompt}\n")

@@ -106,6 +106,7 @@ final class WorkflowDecision: ObservableObject {
         let gateDocument: String?
         let visualReview: Gate.VisualReview?
         let gateApprovalStarted: Bool?
+        let journey: ProjectProgress.Journey?
     }
 
     private struct ReviewDelivery: Codable {
@@ -247,6 +248,21 @@ final class WorkflowDecision: ObservableObject {
             } else if var previous, previous.revision == current.revision {
                 if previous.delivery == .writing { previous.delivery = .editing }
                 draft = previous
+            } else if pending.isEmpty {
+                let status = try? await verifyGate("questions", revision: current.revision, document: document)
+                guard questionLoad == request, !Task.isCancelled else { return }
+                if let delivery = status?.journey?.answerDelivery {
+                    let recorded = current.questions.compactMap { item -> Answer? in
+                        guard let value = item.answer, !value.isEmpty else { return nil }
+                        let parts = value.components(separatedBy: " - ")
+                        return Answer(id: item.id, option: parts[0], detail: parts.dropFirst().joined(separator: " - "))
+                    }
+                    var recovered = written(Draft(revision: current.revision, answers: recorded), revision: current.revision)
+                    recovered.delivery = delivery
+                    try persist(recovered)
+                } else {
+                    draft = Draft(revision: current.revision)
+                }
             } else {
                 var updated = Draft(revision: current.revision)
                 if let previous, previous.delivery == .editing {
@@ -269,6 +285,11 @@ final class WorkflowDecision: ObservableObject {
                         return
                     }
                 }
+            }
+            if previousBatch == nil, let previous, previous.revision == current.revision,
+               previous.delivery == .editing, !previous.answers.isEmpty,
+               let next = pending.firstIndex(where: { !isAnswered($0) }) {
+                questionNavigation = QuestionNavigation(index: next)
             }
             loaded = true
             error = changedElsewhere ? DraftConflict().localizedDescription : nil
@@ -423,12 +444,23 @@ final class WorkflowDecision: ObservableObject {
                 try persist(draft)
                 return
             }
-            try notify(session, using: draft, attempt: attempt)
+            if session.target?.project?.journey == true && draft.delivery == .uncertain {
+                let continuation = "Retome a etapa atual usando as respostas já gravadas em \(current.document), revisão \(current.revision). " +
+                    "Confira o andamento e produza somente a revisão humana pendente."
+                guard let turn = session.send(continuation, intent: intent("questions", revision: current.revision, operation: "resume-answers", repeatable: false)) else {
+                    throw ProjectDocuments.Failure(message: "As respostas continuam gravadas. Tente retomar após a conexão.")
+                }
+                draft.turn = turn
+                try persist(draft)
+            } else {
+                try notify(session, using: draft, attempt: attempt)
+            }
         } catch { errorMessage(error) }
     }
 
     private func notify(_ session: ConversationViewModel, using value: Draft, attempt: UUID) throws {
-        guard let identity = session.workflowIdentity(for: project.id), identity == value.identity,
+        guard let identity = session.workflowIdentity(for: project.id),
+              identity == value.identity || session.target?.project?.journey == true,
               session.readyAttempt == attempt else {
             throw ProjectDocuments.Failure(message: "Retome a sessão original para avisar sobre as respostas gravadas.")
         }
@@ -656,13 +688,16 @@ struct WorkflowDecisionCard: View {
     @ViewBuilder private var questions: some View {
         if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
         if gate.questionRecoveryRevision != nil {
-            Button("Pedir perguntas ao agente") { decision.requestQuestionDocument(gate, in: session) }
+            Button(session.target?.project?.journey == true ? "Pedir ao agente para preparar as perguntas" : "Pedir perguntas ao agente") { decision.requestQuestionDocument(gate, in: session) }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSend)
             Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
                 .buttonStyle(.link)
         } else if let document = gate.document {
             questionForm(document)
+            if session.target?.project?.journey == true {
+                Button("Ver documento") { openArtifact(document) }.buttonStyle(.link)
+            }
         } else {
             Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
         }
@@ -677,11 +712,15 @@ struct WorkflowDecisionCard: View {
                 Button("Atualizar respostas") { Task { await decision.load(document: document, force: true) } }
             }
         } else if let delivery = decision.draft?.delivery, delivery != .editing {
-            Text(delivery == .submitted ? "Respostas gravadas e aviso enviado ao agente do projeto." : "Confirme o envio das respostas gravadas.")
+            let managed = session.target?.project?.journey == true
+            Text(delivery == .submitted ? "Respostas gravadas. Aguarde a revisão da etapa." :
+                 delivery == .uncertain && managed ? "As respostas estão gravadas. A entrega anterior ficou sem confirmação." :
+                 "As respostas estão prontas para o agente.")
+
             HStack {
-                Button("Abrir perguntas") { openArtifact(document) }
+                if !managed { Button("Abrir perguntas") { openArtifact(document) } }
                 if delivery == .written || delivery == .uncertain {
-                    Button("Confirmar envio") { Task { await decision.retryNotice(session) } }
+                    Button(managed && delivery == .uncertain ? "Retomar com respostas salvas" : "Confirmar envio") { Task { await decision.retryNotice(session) } }
                         .disabled(!canSend)
                 }
             }
@@ -777,6 +816,12 @@ struct WorkflowDecisionCard: View {
                     }
                 }
                 .disabled(decision.busy)
+            }
+        } else if session.target?.project?.journey == true {
+            if decision.batch == nil {
+                Button("Reler perguntas") { Task { await decision.load(document: document, force: true) } }
+            } else {
+                Text("Já há respostas neste documento. Confira o andamento antes de continuar.")
             }
         } else {
             Button("Abrir perguntas") { openArtifact(document) }

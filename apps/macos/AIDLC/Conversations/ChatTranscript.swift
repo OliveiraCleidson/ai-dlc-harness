@@ -37,9 +37,10 @@ struct ChatTranscript: Codable {
     private var turn: Turn?
     var resumeID: String?
     var profileRevision: String?
+    var remoteScope: String?
     private(set) var contextUsage: ConversationContextUsage?
     private(set) var titleAnchor: UUID?
-    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor, contextUsage }
+    private enum CodingKeys: String, CodingKey { case messages, activities, resumeID, profileRevision, titleAnchor, contextUsage, remoteScope }
 
     var hasActiveTurn: Bool { turn != nil }
     var activeMessageID: UUID? { turn?.id }
@@ -147,6 +148,15 @@ struct ChatTranscript: Codable {
         return index
     }
 
+    mutating func introduceJourney() {
+        let id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+        guard !messages.contains(where: { $0.id == id }) else { return }
+        messages.insert(Message(id: id, role: .status, text: """
+            Boas-vindas ao AI-DLC. Vamos construir juntos a visão do projeto e o ambiente técnico. Você pode começar com uma ideia e refinar os dois em várias mensagens. Depois de revisar os documentos, responda às perguntas aqui no chat e decida se quer encerrar com os artefatos ou seguir para a implementação.
+            """), at: 0)
+        revision += 1
+    }
+
     mutating func notice(_ text: String) {
         guard !text.isEmpty else { return }
         append(Message(role: .status, text: text))
@@ -199,6 +209,7 @@ struct ChatTranscript: Codable {
             notice("Havia um envio em andamento. Confira a conversa antes de reenviar.")
         }
         resumeID = saved.resumeID
+        remoteScope = saved.remoteScope
         profileRevision = saved.profileRevision
         contextUsage = saved.contextUsage
         titleAnchor = saved.titleAnchor
@@ -210,6 +221,7 @@ struct ChatTranscript: Codable {
         messages.removeAll()
         activities.removeAll()
         resumeID = nil
+        remoteScope = nil
         profileRevision = nil
         contextUsage = nil
         titleAnchor = nil

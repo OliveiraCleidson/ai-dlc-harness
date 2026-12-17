@@ -64,12 +64,15 @@ def workflow_turn(prompt):
     with (probe / "codex-workflow-turns").open("a") as turns:
         turns.write(message + "\n")
     assert "Confira" in context or "confira o andamento atual" in context
+    if message == "Vamos revisar apenas o ambiente técnico.":
+        assert (artifacts / "vision.md").exists()
+        (artifacts / "tech-env.md").write_text("# Ambiente da fixture Codex\n")
+        return "Ambiente preparado pelo Codex."
     if message.startswith("Vamos preparar"):
         skill = ".aidlc-interface/skills/working-backwards/SKILL.md"
         assert skill in context and (workspace / skill).is_file()
         (artifacts / "vision.md").write_text("# Visão da fixture Codex\n")
-        (artifacts / "tech-env.md").write_text("# Ambiente da fixture Codex\n")
-        return "Entradas preparadas pelo Codex."
+        return "Visão preparada pelo Codex."
 
     rule = ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md"
     assert rule in context and (workspace / rule).is_file()
@@ -81,7 +84,7 @@ def workflow_turn(prompt):
     requirements = state.parent / "inception/requirements"
     requirements.mkdir(parents=True, exist_ok=True)
     questions = requirements / "requirement-verification-questions.md"
-    if message.startswith("Vamos usar vision.md"):
+    if message.startswith(("Vamos usar vision.md", "Prepare o documento de perguntas")):
         questions.write_text("# Perguntas\n\n## Question 1\nQual é o público?\n\nA) Equipe interna\nB) Clientes\n\n[Answer]:\n")
         stage, status, answer = "Requirements Analysis - Questions", "Waiting for user answers", "Perguntas abertas pelo Codex."
     elif message.startswith("Preenchi os campos"):

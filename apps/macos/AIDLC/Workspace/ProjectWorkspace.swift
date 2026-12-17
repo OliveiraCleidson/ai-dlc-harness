@@ -470,7 +470,16 @@ struct ProjectWorkspace: View {
             case .main:
                 if let selected {
                     if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !session.showingSavedConversation {
-                        lifecyclePanel(selected, item: item)
+                        if item.journey != nil, session.target?.project?.project.id == selected.id {
+                            VStack(spacing: 0) {
+                                lifecyclePanel(selected, item: item, compact: true)
+                                ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
+                                                      waitingForAgents: waitingForAgents, showsNewConversation: false,
+                                                      showsComposer: false, onConfigure: onConfigure)
+                            }
+                        } else {
+                            lifecyclePanel(selected, item: item)
+                        }
                     } else if let agent = session.target?.project?.project.id == selected.id ? session.agent : model.projectAgent {
                         projectFlow(selected, agent: agent, conversation: session)
                     } else if progress[selected.id]?.installed == true {
@@ -569,7 +578,7 @@ struct ProjectWorkspace: View {
         let replacement = replaceConversationAction(for: conversation)
         if let item = progress[project.id], item.installed, item.boundary?.mode != .closed,
            let profile = ProjectProfile(rawValue: selectedProfile),
-           profile != .execution || (item.vision && item.environment) {
+           profile != .execution || item.journey != nil || (item.vision && item.environment) {
             let coordinator = legacyEntry || conversation === session
             if coordinator, !legacyEntry, let scope = item.planReviewScope, let decision = model.decision, let gate = item.decision {
                 constructionPlanStage(project, item: item, gate: gate, scope: scope, decision: decision)
@@ -630,6 +639,9 @@ struct ProjectWorkspace: View {
                                     openConsultation: coordinator && !legacyEntry ? {
                     if model.selected?.id == project.id { model.openChat(agent: agent) }
                 } : nil,
+                                    confirmPreparation: { revision in
+                    Task { await model.confirmPreparation(revision: revision, in: conversation) }
+                },
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                     })
@@ -1045,7 +1057,9 @@ private struct ProjectWorkflowChat: View {
     let openArtifact: (String) -> Void
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
     let openConsultation: (() -> Void)?
+    let confirmPreparation: (String) -> Void
     let start: () -> Void
+    @State private var preparationReview: String?
 
     private var actionTitle: String? {
         guard coordinator else { return nil }
@@ -1058,7 +1072,27 @@ private struct ProjectWorkflowChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let actionTitle {
+            if coordinator, let issue = item.journey?.issue {
+                Label(issue, systemImage: "exclamationmark.circle")
+                    .font(AppTypography.detail)
+                    .padding(8)
+            } else if coordinator, item.journey?.step == "preparation" {
+                HStack {
+                    preparationArtifact("Visão", path: "vision.md", exists: item.vision)
+                    preparationArtifact("Ambiente técnico", path: "tech-env.md", exists: item.environment)
+                    Spacer()
+                    if let revision = item.journey?.preparationRevision {
+                        Button("Revisar e iniciar Inception") { preparationReview = revision }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Preparar projeto", action: start)
+                            .buttonStyle(.bordered)
+                            .disabled(conversation.status != .ready)
+                    }
+                }
+                .padding(8)
+                .disabled(refreshing || hasError || conversation.status == .waiting)
+            } else if let actionTitle {
                 Button(actionTitle, action: start)
                     .buttonStyle(.borderedProminent).padding(8)
                     .disabled(conversation.status != .ready || refreshing || hasError)
@@ -1080,6 +1114,23 @@ private struct ProjectWorkflowChat: View {
                                   onConfigure: onConfigure)
                 .id(conversation.target)
         }
+        .confirmationDialog("Iniciar Inception?", isPresented: Binding(
+            get: { preparationReview != nil }, set: { if !$0 { preparationReview = nil } }
+        ), titleVisibility: .visible, presenting: preparationReview) { revision in
+            Button("Iniciar Inception") { confirmPreparation(revision) }
+                .disabled(item.journey?.preparationRevision != revision || conversation.status == .waiting)
+        } message: { _ in
+            Text("Confirme a revisão atual da visão e do ambiente técnico. O agente vai preparar as perguntas de requisitos nesta conversa.")
+        }
+    }
+
+    private func preparationArtifact(_ title: String, path: String, exists: Bool) -> some View {
+        Button { openArtifact(path) } label: {
+            Label(exists ? title : "\(title) em elaboração", systemImage: exists ? "doc.text" : "pencil")
+        }
+        .buttonStyle(.borderless)
+        .disabled(!exists)
+        .help(exists ? "Abrir \(path)" : "Continue construindo este documento no chat")
     }
 }
 

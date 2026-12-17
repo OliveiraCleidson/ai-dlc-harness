@@ -980,18 +980,13 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
         let aidlc = custom.appendingPathComponent("aidlc-docs")
         let design = aidlc.appendingPathComponent("inception/application-design")
-        try FileManager.default.createDirectory(at: aidlc, withIntermediateDirectories: true)
-        try "# Visão da jornada\n".write(to: custom.appendingPathComponent("vision.md"), atomically: true, encoding: .utf8)
-        try "# Ambiente da jornada\n".write(to: custom.appendingPathComponent("tech-env.md"), atomically: true, encoding: .utf8)
-        try """
-        # AI-DLC State Tracking
-
-        ## Current Status
-        - **Lifecycle Phase**: INCEPTION
-        - **Current Stage**: Workflow Planning
-        - **Status**: Ready to proceed
-        """.write(to: aidlc.appendingPathComponent("aidlc-state.md"), atomically: true, encoding: .utf8)
-        try press("Atualizar andamento")
+        try press("Preparar projeto")
+        try press("Revisar e iniciar Inception")
+        try press("Iniciar Inception")
+        try press("workflow-option-A")
+        try press("Revisar respostas")
+        try press("Enviar respostas")
+        try press("Aprovar e continuar")
         try press("Retomar etapa")
         _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
         try press("Conferência dos artefatos")
@@ -1271,9 +1266,34 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("Codex como executor do projeto") { locate("Conversa com Codex: Nova conversa") }
         _ = try wait("Codex pronto para preparar o projeto") { locate("Conversa pronta") }
         try press("Preparar projeto")
-        _ = try wait("entradas preparadas pelo Codex") { locate("Entradas preparadas pelo Codex.") }
-        try press("Continuar AI-DLC")
+        _ = try wait("primeiro artefato da preparação") { locate("Visão preparada pelo Codex.") }
+        _ = try wait("visão publicada antes do ambiente") { locate("Visão") }
+        guard locate("Revisar e iniciar Inception") == nil else {
+            throw RegressionFailure(message: "A interface ofereceu confirmação antes de preparar os dois artefatos.")
+        }
+        let originalJourney = try sqlite("SELECT id FROM chats WHERE agent LIKE 'project:%:journey';")
+        guard UUID(uuidString: originalJourney) != nil else {
+            throw RegressionFailure(message: "A conversa principal não usa a identidade durável do projeto.")
+        }
+        let preparingPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([preparingPID]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("retomada da primeira parte da preparação") { locate("Visão preparada pelo Codex.") }
+        try enter("Vamos revisar apenas o ambiente técnico.", into: "chat-composer")
+        try press("Enviar")
+        _ = try wait("ambiente preparado em outro turno") { locate("Ambiente preparado pelo Codex.") }
+        try press("Revisar e iniciar Inception")
+        try press("Iniciar Inception")
         _ = try wait("perguntas do AI-DLC abertas no Codex") { locate("workflow-option-A") }
+        guard try sqlite("SELECT id FROM chats WHERE agent LIKE 'project:%:journey';") == originalJourney,
+              try sqlite("""
+                  SELECT count(*) FROM chats, json_each(CAST(transcript AS TEXT), '$.messages')
+                  WHERE agent LIKE 'project:%:journey' AND instr(json_extract(value, '$.text'), 'Boas-vindas ao AI-DLC') > 0;
+                  """) == "1" else {
+            throw RegressionFailure(message: "Inception trocou a conversa principal ou repetiu sua apresentação.")
+        }
         try press("workflow-option-A")
         try press("Revisar respostas")
         try press("Enviar respostas")
@@ -1345,10 +1365,11 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try enter("Teste em pasta descartável. Use as duas skills de preparação. Confirmo esta visão. Um time interno precisa de uma CLI que imprima uma saudação em português e termine com código 0. Devemos decidir explicitamente na Análise de Requisitos entre 'Olá' e 'Olá, mundo' e se haverá um argumento opcional. Confirme essas duas decisões como pendentes. Ambiente confirmado, Go e biblioteca padrão, sem rede e sem dependências externas. Grave vision.md e tech-env.md e pare.", into: "chat-composer")
         pressReturn()
         try expectKiro("a preparação") {
-            locate("Continuar AI-DLC") != nil && workspaceFile("vision.md") != nil && workspaceFile("tech-env.md") != nil
+            locate("Revisar e iniciar Inception") != nil && workspaceFile("vision.md") != nil && workspaceFile("tech-env.md") != nil
         }
         print("Kiro real no app escreveu as duas entradas.")
-        try press("Continuar AI-DLC")
+        try press("Revisar e iniciar Inception")
+        try press("Iniciar Inception")
         try expectKiro("a abertura das perguntas") { locate("workflow-option-A") != nil }
         let count = try wait("contagem de perguntas") { (1...50).first { locate("Pergunta 1 de \($0)") != nil } }
         for index in 0..<count {
@@ -1422,7 +1443,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             }
             try enter("", into: "chat-composer")
         }
-        try press("Continuar AI-DLC")
+        try press("Revisar e iniciar Inception")
+        try press("Iniciar Inception")
         _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
         let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
         let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
@@ -1583,16 +1605,16 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Enviar respostas")
         _ = try wait("queda do ACP depois da gravação") {
             FileManager.default.fileExists(atPath: probe.appendingPathComponent("notice-disconnected").path)
-                ? locate("Confirmar envio") : nil
+                ? locate("Retomar com respostas salvas") : nil
         }
         guard try String(contentsOf: questions, encoding: .utf8).contains("[Answer]: X - CSV diário") else {
             throw RegressionFailure(message: "A queda do ACP descartou respostas já gravadas.")
         }
-        _ = try wait("sessão original pronta para reenviar") {
-            guard let confirm = locate("Confirmar envio"), attribute(confirm, kAXEnabledAttribute) as? Bool == true else { return nil as AXUIElement? }
+        _ = try wait("sessão pronta para retomar pelas respostas gravadas") {
+            guard let confirm = locate("Retomar com respostas salvas"), attribute(confirm, kAXEnabledAttribute) as? Bool == true else { return nil as AXUIElement? }
             return confirm
         }
-        try press("Confirmar envio")
+        try press("Retomar com respostas salvas")
         _ = try wait("revisão formal") { locate("Abrir requisitos") }
         let saved = try String(contentsOf: questions, encoding: .utf8)
         guard saved == String(decoding: before, as: UTF8.self)
@@ -1639,31 +1661,26 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("etapa restaurada após relançar") { locate("Inception · Workflow Planning · Ready to proceed") }
         let unitsPath = "aidlc-docs/inception/plans/unit-of-work-plan.md"
         let units = project.appendingPathComponent(unitsPath)
-        try FileManager.default.createDirectory(at: units.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let unitsPlan = """
-            # Plano de divisão em unidades
-
-            ## Question 1
-            Como organizar a implementação?
-
-            A) Por camada
-            B) Por etapa da jornada
-            X) Outro
-
-            [Answer]:
-
-            """
-        try unitsPlan.write(to: units, atomically: true, encoding: .utf8)
+        let statusFile = project.appendingPathComponent("aidlc-docs/aidlc-state.md")
+        let previousStatus = try Data(contentsOf: statusFile)
         try """
             # AI-DLC State Tracking
 
             ## Current Status
-            - **Lifecycle Phase**: INCEPTION
-            - **Current Stage**: Units Generation
-            - **Status**: Waiting for user answers
+            - **Lifecycle Phase**: CONSTRUCTION
+            - **Current Stage**: Build and Test
+            - **Status**: Ready to proceed
 
-            """.write(to: project.appendingPathComponent("aidlc-docs/aidlc-state.md"), atomically: true, encoding: .utf8)
+            """.write(to: statusFile, atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
+        _ = try wait("a edição externa não avançou o projeto") {
+            locate("O arquivo de andamento diverge do ponto confirmado pelo Harness. Confira as alterações antes de continuar.")
+        }
+        try previousStatus.write(to: statusFile, options: .atomic)
+        try press("Atualizar andamento")
+        try press("Retomar etapa")
+        _ = try wait("perguntas de unidades publicadas") { locate("Como organizar a implementação?") }
+        let unitsPlan = try String(contentsOf: units, encoding: .utf8)
         _ = try wait("pergunta do plano de unidades") { locate("Como organizar a implementação?") }
         guard locate("Aprovar e continuar") == nil,
               locate("Revisar respostas").flatMap({ attribute($0, kAXEnabledAttribute) as? Bool }) == false else {

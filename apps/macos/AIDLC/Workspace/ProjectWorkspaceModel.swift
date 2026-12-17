@@ -2,6 +2,15 @@ import Combine
 import Foundation
 
 struct ProjectProgress: Decodable, Sendable {
+    struct Journey: Decodable, Sendable {
+        let step: String
+        let action: String?
+        let preparationRevision: String?
+        let preparationConfirmed: String?
+        let answerDelivery: WorkflowDecision.Delivery?
+        let issue: String?
+    }
+
     struct Boundary: Decodable, Sendable {
         enum Mode: String, Decodable, Sendable { case ready, closed, authorized, construction }
         let mode: Mode
@@ -34,6 +43,7 @@ struct ProjectProgress: Decodable, Sendable {
     let boundary: Boundary?
     let reviewRevision: String?
     let reviews: [InceptionReview]?
+    let journey: Journey?
 
     var decision: WorkflowDecision.Gate? {
         gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
@@ -49,21 +59,25 @@ struct ProjectProgress: Decodable, Sendable {
     }
 
     var nextAction: NextAction? {
-        guard installed, gate == nil, phaseOutcomes?["operations"] != "complete",
+        guard installed, journey?.issue == nil, gate == nil, phaseOutcomes?["operations"] != "complete",
               !unresolvedConstructionReview, boundary?.mode != .ready, boundary?.mode != .closed else { return nil }
         if boundary?.mode == .authorized { return .resumeConstruction }
         if stale == true { return .inspect }
+        if let journey, journey.step == "preparation" {
+            return journey.action == "confirm-preparation" ? .confirmPreparation : .prepare
+        }
         if !vision || !environment { return .prepare }
         return phase == "preparation" ? .begin : .resume
     }
 
     enum NextAction: Equatable {
-        case prepare, begin, resume, inspect, resumeConstruction
+        case prepare, begin, confirmPreparation, resume, inspect, resumeConstruction
 
         var title: String {
             switch self {
             case .prepare: "Preparar projeto"
             case .begin: "Continuar AI-DLC"
+            case .confirmPreparation: "Revisar e iniciar Inception"
             case .resume: "Retomar etapa"
             case .inspect: "Verificar andamento"
             case .resumeConstruction: "Retomar Construction"
@@ -393,8 +407,13 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     @discardableResult
     func showSavedConversation(_ entry: ChatHistoryStore.ProjectEntry) -> Bool {
-        guard let project = selected, session.status != .waiting,
-              let target = entry.target(in: project, displayingWith: state.selection.profile ?? .preparation, legacy: legacyEntry)
+        guard let project = selected, session.status != .waiting else { return false }
+        if entry.isJourney {
+            guard (try? repository.projectConversations(project.id, id: entry.id))?.first?.isJourney == true else { return false }
+            tabs.select(.main, in: .project(project.id))
+            return true
+        }
+        guard let target = entry.target(in: project, displayingWith: state.selection.profile ?? .preparation, legacy: legacyEntry)
         else { return false }
         let scope = WorkspaceTabs.Scope.project(project.id)
         if tabs.focusAssistant(entry.id, in: scope) { return true }
@@ -438,6 +457,10 @@ final class ProjectWorkspaceModel: ObservableObject {
         }
         guard let projectAgent, legacyEntry || availability[projectAgent] != false else { return false }
         let scope = WorkspaceTabs.Scope.project(project.id)
+        if previous === session, session.target?.project?.journey == true {
+            session.reconnectWithoutContext()
+            return true
+        }
         session.setProjectFocus(false)
         session.close()
         restoringChatFocus = true
@@ -466,6 +489,8 @@ final class ProjectWorkspaceModel: ObservableObject {
               state.errors[project.id] == nil, !state.loading.contains(project.id),
               conversation.target?.project?.project.id == project.id, conversation.status == .ready else { return }
         switch action {
+        case .confirmPreparation:
+            return // The review dialog submits the captured revision.
         case .begin:
             guard canChangeProject, !tabs.assistants(in: .project(project.id)).contains(where: { $0.1.status == .waiting }) else { return }
             activate(.execution)
@@ -491,9 +516,50 @@ final class ProjectWorkspaceModel: ObservableObject {
     enum LifecycleAction: String { case exit, authorize, reopen }
 
     struct LifecycleRequest: Encodable {
-        let id = UUID()
+        var id: String = UUID().uuidString
         let action: String
         let revision: String
+    }
+
+    private static func ensureJourney(_ item: ProjectProgress, path: String) async throws -> ProjectProgress {
+        guard item.installed, item.phase == "preparation", item.stale != true, item.journey == nil else { return item }
+        let request = LifecycleRequest(id: "journey:preparation", action: "start-preparation", revision: "initial")
+        return try await AIDLCHelper.projectRequest(ProjectProgress.self, "decide", workspace: path,
+                                                   payload: JSONEncoder().encode(request))
+    }
+
+    func confirmPreparation(revision: String, in conversation: ConversationViewModel) async {
+        guard conversation === session, let project = selected, conversation.status != .waiting,
+              conversation.target?.project?.project.id == project.id,
+              state.progress[project.id]?.journey?.preparationRevision == revision,
+              state.loading.insert(project.id).inserted else { return }
+        defer { state.loading.remove(project.id) }
+        do {
+            let request = LifecycleRequest(id: "journey:confirm:\(revision)", action: "confirm-preparation", revision: revision)
+            let item = try await AIDLCHelper.projectRequest(ProjectProgress.self, "decide", workspace: project.path,
+                                                           payload: JSONEncoder().encode(request))
+            state.progress[project.id] = item
+            state.documentRevisions[project.id, default: 0] += 1
+            guard selected?.id == project.id else { return }
+            state.errors[project.id] = nil
+            let profile: ProjectProfile = item.journey?.step == "preparation" ? .preparation : .execution
+            changeSelection(.project(project.id, profile), confirmedChatContext: true)
+            guard let gate = item.decision, let target = session.target, target.project?.project.id == project.id else { return }
+            if session.status == .ready {
+                decisions[project.id]?.requestQuestionDocument(gate, in: session)
+            } else {
+                startSubscription = session.statusChanges.filter { $0 == .ready }.first().sink { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.selected?.id == project.id, self.session.target == target,
+                              self.state.progress[project.id]?.decision == gate else { return }
+                        self.decisions[project.id]?.requestQuestionDocument(gate, in: self.session)
+                    }
+                }
+            }
+        } catch {
+            state.errors[project.id] = error.localizedDescription
+            Task { await refresh(project, repeatIfLoading: true) }
+        }
     }
 
     func decideLifecycle(_ action: LifecycleAction, project: ChatHistoryStore.Project) async {
@@ -509,7 +575,8 @@ final class ProjectWorkspaceModel: ObservableObject {
             state.errors[project.id] = nil
             guard selected?.id == project.id else { return }
             chatContextConfirmed = true
-            if action == .authorize, item.boundary?.canBuild == true, session.target?.project?.construction != true {
+            if action == .authorize, item.boundary?.canBuild == true,
+               session.target?.project?.construction != true, item.journey == nil {
                 session.setProjectFocus(false)
                 session.close()
                 tabs.select(.main, in: .project(project.id))
@@ -766,9 +833,11 @@ final class ProjectWorkspaceModel: ObservableObject {
                 )
             }
             state.pendingProjectFolder = folder
-            let item = try await Task.detached(priority: .utility) {
+            let initialized = try await Task.detached(priority: .utility) {
                 try ProjectWorkspaceService.load(path: folder.path, operation: .initialize)
             }.value
+            let item = if legacyEntry { initialized }
+                else { try await Self.ensureJourney(initialized, path: folder.path) }
             let project = try repository.registerProject(path: folder.resolvingSymlinksInPath().path, name: name, newFolder: true)
             state.projects = try repository.projects()
             state.projectsLoaded = true
@@ -802,18 +871,23 @@ final class ProjectWorkspaceModel: ObservableObject {
             let observedTurn = session.completedTurn?.id
             let previousSkills = state.progress[project.id]?.visualSkillsAvailable == true
             do {
-                let item = try await Task.detached(priority: .utility) {
+                let loaded = try await Task.detached(priority: .utility) {
                     try ProjectWorkspaceService.load(path: path, operation: preparing ? .prepare : .status)
                 }.value
+                let item = if !legacyEntry, selected?.id == project.id, session.status != .waiting {
+                    try await Self.ensureJourney(loaded, path: path)
+                } else { loaded }
                 guard !Task.isCancelled else { break }
                 state.progress[project.id] = item
                 state.documentRevisions[project.id, default: 0] += 1
                 state.errors[project.id] = nil
                 if state.selection.projectID == project.id { chatContextConfirmed = true }
                 if !legacyEntry, state.selection.projectID == project.id, item.installed {
-                    let profile: ProjectProfile = if !item.vision || !item.environment { .preparation }
-                        else if item.phase != "preparation" || state.selection.profile == .execution { .execution }
-                        else { .preparation }
+                    let profile: ProjectProfile = if let journey = item.journey {
+                        journey.step == "preparation" ? .preparation : .execution
+                    } else if !item.vision || !item.environment { .preparation }
+                    else if item.phase != "preparation" || state.selection.profile == .execution { .execution }
+                    else { .preparation }
                     if state.selection.profile != profile { changeSelection(.project(project.id, profile)) }
                 }
                 if preparing, !previousSkills, item.visualSkillsAvailable == true, state.selection.projectID == project.id {
@@ -906,27 +980,33 @@ final class ProjectWorkspaceModel: ObservableObject {
         if last.id != .main { session.setProjectFocus(false) }
         let item = state.progress[project.id]
         let profile = state.selection.profile
-        let ready = item?.installed == true && profile != nil &&
-            (profile != .execution || (item?.vision == true && item?.environment == true)) &&
-            (legacyEntry || item?.boundary?.mode != .closed)
-        if ready, let item, let profile {
+        let hasContext = item?.installed == true && profile != nil &&
+            (profile != .execution || item?.journey != nil || (item?.vision == true && item?.environment == true))
+        let ready = hasContext && (legacyEntry || item?.boundary?.mode != .closed)
+        if let item, let profile, hasContext && (ready || item.journey != nil) {
             if decisions[project.id] == nil { decisions[project.id] = WorkflowDecision(project: project, store: repository) }
-            if let agent = projectAgent, !session.showingSavedConversation {
+            if let agent = projectAgent, !session.showingSavedConversation || (item.journey != nil && last.id == .main) {
                 let target = ConversationTarget.project(ProjectConversation(project: project, profile: profile, agent: agent,
                                                                             managed: !legacyEntry,
-                                                                            construction: !legacyEntry && item.boundary?.canBuild == true))
+                                                                            construction: !legacyEntry && item.boundary?.canBuild == true,
+                                                                            journey: item.journey != nil))
                 if session.target != target, session.status != .waiting {
                     let fallbackToMainHistory = restoreLegacyHistory &&
                         ((try? repository.projectFocus(project.id)) == .legacy || (last.id != .main && session.target == nil))
-                    session.activate(target, restoreLatest: fallbackToMainHistory, startConnection: false)
+                    if item.journey?.step == "preparation" {
+                        do { try repository.promoteProjectConversation(project.id, profile: ProjectProfile.preparation.rawValue, to: target.historyKey) }
+                        catch { conversationHistoryError = error.localizedDescription }
+                    }
+                    session.activate(target, restoreLatest: item.journey != nil || fallbackToMainHistory, startConnection: false)
                     session.saveProjectFocus()
                 }
             }
             if session.target?.project?.project.id == project.id {
+                if item.journey?.step == "preparation" { session.introduceJourney() }
                 session.updateWorkflow(.init(phase: item.phase, stage: item.stage,
                                              revision: item.gateRevision ?? item.reviewRevision ?? item.boundary?.revision,
                                              awaitingDecision: item.gate != nil || item.unresolvedConstructionReview ||
-                                                item.boundary?.mode == .ready || item.stale == true ||
+                                                item.boundary?.mode == .ready || item.stale == true || item.journey?.issue != nil ||
                                                 state.errors[project.id] != nil),
                                        refreshed: workflowRefreshed)
             }
@@ -953,8 +1033,9 @@ final class ProjectWorkspaceModel: ObservableObject {
             let installed = legacyEntry || availability[target.agent] != false
             let validated = chatContextConfirmed && state.errors[project.id] == nil
             let alreadyConnected = conversation.status == .ready || conversation.status == .waiting
-            let allowed = ready && compatible && installed && (validated || alreadyConnected)
-            let reason = if !validated && state.errors[project.id] != nil { "Não foi possível verificar o andamento do projeto." }
+            let allowed = ready && compatible && installed && item?.journey?.issue == nil && (validated || alreadyConnected)
+            let reason = if let issue = item?.journey?.issue { issue }
+                else if !validated && state.errors[project.id] != nil { "Não foi possível verificar o andamento do projeto." }
                 else if !installed { "\(target.agent.name) está indisponível." }
                 else if !chatContextConfirmed || item == nil { "Verificando o andamento do projeto…" }
                 else if !compatible || !ready { "O andamento do AI-DLC mudou desde esta conversa." }

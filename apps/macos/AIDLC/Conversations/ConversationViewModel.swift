@@ -350,6 +350,7 @@ final class ConversationViewModel: ObservableObject {
 
     func workflowIdentity(for projectID: UUID) -> String? {
         guard target?.project?.project.id == projectID, requiresExplicitSend, canSend else { return nil }
+        if target?.project?.journey == true { return conversationID.uuidString }
         return transcript.resumeID ?? conversationID.uuidString
     }
 
@@ -359,6 +360,22 @@ final class ConversationViewModel: ObservableObject {
         stopConnection()
         resetRecovery()
         diagnostics = Diagnostics()
+        if let target, target.project?.journey == true, self.target?.historyKey == target.historyKey {
+            resetMetadata(keepingTitle: true)
+            self.target = target
+            transcript.resumeID = nil
+            transcript.profileRevision = nil
+            transcript.remoteScope = nil
+            _ = transcript.recordContext(nil)
+            resetCapabilities()
+            showingSavedConversation = false
+            heldQueue = !queue.isEmpty
+            projectConnectionAllowed = startConnection
+            pendingProjectOpen = !startConnection
+            saveHistoryIfNeeded(force: true)
+            if startConnection { open() }
+            return
+        }
         resetMetadata()
         conversationID = UUID()
         transcript.clear()
@@ -383,6 +400,13 @@ final class ConversationViewModel: ObservableObject {
         if target.project != nil && restoreLatest {
             refreshHistory()
             if let latest = history.first, restore(latest.id) {
+                if target.project?.journey == true {
+                    showingSavedConversation = false
+                    if transcript.remoteScope != target.arguments.joined(separator: "\u{0}") {
+                        transcript.resumeID = nil
+                        transcript.profileRevision = nil
+                    }
+                }
                 if startConnection { reconnect() }
                 return
             }
@@ -406,7 +430,10 @@ final class ConversationViewModel: ObservableObject {
         }
         if start && pendingProjectOpen {
             pendingProjectOpen = false
-            if recoveryAccess.canResume && canReconnect {
+            if target?.project?.journey == true, transcript.resumeID == nil {
+                showingSavedConversation = false
+                open()
+            } else if recoveryAccess.canResume && canReconnect {
                 reconnect()
             } else if !transcript.messages.isEmpty || transcript.resumeID != nil {
                 applyRecovery(.sessionRejected)
@@ -438,6 +465,13 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
+    func introduceJourney() {
+        guard target?.project?.journey == true else { return }
+        let previous = transcript.revision
+        transcript.introduceJourney()
+        if previous != transcript.revision { saveHistoryIfNeeded(force: true) }
+    }
+
     private func ensureLocalConversation(in store: ChatHistoryStore, key: String) throws {
         guard persistedConversationID != conversationID else { return }
         try store.save(transcript, id: conversationID, agent: key, ifMissing: true)
@@ -467,12 +501,14 @@ final class ConversationViewModel: ObservableObject {
 
     func reconnectWithoutContext() {
         guard status == .closed, target != nil, projectConnectionAllowed else { return }
-        if showingSavedConversation || resumeUnavailable {
+        if target?.project?.journey != true && (showingSavedConversation || resumeUnavailable) {
             newConversation()
             return
         }
         if !transcript.messages.isEmpty {
-            transcript.notice("Nova sessão. O agente começa sem o contexto anterior.")
+            transcript.notice(target?.project?.journey == true
+                ? "O agente retomará pelo andamento e pelos documentos salvos no projeto."
+                : "Nova sessão. O agente começa sem o contexto anterior.")
         }
         transcript.resumeID = nil
         transcript.profileRevision = nil
@@ -1066,12 +1102,14 @@ final class ConversationViewModel: ObservableObject {
         return turn.id
     }
 
-    private func resetMetadata() {
+    private func resetMetadata(keepingTitle: Bool = false) {
         metadataTask?.cancel()
         metadataTask = nil
         metadataToken = UUID()
-        titleRequested = false
-        titleOverride = nil
+        if !keepingTitle {
+            titleRequested = false
+            titleOverride = nil
+        }
         suggestionsRequestedFor = nil
         suggestions = []
         optionFeedback = nil
@@ -1156,8 +1194,7 @@ final class ConversationViewModel: ObservableObject {
                 return
             }
             if let expectedResumeID, event.resumeId != expectedResumeID {
-                applyRecovery(.sessionRejected)
-                fail("O agente não confirmou a sessão anterior.")
+                recoverRejectedSession("O agente não confirmou a sessão anterior.")
                 return
             }
             confirmed = connected
@@ -1197,6 +1234,7 @@ final class ConversationViewModel: ObservableObject {
                 applyRecovery(.ready(at: recoveryClock()))
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
+                transcript.remoteScope = target?.project?.journey == true ? target?.arguments.joined(separator: "\u{0}") : nil
                 contextSessionID = event.sessionId ?? event.resumeId
                 if let saved = transcript.contextUsage,
                    saved.isRestorable(session: contextSessionID, model: modelValue, revision: event.contextRevision) {
@@ -1336,8 +1374,7 @@ final class ConversationViewModel: ObservableObject {
             }
             let message = event.text ?? "O agente retornou um erro."
             if event.detail == "resume_unavailable" {
-                applyRecovery(.sessionRejected)
-                fail(message, reason: "sessão anterior indisponível")
+                recoverRejectedSession(message)
             } else if event.detail == "project_access_unavailable" {
                 diagnostics.projectAccessUnavailable = true
                 fail(message, reason: "proteção de escrita indisponível")
@@ -1366,6 +1403,16 @@ final class ConversationViewModel: ObservableObject {
         if contextUsage != usage { contextUsage = usage }
         if (status == .ready || usage == nil), transcript.recordContext(usage) {
             saveHistoryIfNeeded(force: true)
+        }
+    }
+
+    private func recoverRejectedSession(_ message: String) {
+        let shouldResumeJourney = target?.project?.journey == true && status == .opening && expectedResumeID != nil
+        applyRecovery(.sessionRejected)
+        fail(message, reason: "sessão anterior indisponível")
+        if shouldResumeJourney {
+            resetRecovery()
+            reconnectWithoutContext()
         }
     }
 

@@ -8,11 +8,12 @@ struct ProjectConversation: Hashable, Sendable {
     var construction = false
     var observer = false
     var assistant = false
+    var journey = false
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.project.id == rhs.project.id && lhs.project.path == rhs.project.path &&
         lhs.profile == rhs.profile && lhs.agent == rhs.agent && lhs.managed == rhs.managed &&
-        lhs.construction == rhs.construction && lhs.observer == rhs.observer && lhs.assistant == rhs.assistant
+        lhs.construction == rhs.construction && lhs.observer == rhs.observer && lhs.assistant == rhs.assistant && lhs.journey == rhs.journey
     }
 
     func hash(into hasher: inout Hasher) {
@@ -24,6 +25,7 @@ struct ProjectConversation: Hashable, Sendable {
         hasher.combine(construction)
         hasher.combine(observer)
         hasher.combine(assistant)
+        hasher.combine(journey)
     }
 }
 
@@ -45,6 +47,7 @@ enum ConversationTarget: Hashable, Sendable {
 
     var historyKey: String {
         guard let project else { return agent.rawValue }
+        if project.journey { return "project:\(project.project.id.uuidString):journey" }
         if project.assistant {
             return "assistant:\(project.project.id.uuidString):\(agent.rawValue):\(project.profile.rawValue)"
         }
@@ -60,6 +63,7 @@ enum ConversationTarget: Hashable, Sendable {
 }
 
 extension ChatHistoryStore.ProjectEntry {
+    var isJourney: Bool { parts[0] == "project" && parts[2] == "journey" }
     var savedAgent: SetupAgent? { SetupAgent(rawValue: String(parts[2])) }
     var isAssistant: Bool { parts[0] == "assistant" }
     var savedProfile: ProjectProfile? { ProjectProfile(rawValue: String(parts[3])) }

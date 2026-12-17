@@ -292,6 +292,25 @@ struct ChatHistoryStore: Sendable {
         }
     }
 
+    func promoteProjectConversation(_ project: UUID, profile: String, to key: String) throws {
+        try withDatabase { database in
+            try statement(database, """
+                UPDATE chats SET agent=?
+                WHERE id=(
+                    SELECT id FROM chats WHERE agent GLOB ?
+                    ORDER BY (id=(SELECT chat FROM project_chat_focus WHERE id=?)) DESC, modified DESC LIMIT 1
+                )
+                AND NOT EXISTS (SELECT 1 FROM chats WHERE agent=?)
+                """) { query in
+                try bind(key, at: 1, to: query)
+                try bind("project:\(project.uuidString):*:\(profile)", at: 2, to: query)
+                try bind(project.uuidString, at: 3, to: query)
+                try bind(key, at: 4, to: query)
+                try check(sqlite3_step(query), equals: SQLITE_DONE)
+            }
+        }
+    }
+
     func projectConversations(_ project: UUID, id: UUID? = nil) throws -> [ProjectEntry] {
         try withDatabase { database in
             try statement(database, """
