@@ -15,6 +15,7 @@ struct ProjectWorkspace: View {
 
     @Environment(\.appearsActive) private var appearsActive
     @State private var creatingProjectSheet = false
+    @State private var reviewingUpgrade = false
     @State private var renamingProject: ChatHistoryStore.Project?
     @State private var projectRemoval: ProjectRemoval?
     @AppStorage("workspace.projectSidebarWidth") private var sidebarWidth = 218.0
@@ -102,6 +103,23 @@ struct ProjectWorkspace: View {
                                    changeBranch: model.setImportBranchCreation, renameBranch: model.setImportBranch,
                                    confirmDirtyBranch: model.acknowledgeImportWorkingTree, recheck: model.recheckImport,
                                    revisePending: model.reviseImport, apply: model.applyImport, close: model.closeImport)
+            }
+        }
+        .sheet(isPresented: $reviewingUpgrade) {
+            if let project = selected, let plan = model.state.upgrades[project.id] {
+                ProjectUpgradeSheet(plan: plan, busy: model.state.upgradeBusy.contains(project.id),
+                                    status: model.state.upgradeMessages[project.id],
+                                    analysis: model.state.upgradeReports[project.id],
+                                    canAnalyze: availability[.codex]?.state == .ready,
+                                    onPreserveSkill: { skill in Task { await model.inspectUpgrade(project, preserving: skill) } },
+                                    onAnalyze: { Task { await model.analyzeUpgrade(project) } },
+                                    onRefresh: { Task { await model.inspectUpgrade(project) } },
+                                    onApply: { request in
+                    Task {
+                        await model.applyUpgrade(request, project: project)
+                        if model.state.upgrades[project.id] == nil { reviewingUpgrade = false }
+                    }
+                }, onClose: { reviewingUpgrade = false })
             }
         }
         .alert("Não foi possível abrir o projeto", isPresented: Binding(
@@ -469,7 +487,9 @@ struct ProjectWorkspace: View {
             switch tab.content {
             case .main:
                 if let selected {
-                    if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !session.showingSavedConversation {
+                    if let upgrade = model.state.upgrades[selected.id] {
+                        upgradePanel(upgrade)
+                    } else if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !session.showingSavedConversation {
                         if item.journey != nil, session.target?.project?.project.id == selected.id {
                             VStack(spacing: 0) {
                                 lifecyclePanel(selected, item: item, compact: true)
@@ -501,7 +521,9 @@ struct ProjectWorkspace: View {
                     ProgressView("Abrindo projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .assistant(let agent, let conversation):
-                if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !conversation.showingSavedConversation {
+                if let selected, let upgrade = model.state.upgrades[selected.id] {
+                    upgradePanel(upgrade)
+                } else if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !conversation.showingSavedConversation {
                     lifecyclePanel(selected, item: item)
                 } else if let selected {
                     projectFlow(selected, agent: agent, conversation: conversation)
@@ -995,6 +1017,28 @@ struct ProjectWorkspace: View {
                 .foregroundStyle(active ? Color.accentColor : AppTypography.secondaryText)
                 .accessibilityLabel(status.isEmpty ? title : "\(title), \(status)")
         }
+    }
+
+    private func upgradePanel(_ upgrade: ProjectUpgrade) -> some View {
+        VStack(spacing: 12) {
+            Label(upgrade.kind == .future ? "Este projeto precisa de uma versão mais recente" : "Atualização do projeto",
+                  systemImage: "arrow.trianglehead.clockwise")
+                .font(AppTypography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text(upgrade.issue ?? (upgrade.kind == .recovery
+                ? "Há uma atualização pronta para retomar."
+                : "Confira as alterações antes de continuar o AI-DLC."))
+                .font(AppTypography.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if upgrade.kind != .future {
+                Button("Revisar atualização") { reviewingUpgrade = true }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("project-upgrade-review")
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func projectIntro(_ project: ChatHistoryStore.Project) -> some View {

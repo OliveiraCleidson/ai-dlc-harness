@@ -95,6 +95,16 @@ The suite also offers `--workflow-real` and `--codex-real`. See the [agent conne
 
 Use `python3 scripts/check.py --all` for the full fixture regression. For a future pre-commit hook, use the Git index for file-based checks and `--staged --explain` to preview suite selection. For pre-push, pass the target branch with `--base` and select the headless layers. The selector runs tests against the working tree, so validate from a clean checkout when the pushed commit differs from local edits.
 
+## Project format and upgrades
+
+The app build and the project's on-disk format have independent versions. The helper reports its build and supported write format through `aidlc version`. A new project writes `.aidlc-interface/project.json`. The existing `resources.json` tracks the installed rules and skills by digest.
+
+Use `aidlc project inspect-upgrade <path>` to inspect a project without writing to it. The macOS app shows the same preview. A known upgrade is applied through `project apply-upgrade` using the confirmed fingerprint and operation ID. Keep released migrations in order and add a new entry to the [catalog](internal/projectupgrade/policy.go) whenever a format change requires one. Update the changelog and test a historical fixture for each added migration.
+
+Upgrades store receipts in the local workflow database. A receipt points to the backup outside the checkout, which contains a SQLite snapshot when a database existed and copies of files that the upgrade replaces. The backup plan identifies newly created files by an empty `before` digest. To test restoration, start from a copy, restore the backed-up files and database together, and remove only the files introduced by the recorded upgrade after checking their digests. Verify the restored copy with the matching build. If the project has changed since the upgrade, protect those edits in a separate copy before restoring.
+
+When the Harness detects an edited bundled skill, the preview can preserve a copy under `.aidlc-interface/custom-skills` before restoring the official resource. The copy remains available for reference. The optional `update-project` skill reviews an isolated copy and returns a diagnosis. The approved preview controls all writes.
+
 ## Verify architectural fitness
 
 Use the affected checks for pull requests and a direct case when investigating a failure. Each run writes synthetic results, durations, and reproduction commands under `.build/fitness/`.

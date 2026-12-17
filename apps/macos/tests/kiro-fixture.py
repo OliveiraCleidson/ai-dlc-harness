@@ -118,7 +118,7 @@ for line in sys.stdin:
                 if import_review:
                     prompt = request["params"]["prompt"][0]["text"]
                     assert "AI DLC/planning/" not in str(project)
-                    if prompt.startswith("Retome a fase Construction"):
+                    if prompt.startswith(("Retome a fase Construction", "Confira o andamento atual")):
                         assert "Build and Test" in state.read_text()
                         stream("Construction importada retomada.")
                     else:

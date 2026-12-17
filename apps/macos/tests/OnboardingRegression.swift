@@ -48,7 +48,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     if let preferences = UserDefaults(suiteName: bundleID) {
         preferences.set(false, forKey: "setup.completed")
         preferences.removeObject(forKey: "setup.preferredAgent")
-        if ["workflow-fixture", "workflow-real", "workspace-shell", "workspace-restore", "import-project"].contains(codexMode ?? "") {
+        if ["workflow-fixture", "workflow-real", "workspace-shell", "workspace-restore", "import-project", "project-upgrade"].contains(codexMode ?? "") {
             preferences.set("kiro", forKey: "setup.preferredAgent")
         }
         preferences.removeObject(forKey: "projects.selectedID")
@@ -72,8 +72,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     let workspaceShell = codexMode == "workspace-shell"
     let workspaceRestore = codexMode == "workspace-restore"
     let importProject = codexMode == "import-project"
+    let upgradeProject = codexMode == "project-upgrade"
     let importFixture = probe.appendingPathComponent("AI DLC existente", isDirectory: true)
-    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || workspaceRestore || importProject
+    let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || workspaceRestore ||
+        importProject || upgradeProject
     let unavailableProjectRoot = projectRoot
     if !workflow { try Data().write(to: unavailableProjectRoot) }
     func sqlite(_ command: String) throws -> String {
@@ -272,6 +274,54 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("seletor nativo de pasta") { hasSheet() ? true : nil }
         try press("Selecionar pasta", didAct: { !hasSheet() || locate("project-import-folder") != nil })
     }
+    if upgradeProject {
+        let docs = second.appendingPathComponent("aidlc-docs/inception/requirements", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        try """
+            # AI-DLC State Tracking
+
+            ## Current Status
+            - **Lifecycle Phase**: INCEPTION
+            - **Current Stage**: Requirements Analysis - Formal Review
+            - **Status**: Review required
+            """.write(to: second.appendingPathComponent("aidlc-docs/aidlc-state.md"), atomically: true, encoding: .utf8)
+        try "# Visão".write(to: second.appendingPathComponent("vision.md"), atomically: true, encoding: .utf8)
+        try "# Ambiente".write(to: second.appendingPathComponent("tech-env.md"), atomically: true, encoding: .utf8)
+        try "# Requisitos históricos".write(to: docs.appendingPathComponent("requirements.md"), atomically: true, encoding: .utf8)
+        let answers = docs.appendingPathComponent("requirement-verification-questions.md")
+        try "# Perguntas\n\n## Question 1\nQual público?\n\nA) Interno\nB) Externo\n\n[Answer]: A\n"
+            .write(to: answers, atomically: true, encoding: .utf8)
+        let originalAnswers = try Data(contentsOf: answers)
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS/aidlc-cli")
+        helper.arguments = ["project", "prepare", second.path]
+        helper.standardOutput = FileHandle.nullDevice
+        try helper.run()
+        helper.waitUntilExit()
+        guard helper.terminationStatus == 0 else { throw RegressionFailure(message: "A preparação da fixture falhou.") }
+        try chooseExistingFolder()
+        try press("project-import-open", didAct: { locate("project-upgrade-review") != nil })
+        try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
+        try press("Fechar", didAct: { locate("project-upgrade-apply") == nil })
+        let manifest = second.appendingPathComponent(".aidlc-interface/project.json")
+        guard !FileManager.default.fileExists(atPath: manifest.path) else {
+            throw RegressionFailure(message: "Fechar a prévia já publicou o manifesto.")
+        }
+        try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
+        try press("project-upgrade-apply", didAct: { FileManager.default.fileExists(atPath: manifest.path) })
+        _ = try wait("revisão histórica após atualizar") { locate("Abrir requisitos") }
+        let previous = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([previous]))
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("revisão histórica após relançar") { locate("Abrir requisitos") }
+        guard try Data(contentsOf: answers) == originalAnswers else {
+            throw RegressionFailure(message: "A atualização alterou as respostas históricas.")
+        }
+        print("Versionamento: prévia cancelável, migração, respostas preservadas e revisão reaberta.")
+        return
+    }
     if importProject {
         let folder = importFixture
         let docs = folder.appendingPathComponent("aidlc-docs", isDirectory: true)
@@ -355,6 +405,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             (attribute(branchField, kAXValueAttribute) as? String) == confirmedBranch ? true : nil
         }
         try press("Importar e adaptar")
+        try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
+        try press("project-upgrade-apply", didAct: { locate("Abrir plano da unidade") != nil })
         _ = try wait("projeto adotado na etapa histórica") {
             locate("project-import-folder") == nil ? locate(historicalStage) : nil
         }
@@ -431,30 +483,24 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             .replacingOccurrences(of: "Plano da U3 aguardando aprovação", with: "Awaiting approval")
         try ambiguousState.write(to: source, atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
-        _ = try wait("estado ambíguo oferece caminho de recuperação") { locate("construction-review-state") }
-        try press("Autorizar sessão de Construction")
-        _ = try wait("conversa autorizada para esclarecer a revisão") { locate("chat-composer") }
-        _ = try wait("sessão pronta para receber orientação") { locate("Conversa pronta") }
-        let submittedTurns = """
-            SELECT count(*) FROM chats, json_each(CAST(transcript AS TEXT), '$.messages') AS message
-            WHERE json_extract(message.value, '$.role') = 'user';
-            """
-        guard try sqlite(submittedTurns) == "0", locate("Aprovar plano e continuar") == nil else {
-            throw RegressionFailure(message: "O estado ambíguo enviou uma mensagem ou habilitou a aprovação.")
+        let driftMessage = "O arquivo de andamento diverge do ponto confirmado pelo Harness. Confira as alterações antes de continuar."
+        _ = try wait("a edição externa pede reconciliação") { locate(driftMessage) }
+        guard locate("Autorizar sessão de Construction") == nil, locate("Aprovar plano e continuar") == nil else {
+            throw RegressionFailure(message: "Uma edição externa liberou uma ação de Construction.")
         }
         let ambiguousPID = app.processIdentifier
         app.forceTerminate()
         app = try launch(onboarding: false, excluding: existing.union([ambiguousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("estado ambíguo continua recuperável ao relançar") { locate("construction-review-state") }
-        _ = try wait("sessão autorizada reabre para instrução explícita") { locate("Conversa pronta") }
-        guard locate("chat-composer") != nil, try sqlite(submittedTurns) == "0" else {
-            throw RegressionFailure(message: "A retomada perdeu a conversa ou iniciou um turno automático.")
+        _ = try wait("a divergência continua visível após relançar") { locate(driftMessage) }
+        guard locate("Autorizar sessão de Construction") == nil else {
+            throw RegressionFailure(message: "Reabrir o projeto autorizou Construction sem reconciliar o estado.")
         }
         try oldState.write(to: source, atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
         _ = try wait("revisão aparece quando o estado identifica o plano") { locate("Revisar plano de geração de código") }
+        try press("Autorizar sessão de Construction", didAct: { locate("Autorizar sessão de Construction") == nil })
         guard let approve = locate("Aprovar plano e continuar"),
               attribute(approve, kAXEnabledAttribute) as? Bool == false else {
             throw RegressionFailure(message: "A aprovação da unidade ficou disponível antes de abrir o plano.")
@@ -579,13 +625,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard approvedPlans.count == 2, Set(approvedPlans).count == 2 else {
             throw RegressionFailure(message: "O agente não recebeu duas revisões distintas.")
         }
-        let runningState = try String(contentsOf: source, encoding: .utf8)
-        try (runningState + "\n### Operations Phase\n- [x] Operations\n").write(to: source, atomically: true, encoding: .utf8)
-        try press("Atualizar andamento")
-        try press("Encerrar com artefatos")
-        try runningState.write(to: source, atomically: true, encoding: .utf8)
-        try press("Reabrir fluxo")
-        try press("Autorizar sessão de Construction")
+        try press("Retomar etapa", didAct: { locate("Construction importada retomada.") != nil })
         _ = try wait("Construction em andamento retoma sem revisão pendente") { locate("Construction importada retomada.") }
         print("Importação macOS: branch, retomada, revisão do plano, reação à queda, nova revisão e continuação sem gate.")
         return

@@ -18,7 +18,7 @@ MAC_TESTS = "apps/macos/tests/"
 APP = "apps/macos/AIDLC/"
 SWIFT = ("policies", "transcript", "documents", "storage", "conversation", "presentation-core")
 GUI = ("onboarding", "codex-fixture", "workflow-fixture", "agent-context",
-       "workspace-shell", "workspace-restore", "import-project")
+       "workspace-shell", "workspace-restore", "import-project", "project-upgrade")
 PRESENTATION_GUI = (
     "rendering", "rendering:markdown", "rendering:question", "rendering:artifact", "rendering:composer", "rendering:toolApp",
     "interaction", "interaction:composer", "interaction:question", "interaction:toolApp", "visual", "visual:question",
@@ -164,6 +164,9 @@ RULES = (
     (("internal/workflow/*", "internal/harness/*"), CLI + BUILD +
      checks("gui", "workflow-fixture", "workspace-shell", "agent-context", "import-project")),
     (("internal/projectimport/*",), checks("cli", "import") + BUILD + checks("gui", "import-project")),
+    (("internal/projectupgrade/*", "internal/projectlock/*", "internal/harness/upgrade.go", "internal/workflow/project_format.go",
+      "internal/agents/upgrade.go", "internal/agents/update-project/*", APP + "Projects/ProjectImport.swift",
+      APP + "Workspace/ProjectWorkspace*.swift"), checks("contracts", "project") + checks("gui", "project-upgrade")),
     (("internal/voice/*",), BUILD + checks("gui", "onboarding")),
     (("internal/agents/*",), BUILD),
     (("internal/agents/discovery.go",), checks("gui", "onboarding", "agent-context")),

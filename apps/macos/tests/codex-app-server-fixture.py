@@ -21,6 +21,7 @@ artifact_stage = os.environ.get("AIDLC_PLANNING_ARTIFACTS")
 portable_workflow = os.environ.get("AIDLC_TEST_PORTABLE_WORKFLOW") == "1"
 artifact_review = False
 import_review = False
+upgrade_review = False
 plan_review = False
 pending_question_turn = None
 question_count = 0
@@ -124,9 +125,10 @@ for line in sys.stdin:
         artifact_review = params.get("sandbox") == "read-only" and not (workspace / ".aidlc-interface/resources.json").exists()
         import_review = artifact_review and (workspace / "aidlc-state.md").is_file()
         plan_review = artifact_review and (workspace / "plano-atual.md").is_file()
+        upgrade_review = artifact_review and (workspace / "skill-local.md").is_file()
         if artifact_review:
             assert params["approvalPolicy"] == "never"
-            if not import_review and not plan_review:
+            if not import_review and not plan_review and not upgrade_review:
                 assert (workspace / "aidlc-docs/inception/application-design/visual-review.json").is_file()
             assert not (workspace / "code").exists()
         (probe / "codex-workspace").write_text(str(workspace))
@@ -208,6 +210,10 @@ for line in sys.stdin:
                 text(turn, "final", "final_answer", json.dumps(summary))
             else:
                 text(turn, "final", "final_answer", "A revisão atual trata a unidade de pedidos.")
+        elif upgrade_review:
+            assert "Review a project upgrade" in prompt and "skill-local.md" in prompt
+            assert "Padrões internos da fixture" in (workspace / "skill-local.md").read_text()
+            text(turn, "final", "final_answer", "Preserve os padrões internos da skill local.")
         elif import_review:
             assert "Adotar um projeto AI-DLC" in prompt
             summary = {"stateSource": "aidlc-state.md", "observations": [

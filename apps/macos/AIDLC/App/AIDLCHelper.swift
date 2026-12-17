@@ -41,7 +41,7 @@ enum AIDLCHelper {
     static func projectRequest<Value: Decodable>(_ type: Value.Type, _ command: String, workspace: String,
                                                   _ parameters: [String] = [], payload: Data? = nil) async throws -> Value {
         let cancellable = ["render-diagram", "review-inception", "inspect-import", "analyze-import",
-                           "review-construction-plan", "search-files", "preview"].contains(command)
+                           "review-construction-plan", "search-files", "preview", "inspect-upgrade", "analyze-upgrade"].contains(command)
         return try await request(type, arguments: ["project", command, workspace] + parameters, payload: payload, cancellable: cancellable)
     }
 

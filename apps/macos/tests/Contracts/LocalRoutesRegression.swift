@@ -212,9 +212,43 @@ enum LocalRoutesRegression {
         _ = try ProjectWorkspaceService.load(path: durable.path, operation: .initialize)
         try await preparationJourney(durable)
         try await projectImport(root)
+        try await projectUpgrade(root)
         try await workflowQuestions(root)
         try await inceptionReview(root)
         try await constructionReview(root)
+    }
+
+    static func projectUpgrade(_ root: URL) async throws {
+        let workspace = try folder("Projeto anterior à jornada durável", under: root)
+        try seedState("- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Requirements Analysis - Formal Review\n- **Status**: Review required\n",
+                      workspace: workspace)
+        try FileManager.default.removeItem(at: workspace.appendingPathComponent(".aidlc-interface/project.json"))
+        try write("# Requisitos anteriores\n", at: WorkflowDecision.requirementsPath, under: workspace)
+        let plan = try await AIDLCHelper.projectRequest(ProjectUpgrade.self, "inspect-upgrade", workspace: workspace.path)
+        try require(plan.kind == .format && plan.steps.count == 1 && plan.state.phase == "inception",
+                    "The upgrade should preserve the original requirements stage")
+        guard let request = plan.request(createBranch: false) else { throw Failure("missing typed upgrade request") }
+        try write("# Requisitos da revisão atual\n", at: WorkflowDecision.requirementsPath, under: workspace)
+        try await expectRefused("stale upgrade preview") {
+            _ = try await AIDLCHelper.projectRequest(ProjectUpgrade.Receipt.self, "apply-upgrade", workspace: workspace.path,
+                                                     payload: JSONEncoder().encode(request))
+        }
+        let current = try await AIDLCHelper.projectRequest(ProjectUpgrade.self, "inspect-upgrade", workspace: workspace.path)
+        guard let confirmed = current.request(createBranch: false) else { throw Failure("missing refreshed upgrade") }
+        let receipt = try await AIDLCHelper.projectRequest(ProjectUpgrade.Receipt.self, "apply-upgrade", workspace: workspace.path,
+                                                          payload: JSONEncoder().encode(confirmed))
+        let status = try await AIDLCHelper.projectRequest(ProjectProgress.self, "status", workspace: workspace.path)
+        try require(receipt.to == plan.targetFormat && status.journey?.step == "inception" &&
+                    status.decision?.kind == "review" && status.stage == plan.state.stage,
+                    "The completed upgrade must reopen at the same review")
+        let skill = ".aidlc-interface/skills/tech-env/SKILL.md"
+        let original = "# Padrões internos da fixture\n"
+        try write(original, at: skill, under: workspace)
+        let report = try await AIDLCHelper.projectRequest(ProjectUpgrade.Analysis.self, "analyze-upgrade",
+                                                          workspace: workspace.path)
+        let unchanged = try read(skill, under: workspace)
+        try require(report.report.contains("padrões internos") && unchanged == original,
+                    "Assisted diagnosis should read the isolated copy and preserve the original")
     }
 
     static func preparationJourney(_ workspace: URL) async throws {

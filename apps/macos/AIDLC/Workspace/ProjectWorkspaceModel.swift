@@ -164,6 +164,10 @@ final class ProjectWorkspaceModel: ObservableObject {
         var projects: [ChatHistoryStore.Project] = []
         var projectsLoaded = false
         var progress: [UUID: ProjectProgress] = [:]
+        var upgrades: [UUID: ProjectUpgrade] = [:]
+        var upgradeBusy: Set<UUID> = []
+        var upgradeMessages: [UUID: String] = [:]
+        var upgradeReports: [UUID: String] = [:]
         var loading: Set<UUID> = []
         var errors: [UUID: String] = [:]
         var documentRevisions: [UUID: Int] = [:]
@@ -365,6 +369,9 @@ final class ProjectWorkspaceModel: ObservableObject {
         let scope = WorkspaceTabs.Scope.project(id)
         for tab in tabs.tabs(in: scope) where tab.id != .main { tabs.close(tab.id, in: scope) }
         state.progress.removeValue(forKey: id)
+        state.upgrades.removeValue(forKey: id)
+        state.upgradeReports.removeValue(forKey: id)
+        state.upgradeMessages.removeValue(forKey: id)
         state.errors.removeValue(forKey: id)
         state.documentRevisions.removeValue(forKey: id)
         decisions.removeValue(forKey: id)
@@ -742,7 +749,7 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     func openInspectedProject() {
         guard let flow = importFlow, flow.operation == nil,
-              let preview = flow.preview, preview.kind == .plain || preview.kind == .compatible else { return }
+              let preview = flow.preview, preview.kind == .plain || preview.kind == .compatible || preview.kind == .reviewUpdate else { return }
         importFlow?.operation = .inspect
         importTask = Task {
             do {
@@ -857,6 +864,58 @@ final class ProjectWorkspaceModel: ObservableObject {
         }
     }
 
+    func inspectUpgrade(_ project: ChatHistoryStore.Project, preserving skill: String? = nil) async {
+        guard state.upgradeBusy.insert(project.id).inserted else { return }
+        defer { state.upgradeBusy.remove(project.id) }
+        do {
+            let plan = try await AIDLCHelper.projectRequest(ProjectUpgrade.self, "inspect-upgrade", workspace: project.path,
+                                                           skill.map { [$0] } ?? [])
+            guard projects.contains(where: { $0.id == project.id }) else { return }
+            state.upgrades[project.id] = plan.needsAttention ? plan : nil
+            state.upgradeMessages[project.id] = nil
+            if !plan.needsAttention { await refresh(project, repeatIfLoading: true) }
+        } catch {
+            state.upgradeMessages[project.id] = error.localizedDescription
+        }
+    }
+
+    func analyzeUpgrade(_ project: ChatHistoryStore.Project) async {
+        guard state.upgrades[project.id]?.kind == .review, state.upgradeBusy.insert(project.id).inserted else { return }
+        defer { state.upgradeBusy.remove(project.id) }
+        do {
+            let analysis = try await AIDLCHelper.projectRequest(ProjectUpgrade.Analysis.self, "analyze-upgrade", workspace: project.path)
+            guard projects.contains(where: { $0.id == project.id }) else { return }
+            state.upgradeReports[project.id] = analysis.report
+            state.upgradeMessages[project.id] = nil
+        } catch {
+            state.upgradeMessages[project.id] = error.localizedDescription
+        }
+    }
+
+    func applyUpgrade(_ request: ProjectUpgrade.Request, project: ChatHistoryStore.Project) async {
+        guard let plan = state.upgrades[project.id], plan.canApply, plan.fingerprint == request.fingerprint,
+              state.upgradeBusy.insert(project.id).inserted else { return }
+        defer { state.upgradeBusy.remove(project.id) }
+        do {
+            _ = try await AIDLCHelper.projectRequest(ProjectUpgrade.Receipt.self, "apply-upgrade", workspace: project.path,
+                                                     payload: JSONEncoder().encode(request))
+            guard projects.contains(where: { $0.id == project.id }) else { return }
+            state.upgradeMessages[project.id] = nil
+            state.upgradeReports[project.id] = nil
+            let profile: ProjectProfile = plan.state.phase == "preparation" ? .preparation : .execution
+            let historyKey = "project:\(project.id.uuidString):journey"
+            do { try repository.promoteProjectConversation(project.id, profile: profile.rawValue, to: historyKey) }
+            catch { conversationHistoryError = error.localizedDescription }
+            await refresh(project, repeatIfLoading: true)
+        } catch {
+            if let updated = try? await AIDLCHelper.projectRequest(ProjectUpgrade.self, "inspect-upgrade", workspace: project.path),
+               projects.contains(where: { $0.id == project.id }) {
+                state.upgrades[project.id] = updated.needsAttention ? updated : nil
+            }
+            state.upgradeMessages[project.id] = error.localizedDescription
+        }
+    }
+
     func refresh(_ project: ChatHistoryStore.Project, prepare: Bool = false, repeatIfLoading: Bool = false) async {
         guard projects.contains(where: { $0.id == project.id }), state.movingProjectID != project.id else { return }
         guard state.loading.insert(project.id).inserted else {
@@ -871,6 +930,17 @@ final class ProjectWorkspaceModel: ObservableObject {
             let observedTurn = session.completedTurn?.id
             let previousSkills = state.progress[project.id]?.visualSkillsAvailable == true
             do {
+                if !legacyEntry {
+                    let plan = try await AIDLCHelper.projectRequest(ProjectUpgrade.self, "inspect-upgrade", workspace: path)
+                    guard !Task.isCancelled, projects.contains(where: { $0.id == project.id }) else { break }
+                    state.upgrades[project.id] = plan.needsAttention ? plan : nil
+                    if plan.needsAttention {
+                        state.progress[project.id] = nil
+                        state.errors[project.id] = nil
+                        if state.selection.projectID == project.id { reconcileConnection() }
+                        break
+                    }
+                }
                 let loaded = try await Task.detached(priority: .utility) {
                     try ProjectWorkspaceService.load(path: path, operation: preparing ? .prepare : .status)
                 }.value
@@ -1034,7 +1104,8 @@ final class ProjectWorkspaceModel: ObservableObject {
             let validated = chatContextConfirmed && state.errors[project.id] == nil
             let alreadyConnected = conversation.status == .ready || conversation.status == .waiting
             let allowed = ready && compatible && installed && item?.journey?.issue == nil && (validated || alreadyConnected)
-            let reason = if let issue = item?.journey?.issue { issue }
+            let reason = if state.upgrades[project.id] != nil { "Confira a atualização deste projeto para continuar." }
+                else if let issue = item?.journey?.issue { issue }
                 else if !validated && state.errors[project.id] != nil { "Não foi possível verificar o andamento do projeto." }
                 else if !installed { "\(target.agent.name) está indisponível." }
                 else if !chatContextConfirmed || item == nil { "Verificando o andamento do projeto…" }

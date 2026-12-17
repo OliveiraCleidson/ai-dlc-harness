@@ -4,6 +4,8 @@
 
 ### Added
 
+- Per-project format detection, an upgrade preview, and recoverable local migrations that preserve AI-DLC decisions and restore the active stage.
+- Assisted review for customized skills, with an option to preserve a local copy before updating bundled resources.
 - A durable AI-DLC journey that keeps preparation, requirement questions, and later approvals in one project conversation.
 - Revision-bound confirmation of the project vision and technical environment before Inception begins.
 - A recoverable project journal for publishing workflow artifacts and handoff documents, with receipts for saved answers and human decisions.

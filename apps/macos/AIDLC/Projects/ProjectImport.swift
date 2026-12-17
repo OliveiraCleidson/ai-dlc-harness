@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ProjectImport {
     struct Preview: Decodable, Sendable {
-        enum Kind: String, Decodable, Sendable { case plain, compatible, adopt, ambiguous }
+        enum Kind: String, Decodable, Sendable { case plain, compatible, adopt, ambiguous, reviewUpdate = "review-update" }
 
         struct Progress: Decodable, Sendable {
             let phase: String
@@ -190,7 +190,7 @@ struct ProjectImportSheet: View {
                         Button("Importar e adaptar", action: apply)
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.borderedProminent).disabled(!flow.canApply)
-                    } else if let kind = flow.preview?.kind, kind == .plain || kind == .compatible {
+                    } else if let kind = flow.preview?.kind, kind == .plain || kind == .compatible || kind == .reviewUpdate {
                         Button(kind == .plain ? "Abrir pasta" : "Abrir projeto", action: openProject)
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.borderedProminent)
@@ -219,6 +219,7 @@ struct ProjectImportSheet: View {
         case .compatible: "Projeto compatível com o AI-DLC"
         case .adopt: "Projeto AI-DLC encontrado"
         case .ambiguous: "Projeto AI-DLC precisa de revisão"
+        case .reviewUpdate: "Compatibilidade do projeto"
         }
     }
 
@@ -329,5 +330,136 @@ struct ProjectImportSheet: View {
         }
         .textSelection(.enabled)
         .accessibilityIdentifier("project-import-analysis")
+    }
+}
+
+struct ProjectUpgrade: Decodable, Sendable {
+    enum Kind: String, Decodable, Sendable { case plain, compatible, resources, format, review, future, recovery }
+
+    struct Step: Decodable, Sendable, Identifiable {
+        let id: String
+        let description: String
+    }
+
+    struct Request: Codable, Sendable {
+        let id: String
+        let fingerprint: String
+        let strategy: String
+        let branch: String?
+        var preserveSkill: String?
+    }
+
+    struct Receipt: Decodable, Sendable { let to: Int }
+    struct Analysis: Decodable, Sendable { let report: String }
+
+    let kind: Kind
+    let format: Int
+    let targetFormat: Int
+    let state: ProjectImport.Preview.Progress
+    let steps: [Step]
+    let changes: [ProjectImport.Preview.Change]
+    let git: ProjectImport.Preview.Git?
+    let issue: String?
+    let fingerprint: String?
+    let recovery: Request?
+    let preserveSkill: String?
+    let conflictSkill: String?
+
+    var needsAttention: Bool { kind != .plain && kind != .compatible }
+    var canApply: Bool {
+        if recovery != nil { return true }
+        return (kind == .format || kind == .resources) && fingerprint != nil &&
+            git?.busy != true && git?.conflicts?.isEmpty != false
+    }
+
+    func request(createBranch: Bool) -> Request? {
+        if var recovery {
+            recovery.preserveSkill = nil
+            return recovery
+        }
+        guard canApply, let fingerprint else { return nil }
+        let branch = createBranch ? git?.suggested : nil
+        return Request(id: UUID().uuidString, fingerprint: fingerprint,
+                       strategy: branch != nil ? "branch" : git == nil ? "local" : "current",
+                       branch: branch, preserveSkill: preserveSkill)
+    }
+}
+
+struct ProjectUpgradeSheet: View {
+    let plan: ProjectUpgrade
+    let busy: Bool
+    let status: String?
+    let analysis: String?
+    let canAnalyze: Bool
+    let onPreserveSkill: (String) -> Void
+    let onAnalyze: () -> Void
+    let onRefresh: () -> Void
+    let onApply: (ProjectUpgrade.Request) -> Void
+    let onClose: () -> Void
+
+    @State private var createBranch = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Revisar atualização").font(AppTypography.sectionTitle).accessibilityAddTraits(.isHeader)
+                if plan.format > 0 && plan.format != plan.targetFormat {
+                    Text("Formato \(plan.format) → \(plan.targetFormat)").foregroundStyle(.secondary)
+                }
+                if let stage = plan.state.stage {
+                    Text("\(plan.state.phase.capitalized) · \(stage)").foregroundStyle(.secondary)
+                }
+            }
+            .padding(20)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let issue = plan.issue { Text(issue).textSelection(.enabled) }
+                    if plan.canApply {
+                        Text("A atualização preserva a conversa, os documentos e as decisões registradas.")
+                        ForEach(plan.steps) { step in Text(step.description) }
+                        if !plan.changes.isEmpty {
+                            DisclosureGroup("Arquivos previstos (\(plan.changes.count))") {
+                                ForEach(plan.changes) { file in Text(file.path).textSelection(.enabled) }
+                            }
+                        }
+                        if let branch = plan.git?.suggested, plan.recovery == nil {
+                            Toggle("Criar branch \(branch)", isOn: $createBranch)
+                        }
+                    }
+                    if let skill = plan.conflictSkill {
+                        Text("A cópia personalizada ficará em .aidlc-interface/custom-skills para consulta.")
+                            .foregroundStyle(.secondary)
+                        Button("Revisar cópia da skill") { onPreserveSkill(skill) }
+                    }
+                    if canAnalyze && plan.kind == .review {
+                        Button("Analisar com Codex", action: onAnalyze)
+                    }
+                    if let analysis { Text(analysis).textSelection(.enabled) }
+                    if busy { ProgressView("Preparando atualização…") }
+                    if let status { Text(status).textSelection(.enabled) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .disabled(busy)
+            }
+            .frame(minHeight: 140, maxHeight: 420)
+            Divider()
+            HStack {
+                Button("Fechar", action: onClose).keyboardShortcut(.cancelAction).disabled(busy)
+                Spacer()
+                Button("Conferir novamente", action: onRefresh).disabled(busy)
+                if let request = plan.request(createBranch: createBranch) {
+                    Button(plan.recovery == nil ? "Atualizar projeto" : "Retomar atualização") { onApply(request) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("project-upgrade-apply")
+                        .disabled(busy)
+                }
+            }
+            .padding(16)
+        }
+        .font(AppTypography.body)
+        .frame(width: 510)
+        .interactiveDismissDisabled(busy)
     }
 }
