@@ -987,7 +987,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Revisar respostas")
         try press("Enviar respostas")
         try press("Aprovar e continuar")
-        try press("Retomar etapa")
+        try press("Retomar etapa", didAct: { locate("Abrir protótipo") != nil || locate("Trabalhando") != nil })
         _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
         try press("Conferência dos artefatos")
         try press("Conferir artefatos")
@@ -1506,6 +1506,14 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                   CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
             return (value as! AXUIElement)
         }
+        func focusProjectWindow(_ window: AXUIElement) throws {
+            _ = app.activate()
+            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = try wait("foco transferido à janela de perguntas selecionada") {
+                focusedProjectWindow().flatMap { CFEqual($0, window) ? $0 : nil }
+            }
+        }
         let firstWindow = try wait("janela original das perguntas") { focusedProjectWindow() }
         pressKey(45, modifiers: .maskCommand)
         let secondWindow = try wait("segunda janela das perguntas") {
@@ -1524,7 +1532,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 WHERE workflow_drafts.id LIKE 'questions:%' AND json_extract(value, '$.id')='1';
                 """)) == "B" ? true : nil
         }
-        pressKey(50, modifiers: .maskCommand)
+        try focusProjectWindow(firstWindow)
         _ = try wait("formulário atualizado ao retornar à janela original") {
             guard let window = focusedProjectWindow(), CFEqual(window, firstWindow),
                   find("Pergunta 2 de 2", in: window) != nil else { return nil as AXUIElement? }
@@ -1539,7 +1547,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         try press("project-document-\(questionPath)")
         _ = try wait("primeira janela em um documento") { find("project-document-preview", in: firstWindow) }
-        pressKey(50, modifiers: .maskCommand)
+        try focusProjectWindow(secondWindow)
         let original = try wait("escolha original na segunda janela") {
             guard let window = focusedProjectWindow(), CFEqual(window, secondWindow) else { return nil as AXUIElement? }
             return find("workflow-option-A", in: window)
