@@ -55,6 +55,12 @@ type Journey struct {
 	PreparationConfirmed string `json:"preparationConfirmed,omitempty"`
 	AnswerDelivery       string `json:"answerDelivery,omitempty"`
 	Issue                string `json:"issue,omitempty"`
+	// ReconcileRevision is set when the state file diverges from the checkpoint
+	// and the person may review and accept it.
+	ReconcileRevision string `json:"reconcileRevision,omitempty"`
+	ObservedPhase     string `json:"observedPhase,omitempty"`
+	ObservedStage     string `json:"observedStage,omitempty"`
+	ObservedStatus    string `json:"observedStatus,omitempty"`
 }
 
 type journeyCheckpoint struct {
@@ -155,16 +161,19 @@ func (store *Store) projectJourney(state workflow.State) (*Journey, workflow.Sta
 	}
 	if state.SourceRevision != checkpoint.StateDigest {
 		journey.Issue = "O arquivo de andamento diverge do ponto confirmado pelo Harness. Confira as alterações antes de continuar."
+		journey.ReconcileRevision = reconcileRevision(checkpoint, state)
+		journey.ObservedPhase, journey.ObservedStage, journey.ObservedStatus = state.Phase, state.Stage, state.Status
 	}
 	if len(pending) > 0 {
 		journey.Issue = "Uma publicação do AI-DLC ainda aguarda recuperação. Atualize o andamento para continuar."
+		journey.ReconcileRevision, journey.ObservedPhase, journey.ObservedStage, journey.ObservedStatus = "", "", "", ""
 	}
 	if journey.Issue != "" {
 		if checkpoint.Phase != "" {
 			state.Phase, state.Stage, state.Status = checkpoint.Phase, checkpoint.Stage, checkpoint.Status
 			state.PhaseOutcomes = nil
 		}
-		state.Gate, state.GateRevision, state.QuestionRecoveryRevision = "", "", ""
+		state.Gate, state.GateRevision, state.QuestionRecoveryRevision, state.GateRecoveryRevision = "", "", "", ""
 		return journey, state, err
 	}
 	if journey.Step == journeyFirstQuestions && state.Phase == "preparation" {
@@ -410,7 +419,7 @@ func (store *Store) ConfirmConstructionProgress(intent *Intent) error {
 	// satisfied. The receipt then stays pending and visible to the person.
 	var confirmed *Intent
 	var pending error
-	if intent != nil {
+	if intent != nil && !preparing(intent) {
 		if pending = confirmTurnReceipt(state, *intent); pending == nil {
 			confirmed = intent
 		}
@@ -426,4 +435,70 @@ func fileDigest(data []byte) string {
 		return ""
 	}
 	return revisionOf(data)
+}
+
+// acceptProgress moves the checkpoint to the current state file after the
+// person reviewed the divergence. Files stay as they are.
+func (store *Store) acceptProgress(ctx context.Context, decision Decision) error {
+	payload, err := json.Marshal(decision)
+	if err != nil {
+		return err
+	}
+	var previous string
+	err = store.db.QueryRowContext(ctx, "SELECT payload FROM decisions WHERE id=?", decision.ID).Scan(&previous)
+	if err == nil {
+		if previous != string(payload) {
+			return errors.New("o pedido já foi utilizado para outra decisão")
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	step, checkpoint, pending, err := store.journey()
+	if err != nil {
+		return err
+	}
+	if step == "" {
+		return errors.New("o projeto não tem um ponto confirmado pelo Harness")
+	}
+	if len(pending) > 0 {
+		return errors.New("uma publicação do AI-DLC ainda aguarda recuperação. Atualize o andamento antes de aceitar")
+	}
+	state, err := workflow.InspectState(store.root)
+	if err != nil {
+		return err
+	}
+	revision := reconcileRevision(checkpoint, state)
+	if revision == "" || decision.Revision != revision {
+		return errors.New("o andamento mudou. Confira as alterações atuais antes de aceitar")
+	}
+	var mode string
+	err = store.db.QueryRowContext(ctx, "SELECT mode FROM lifecycle WHERE singleton=1").Scan(&mode)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := planAcceptProgress(step, checkpoint, state, mode == "authorized"); err != nil {
+		return err
+	}
+	snapshot, err := json.Marshal(checkpoint.withState(state))
+	if err != nil {
+		return err
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "UPDATE journey SET checkpoint=? WHERE singleton=1 AND pending IS NULL", string(snapshot))
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return errors.New("uma publicação do AI-DLC ainda aguarda recuperação. Atualize o andamento antes de aceitar")
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO decisions VALUES(?,?,?,?,?)", decision.ID, decision.Action, decision.Revision, string(payload), "accepted"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

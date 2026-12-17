@@ -52,6 +52,13 @@ func planTurn(state workflow.State, boundary *Boundary, construction bool, inten
 		}
 		return nil, nil
 	}
+	if intent != nil && intent.Operation == PrepareReviewOperation {
+		if construction != (state.Phase == "construction") || intent.ID == "" || intent.Gate != state.Gate ||
+			state.GateRecoveryRevision == "" || intent.Revision != state.GateRecoveryRevision {
+			return nil, errors.New("o documento da revisão mudou. Atualize o andamento para conferir a etapa atual")
+		}
+		return nil, nil
+	}
 	if state.Gate == "" && intent == nil {
 		return nil, nil
 	}

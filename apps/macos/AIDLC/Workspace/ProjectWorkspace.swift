@@ -685,6 +685,9 @@ struct ProjectWorkspace: View {
                                     confirmPreparation: { revision in
                     Task { await model.confirmPreparation(revision: revision, in: conversation) }
                 },
+                                    acceptProgress: { revision in
+                    Task { await model.acceptProgress(revision: revision, project: project) }
+                },
                                     start: {
                     if legacyEntry { model.startProfile() } else { model.performNextAction(in: conversation) }
                     })
@@ -1121,6 +1124,7 @@ private struct ProjectWorkflowChat: View {
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
     let openConsultation: (() -> Void)?
     let confirmPreparation: (String) -> Void
+    let acceptProgress: (String) -> Void
     let start: () -> Void
     private struct PreparationReview: Identifiable {
         let revision: String
@@ -1128,6 +1132,7 @@ private struct ProjectWorkflowChat: View {
     }
 
     @State private var preparationReview: PreparationReview?
+    @State private var progressReview: PreparationReview?
 
     private var actionTitle: String? {
         guard coordinator else { return nil }
@@ -1141,9 +1146,17 @@ private struct ProjectWorkflowChat: View {
     var body: some View {
         VStack(spacing: 0) {
             if coordinator, let issue = item.journey?.issue {
-                Label(issue, systemImage: "exclamationmark.circle")
-                    .font(AppTypography.detail)
-                    .padding(8)
+                HStack {
+                    Label(issue, systemImage: "exclamationmark.circle")
+                        .font(AppTypography.detail)
+                    Spacer()
+                    if let revision = item.journey?.reconcileRevision {
+                        Button("Conferir e aceitar o andamento atual") { progressReview = PreparationReview(revision: revision) }
+                            .disabled(refreshing || conversation.status == .waiting)
+                            .accessibilityIdentifier("workflow-accept-progress")
+                    }
+                }
+                .padding(8)
             } else if coordinator, item.journey?.step == "preparation" {
                 HStack {
                     preparationArtifact("Visão", path: "vision.md", exists: item.vision)
@@ -1181,6 +1194,43 @@ private struct ProjectWorkflowChat: View {
                                   openConsultation: openConsultation,
                                   onConfigure: onConfigure)
                 .id(conversation.target)
+        }
+        .sheet(item: $progressReview) { review in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Aceitar o andamento atual?").font(AppTypography.label)
+                Text("O arquivo de estado mudou fora de um turno confirmado. Confira a diferença. Aceitar não cria aprovações nem altera arquivos.")
+                    .font(AppTypography.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Confirmado").foregroundStyle(.secondary)
+                        Text([item.title, item.stage, item.status].compactMap { $0 }.joined(separator: " · "))
+                    }
+                    GridRow {
+                        Text("Atual").foregroundStyle(.secondary)
+                        Text([item.journey?.observedPhase?.capitalized, item.journey?.observedStage, item.journey?.observedStatus]
+                            .compactMap { $0 }.joined(separator: " · "))
+                    }
+                }
+                .font(AppTypography.detail)
+                HStack {
+                    Button("Abrir estado do AI-DLC") { openArtifact(WorkspaceDocument.workflowStatePath) }
+                        .buttonStyle(.link)
+                    Spacer()
+                    Button("Agora não") { progressReview = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Aceitar andamento") {
+                        progressReview = nil
+                        acceptProgress(review.revision)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(item.journey?.reconcileRevision != review.revision || conversation.status == .waiting)
+                    .accessibilityIdentifier("confirm-accept-progress")
+                }
+            }
+            .padding(20)
+            .frame(width: 460)
         }
         .sheet(item: $preparationReview) { review in
             VStack(alignment: .leading, spacing: 14) {

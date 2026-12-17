@@ -27,6 +27,8 @@ final class WorkflowDecision: ObservableObject {
         let approvalStarted: Bool
         let questionRecoveryRevision: String?
         var unit: String? = nil
+        /// Set when the stop has no reviewable document and the agent may prepare it.
+        var reviewRecoveryRevision: String? = nil
         /// A visual design package has its own approval flow. Without one, the
         /// design documents follow the same review as any other stop.
         var isDesign: Bool { kind == "design" && visual != nil }
@@ -587,6 +589,16 @@ final class WorkflowDecision: ObservableObject {
         _ = session.send(notice, intent: intent("questions", revision: revision, operation: "answer", repeatable: false))
     }
 
+    /// Asks the agent to prepare the missing document of the current stop. It records no decision.
+    func requestReviewDocument(_ gate: Gate, in session: ConversationViewModel) {
+        guard gate.kind != WorkflowGateCatalog.questions, let revision = gate.reviewRecoveryRevision,
+              !busy, session.permissions.isEmpty, session.workflowIdentity(for: project.id) != nil else { return }
+        let document = gate.documentPath.map { " em \($0)" } ?? ""
+        let message = "Prepare o documento da revisão atual\(document), seguindo as regras do AI-DLC para esta etapa. " +
+            "Mantenha a etapa e as decisões registradas, atualize o andamento para aguardar a revisão e aguarde minha decisão."
+        _ = session.send(message, intent: intent(gate.kind, revision: revision, operation: "prepare-review", repeatable: false))
+    }
+
     func requestQuestionDocument(_ gate: Gate, in session: ConversationViewModel) {
         guard gate.kind == "questions", let document = gate.document, let revision = gate.questionRecoveryRevision,
               !busy, session.permissions.isEmpty, session.workflowIdentity(for: project.id) != nil else { return }
@@ -899,6 +911,12 @@ struct WorkflowDecisionCard: View {
                 }
             } else {
                 if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
+                if gate.revision == nil, gate.reviewRecoveryRevision != nil {
+                    Button("Pedir ao agente para preparar o documento") { decision.requestReviewDocument(gate, in: session) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSend || (gate.isConstruction && session.target?.project?.construction != true))
+                        .accessibilityIdentifier("workflow-prepare-review")
+                }
                 if let path = gate.documentPath {
                     Button(gate.kind == "review" ? "Abrir requisitos" : "Abrir documento") { openArtifact(path) }
                     if !gate.reviewPaths.isEmpty && !decision.hasViewedReview(gate) {

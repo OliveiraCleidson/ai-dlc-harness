@@ -262,8 +262,11 @@ func (working *PlanningWorkspace) publish(preparation bool, intent *Intent) erro
 				return err
 			}
 			revision := projected.GateRevision
-			if intent.Operation == PrepareQuestionsOperation {
+			switch intent.Operation {
+			case PrepareQuestionsOperation:
 				revision = projected.QuestionRecoveryRevision
+			case PrepareReviewOperation:
+				revision = projected.GateRecoveryRevision
 			}
 			if intent.Gate != projected.Gate || intent.Revision == "" || intent.Revision != revision {
 				return errors.New("a revisão mudou durante o turno. Confira a decisão atual antes de publicar")
@@ -357,7 +360,7 @@ func (working *PlanningWorkspace) publish(preparation bool, intent *Intent) erro
 		// Confirm only effects that actually satisfy the decision. A failed
 		// review stays pending and is visible through the existing receipt.
 		var confirmed *Intent
-		if intent != nil && intent.Operation != PrepareQuestionsOperation && confirmTurnReceipt(status, *intent) == nil {
+		if intent != nil && !preparing(intent) && confirmTurnReceipt(status, *intent) == nil {
 			confirmed = intent
 		}
 		checkpoint = checkpoint.withState(status)

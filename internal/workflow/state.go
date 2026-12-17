@@ -33,6 +33,7 @@ type State struct {
 	GateDocumentDigest       string            `json:"gateDocumentDigest,omitempty"`
 	GateUnit                 string            `json:"gateUnit,omitempty"`
 	QuestionRecoveryRevision string            `json:"questionRecoveryRevision,omitempty"`
+	GateRecoveryRevision     string            `json:"gateRecoveryRevision,omitempty"`
 	VisualReview             *VisualReview     `json:"visualReview,omitempty"`
 	VisualSkillsAvailable    bool              `json:"visualSkillsAvailable,omitempty"`
 	OffersStories            bool              `json:"offersStories,omitempty"`
@@ -185,6 +186,10 @@ func projectState(workspace, source string, persist bool) (State, error) {
 				}
 			}
 		}
+	}
+	if state.Gate != "" && state.Gate != "questions" && state.GateRevision == "" {
+		// A stop without a reviewable document can only ask the agent to prepare it.
+		state.GateRecoveryRevision = digest([]byte("unavailable-review\x00" + state.Gate + "\x00" + state.GateDocument + "\x00" + sourceDigest))
 	}
 	previous, err := root.Lstat(stateProjection)
 	if errors.Is(err, fs.ErrNotExist) && !state.Installed {

@@ -1,7 +1,10 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,19 +49,19 @@ func constructionState(stage, status string) string {
 		"- **Current Stage**: " + stage + "\n- **Status**: " + status + "\n"
 }
 
-// Hypothesis from the plan: a Construction turn that changes the state file and
-// then ends without end_turn (cancelled or failed) leaves the project diverging
-// from the confirmed checkpoint, with no action that leads out of it.
-func TestCancelledConstructionTurnDivergesWithoutExitCharacterization(t *testing.T) {
+// A Construction turn that changed the state file and ended without end_turn
+// leaves the project diverging. Before accept-progress, no action led out of it.
+func TestCancelledConstructionTurnOffersAcceptProgress(t *testing.T) {
 	root, store, ready := managedConstruction(t)
 	put(t, root, statePath, constructionState("Functional Design", "In progress"))
-	// The coordinator confirms progress only after end_turn. A cancelled turn skips it.
 	progress, err := Status(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if progress.Journey.Issue == "" || progress.Journey.Action != "reconcile" || progress.Boundary != nil {
-		t.Fatalf("expected divergence after the cancelled turn: %+v", progress)
+	if progress.Journey.Issue == "" || progress.Journey.Action != "reconcile" || progress.Boundary != nil ||
+		progress.Journey.ReconcileRevision == "" || progress.Journey.ObservedPhase != "construction" ||
+		progress.Journey.ObservedStage != "Functional Design" {
+		t.Fatalf("expected a reviewable divergence after the cancelled turn: %+v", progress.Journey)
 	}
 	if progress.Phase != "inception" {
 		t.Fatalf("divergence should present the confirmed checkpoint: %+v", progress.State)
@@ -75,10 +78,92 @@ func TestCancelledConstructionTurnDivergesWithoutExitCharacterization(t *testing
 			t.Fatalf("%s left the divergence", action)
 		}
 	}
-	// Only an external edit that restores the confirmed bytes clears the issue today.
-	projectFiles(t, root, "- [x] Units Generation")
-	if restored, err := Status(root); err != nil || restored.Journey.Issue != "" {
-		t.Fatalf("restoring the confirmed state did not clear the divergence: %+v %v", restored.Journey, err)
+	if _, err := Decide(t.Context(), root, Decision{"stale-accept", AcceptProgressAction, "shown-before"}); err == nil {
+		t.Fatal("accepted a divergence the person did not see")
+	}
+	before, err := os.ReadFile(filepath.Join(root, statePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept := Decision{"accept", AcceptProgressAction, progress.Journey.ReconcileRevision}
+	accepted, err := Decide(t.Context(), root, accept)
+	if err != nil || accepted.Journey.Issue != "" || accepted.Phase != "construction" || accepted.Boundary == nil ||
+		accepted.Boundary.Mode != "construction" {
+		t.Fatalf("accepting the divergence: %+v %v", accepted, err)
+	}
+	if _, err := Decide(t.Context(), root, accept); err != nil {
+		t.Fatalf("replaying the acceptance: %v", err)
+	}
+	after, err := os.ReadFile(filepath.Join(root, statePath))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("accepting changed the state file: %v", err)
+	}
+	var person string
+	if err := store.db.QueryRow(`SELECT a.requested_by FROM journey_decision_audit a JOIN decisions d ON d.id=a.decision_id
+WHERE d.kind='accept-progress' AND a.confirmed_at IS NOT NULL`).Scan(&person); err != nil || person != "person" {
+		t.Fatalf("acceptance missing from the Harness audit: %q %v", person, err)
+	}
+	if err := store.AdmitTurn(t.Context(), true, resume, "Resume"); err != nil {
+		t.Fatalf("Construction did not resume after accepting: %v", err)
+	}
+}
+
+func TestAcceptProgressRefusals(t *testing.T) {
+	t.Run("phase regression", func(t *testing.T) {
+		root, store, _ := managedConstruction(t)
+		put(t, root, statePath, constructionState("Functional Design", "In progress"))
+		if err := store.ConfirmConstructionProgress(nil); err != nil {
+			t.Fatal(err)
+		}
+		put(t, root, statePath, journeyState("Workflow Planning", "Awaiting approval"))
+		expectAcceptRefused(t, root, "fase anterior")
+	})
+	t.Run("Construction without authorization", func(t *testing.T) {
+		root, store := startJourney(t)
+		projectFiles(t, root, "- [x] Units Generation")
+		state, err := workflow.InspectState(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkpoint, _ := json.Marshal(journeyCheckpoint{}.withState(state))
+		if _, err := store.db.Exec("UPDATE journey SET step=?,checkpoint=?", journeyInception, string(checkpoint)); err != nil {
+			t.Fatal(err)
+		}
+		put(t, root, statePath, constructionState("Functional Design", "In progress"))
+		expectAcceptRefused(t, root, "sem autorização")
+	})
+	t.Run("unreadable progress", func(t *testing.T) {
+		root, _, _ := managedConstruction(t)
+		put(t, root, statePath, "# Not the state tracking file\n")
+		expectAcceptRefused(t, root, "não pode ser lido")
+	})
+	t.Run("pending publication", func(t *testing.T) {
+		root, store, _ := managedConstruction(t)
+		put(t, root, statePath, constructionState("Functional Design", "In progress"))
+		shown, err := Status(root)
+		if err != nil || shown.Journey.ReconcileRevision == "" {
+			t.Fatalf("divergence: %+v %v", shown.Journey, err)
+		}
+		pending, _ := json.Marshal(journeyPublication{Step: journeyInception, Files: map[string]journeyFile{
+			workflow.VisionPath: {Before: "changed-elsewhere", After: []byte("# Other")}}})
+		if _, err := store.db.Exec("UPDATE journey SET pending=?", pending); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Decide(t.Context(), root, Decision{"accept", AcceptProgressAction, shown.Journey.ReconcileRevision}); err == nil {
+			t.Fatal("accepted while a publication is pending")
+		}
+	})
+}
+
+func expectAcceptRefused(t *testing.T, root, reason string) {
+	t.Helper()
+	progress, err := Status(root)
+	if err != nil || progress.Journey.ReconcileRevision == "" {
+		t.Fatalf("divergence: %+v %v", progress.Journey, err)
+	}
+	_, err = Decide(t.Context(), root, Decision{"accept", AcceptProgressAction, progress.Journey.ReconcileRevision})
+	if err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("expected refusal %q, got %v", reason, err)
 	}
 }
 
@@ -137,4 +222,9 @@ func TestHistoricalTurnReceiptEncodingCharacterization(t *testing.T) {
 			t.Fatalf("accepted receipt was not recognized: %s", recorded)
 		}
 	}
+}
+
+func marshalCheckpoint(checkpoint journeyCheckpoint) (string, error) {
+	data, err := json.Marshal(checkpoint)
+	return string(data), err
 }

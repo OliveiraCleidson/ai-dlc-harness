@@ -37,6 +37,9 @@ type Progress struct {
 	GateApprovalStarted bool      `json:"gateApprovalStarted,omitempty"`
 }
 
+// AcceptProgressAction accepts a state file that diverges from the checkpoint.
+const AcceptProgressAction = "accept-progress"
+
 type Decision struct {
 	ID       string `json:"id"`
 	Action   string `json:"action"`
@@ -248,6 +251,9 @@ func (store *Store) decide(ctx context.Context, decision Decision) error {
 	}
 	if decision.Action == "start-preparation" || decision.Action == "confirm-preparation" {
 		return store.decidePreparation(ctx, decision)
+	}
+	if decision.Action == AcceptProgressAction {
+		return store.acceptProgress(ctx, decision)
 	}
 	state, err := workflow.ProjectState(store.root)
 	if err != nil {

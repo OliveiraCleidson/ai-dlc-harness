@@ -22,6 +22,10 @@ func planPreparation(step string, state workflow.State, checkpoint journeyCheckp
 }
 
 func planJourneyPublication(step string, before, after workflow.State, intent *Intent) (string, error) {
+	if intent != nil && intent.Operation == PrepareReviewOperation &&
+		(after.Phase != before.Phase || after.Stage != before.Stage || after.Gate != before.Gate) {
+		return "", errors.New("a preparação do documento precisa continuar na mesma etapa. Confira o andamento no chat")
+	}
 	if intent != nil && (intent.Operation == "answer" || intent.Operation == resumeAnswersOperation) &&
 		after.Gate == "questions" && after.GateRevision == before.GateRevision {
 		return "", errors.New("as respostas permanecem gravadas. O agente ainda não publicou a próxima revisão")
@@ -81,4 +85,36 @@ func journeyAction(progress Progress) string {
 	default:
 		return "resume"
 	}
+}
+
+var phaseOrder = map[string]int{"": 0, "preparation": 0, "inception": 1, "construction": 2, "operations": 3}
+
+// planAcceptProgress decides whether the person may accept a state file that
+// diverges from the confirmed checkpoint. It never changes files.
+func planAcceptProgress(step string, checkpoint journeyCheckpoint, state workflow.State, authorized bool) error {
+	if state.Stale || state.Phase == "unknown" {
+		return errors.New("o andamento atual não pode ser lido. Corrija aidlc-docs/aidlc-state.md antes de aceitar")
+	}
+	if step != journeyInception && state.Phase != "preparation" {
+		return errors.New("a Preparação continua pelo fluxo do aplicativo. Remova o andamento criado fora dele para continuar")
+	}
+	before, after := phaseOrder[checkpoint.Phase], phaseOrder[state.Phase]
+	if after < before {
+		return errors.New("o andamento atual volta a uma fase anterior à confirmada. Restaure o arquivo de estado para continuar")
+	}
+	if after >= phaseOrder["construction"] && before < phaseOrder["construction"] && !authorized {
+		return errors.New("o andamento atual entra em Construction sem autorização. Restaure o arquivo de estado e autorize pelo aplicativo")
+	}
+	if state.Phase == "operations" && checkpoint.Phase == "construction" && state.PhaseOutcomes["construction"] != "complete" {
+		return errors.New("o andamento atual entra em Operations antes de concluir Construction")
+	}
+	return nil
+}
+
+// reconcileRevision identifies the divergence shown to the person.
+func reconcileRevision(checkpoint journeyCheckpoint, state workflow.State) string {
+	if state.SourceRevision == checkpoint.StateDigest {
+		return ""
+	}
+	return revisionOf([]byte("accept-progress\x00" + checkpoint.StateDigest + "\x00" + state.SourceRevision))
 }

@@ -20,7 +20,14 @@ const (
 	resumeConstructionOperation = "resume-construction"
 	resumeAnswersOperation      = "resume-answers"
 	PrepareQuestionsOperation   = "prepare-questions"
+	PrepareReviewOperation      = "prepare-review"
 )
+
+// preparing reports recovery turns that ask the agent for a missing document.
+// They carry no receipt and never approve anything.
+func preparing(intent *Intent) bool {
+	return intent != nil && (intent.Operation == PrepareQuestionsOperation || intent.Operation == PrepareReviewOperation)
+}
 
 func SaveAnswers(ctx context.Context, workspace string, submission workflow.QuestionSubmission) (workflow.QuestionBatch, error) {
 	store, err := Open(workspace)
@@ -135,7 +142,7 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 }
 
 func (store *Store) ConfirmTurn(intent *Intent) error {
-	if intent == nil || intent.Operation == resumeConstructionOperation || intent.Operation == PrepareQuestionsOperation {
+	if intent == nil || intent.Operation == resumeConstructionOperation || preparing(intent) {
 		return nil
 	}
 	state, err := workflow.ProjectState(store.root)

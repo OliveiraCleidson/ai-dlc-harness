@@ -79,7 +79,7 @@ func TestPurePolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	targets := map[string][]string{
-		"aidlc/internal/harness":        {"turn_policy.go", "lifecycle_policy.go"},
+		"aidlc/internal/harness":        {"turn_policy.go", "lifecycle_policy.go", "journey_policy.go"},
 		"aidlc/internal/projectimport":  {"policy.go"},
 		"aidlc/internal/projectupgrade": {"policy.go"},
 		"aidlc/internal/workflow":       {"stages.go"},

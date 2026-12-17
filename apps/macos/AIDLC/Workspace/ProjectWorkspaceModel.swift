@@ -9,6 +9,10 @@ struct ProjectProgress: Decodable, Sendable {
         let preparationConfirmed: String?
         let answerDelivery: WorkflowDecision.Delivery?
         let issue: String?
+        let reconcileRevision: String?
+        let observedPhase: String?
+        let observedStage: String?
+        let observedStatus: String?
     }
 
     struct Boundary: Decodable, Sendable {
@@ -34,6 +38,7 @@ struct ProjectProgress: Decodable, Sendable {
     let gateDocumentDigest: String?
     let gateUnit: String?
     let questionRecoveryRevision: String?
+    let gateRecoveryRevision: String?
     let gateApprovalStarted: Bool?
     let visualReview: WorkflowDecision.Gate.VisualReview?
     let visualSkillsAvailable: Bool?
@@ -49,7 +54,7 @@ struct ProjectProgress: Decodable, Sendable {
         gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
                                          visual: visualReview, issue: gateIssue, document: gateDocument,
                                          approvalStarted: gateApprovalStarted == true, questionRecoveryRevision: questionRecoveryRevision,
-                                         unit: gateUnit) }
+                                         unit: gateUnit, reviewRecoveryRevision: gateRecoveryRevision) }
     }
 
     var unresolvedConstructionReview: Bool { phase == "construction" && gate == nil && gateIssue != nil }
@@ -578,6 +583,26 @@ final class ProjectWorkspaceModel: ObservableObject {
                     }
                 }
             }
+        } catch {
+            state.errors[project.id] = error.localizedDescription
+            Task { await refresh(project, repeatIfLoading: true) }
+        }
+    }
+
+    /// Accepts a state file that diverges from the confirmed checkpoint, after the person reviewed it.
+    func acceptProgress(revision: String, project: ChatHistoryStore.Project) async {
+        guard selected?.id == project.id, session.status != .waiting,
+              state.progress[project.id]?.journey?.reconcileRevision == revision,
+              state.loading.insert(project.id).inserted else { return }
+        defer { state.loading.remove(project.id) }
+        do {
+            let request = LifecycleRequest(id: "journey:accept-progress:\(revision)", action: "accept-progress", revision: revision)
+            let item = try await AIDLCHelper.projectRequest(ProjectProgress.self, "decide", workspace: project.path,
+                                                           payload: JSONEncoder().encode(request))
+            state.progress[project.id] = item
+            state.documentRevisions[project.id, default: 0] += 1
+            state.errors[project.id] = nil
+            if selected?.id == project.id { reconcileConnection() }
         } catch {
             state.errors[project.id] = error.localizedDescription
             Task { await refresh(project, repeatIfLoading: true) }

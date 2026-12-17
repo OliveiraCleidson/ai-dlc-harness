@@ -177,6 +177,11 @@ func (session *coordinatorSession) Write(data []byte) (int, error) {
 			_, writeErr := session.writer.Write(append(failed, '\n'))
 			return len(data), writeErr
 		}
+	} else if session.role == construction && session.managedJourney {
+		// A cancelled or failed Construction turn may already have changed the
+		// state file. Compatible progress is confirmed without its decision.
+		// Otherwise the divergence stays visible for the person to accept.
+		_ = session.store.ConfirmConstructionProgress(nil)
 	}
 	// The UI may request a new turn as soon as it sees the terminal event.
 	session.finish()
