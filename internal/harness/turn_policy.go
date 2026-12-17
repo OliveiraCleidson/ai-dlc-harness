@@ -57,7 +57,7 @@ func planTurn(state workflow.State, boundary *Boundary, construction bool, inten
 		return nil, errors.New("use a ação do cartão para decidir sobre a revisão atual do AI-DLC")
 	}
 	switch intent.Operation {
-	case "answer":
+	case "answer", resumeAnswersOperation:
 		if intent.Gate != "questions" {
 			return nil, errors.New("o gate atual exige revisão dos artefatos")
 		}

@@ -18,6 +18,7 @@ type Intent struct {
 
 const (
 	resumeConstructionOperation = "resume-construction"
+	resumeAnswersOperation      = "resume-answers"
 	PrepareQuestionsOperation   = "prepare-questions"
 )
 
@@ -32,6 +33,16 @@ func SaveAnswers(ctx context.Context, workspace string, submission workflow.Ques
 		return workflow.QuestionBatch{}, err
 	}
 	defer release()
+	if err := store.recoverPublication(); err != nil {
+		return workflow.QuestionBatch{}, err
+	}
+	managed, err := store.ManagedJourney()
+	if err != nil {
+		return workflow.QuestionBatch{}, err
+	}
+	if managed {
+		return store.saveJourneyAnswers(ctx, submission)
+	}
 	return workflow.SaveProjectAnswers(store.root, submission)
 }
 
@@ -40,6 +51,9 @@ func (store *Store) PublishPreparedQuestions(planningPath, revision string) erro
 }
 
 func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *Intent, text string) error {
+	if err := store.recoverPublication(); err != nil {
+		return err
+	}
 	state, err := workflow.ProjectState(store.root)
 	if err != nil {
 		return err
@@ -48,7 +62,10 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 	if err != nil {
 		return err
 	}
-	record, err := planTurn(state, progress.Boundary, construction, intent, text)
+	if progress.Journey != nil && progress.Journey.Issue != "" {
+		return errors.New(progress.Journey.Issue)
+	}
+	record, err := planTurn(progress.State, progress.Boundary, construction, intent, text)
 	if err != nil || record == nil {
 		return err
 	}
@@ -68,6 +85,33 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 		existing = &turnReceiptStatus{payload: stored, state: status}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if progress.Journey != nil && (intent.Operation == "answer" || intent.Operation == resumeAnswersOperation) {
+		// The checked gate revision fingerprints the exact document bytes.
+		// A crash between writing the file and committing its receipt is safe to reconcile here.
+		var written bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM decisions WHERE kind='write-answers' AND revision=?)", intent.Revision).Scan(&written)
+		if err != nil {
+			return err
+		}
+		if !written {
+			return errors.New("grave as respostas do cartão antes de continuar")
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE decisions SET state='accepted' WHERE kind='write-answers' AND revision=? AND state='pending'", intent.Revision); err != nil {
+			return err
+		}
+		if intent.Operation == "answer" {
+			var dispatched bool
+			err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM decisions WHERE kind='answer-questions' AND revision=?)", intent.Revision).Scan(&dispatched)
+			if err != nil {
+				return err
+			}
+			if dispatched {
+				return errors.New("a entrega anterior pode ter chegado ao agente. Confira o andamento antes de reenviar")
+			}
+		}
+	} else if intent.Operation == resumeAnswersOperation {
+		return errors.New("a retomada de respostas exige uma jornada gerenciada")
 	}
 	approvalExists := false
 	if existing == nil && intent.Operation == "approve" {

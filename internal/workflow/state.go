@@ -17,6 +17,7 @@ const stateProjection = ".aidlc-interface/state.yaml"
 const projectionHeader = "schema_version: 1\nworkflow: aws-ai-dlc-v1\n"
 
 type State struct {
+	SourceRevision           string            `json:"-"`
 	Installed                bool              `json:"installed"`
 	Vision                   bool              `json:"vision"`
 	Environment              bool              `json:"environment"`
@@ -77,6 +78,7 @@ func projectState(workspace, source string, persist bool) (State, error) {
 			state.PhaseOutcomes = readPhaseOutcomes(string(data))
 		}
 		sourceDigest = fmt.Sprintf("%x", sha256.Sum256(data))
+		state.SourceRevision = sourceDigest
 	}
 	state.Artifacts = projectArtifacts(root)
 	state.Gate = projectGate(state)
@@ -136,13 +138,15 @@ func projectState(workspace, source string, persist bool) (State, error) {
 		state.GateDocument, _ = questionDocument(state)
 		if state.GateDocument == "" {
 			state.GateIssue = "Confira Current Stage no bloco Current Status. O campo precisa indicar uma única etapa para localizar as perguntas."
-		} else if questions, _, err := readQuestions(root, state.GateDocument); err == nil {
-			state.GateRevision = questionRevision(state.GateDocument, questions)
-		} else if errors.Is(err, fs.ErrNotExist) {
-			state.QuestionRecoveryRevision = digest([]byte("missing-questions\x00" + state.GateDocument + "\x00" + sourceDigest))
-			state.GateIssue = "O AI-DLC aguarda respostas. O agente ainda precisa criar o documento de perguntas desta etapa."
 		} else {
-			state.GateIssue = "O documento de perguntas desta etapa não pôde ser lido. Confira o caminho no projeto."
+			questions, _, readErr := readQuestions(root, state.GateDocument)
+			batch, parseErr := parseQuestions(state.GateDocument, questions)
+			if readErr == nil && parseErr == nil {
+				state.GateRevision = batch.Revision
+			} else {
+				state.QuestionRecoveryRevision = digest([]byte("unavailable-questions\x00" + state.GateDocument + "\x00" + sourceDigest + "\x00" + digest(questions)))
+				state.GateIssue = "O agente precisa preparar um documento válido para exibir as perguntas desta etapa."
+			}
 		}
 	case "review":
 		if requirements, _, err := readProjectRegular(root, RequirementsPath, 1024*1024); err == nil {

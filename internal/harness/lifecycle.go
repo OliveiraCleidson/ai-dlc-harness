@@ -36,6 +36,7 @@ type Progress struct {
 	Boundary            *Boundary `json:"boundary,omitempty"`
 	Reviews             []Review  `json:"reviews,omitempty"`
 	ReviewRevision      string    `json:"reviewRevision,omitempty"`
+	Journey             *Journey  `json:"journey,omitempty"`
 	GateApprovalStarted bool      `json:"gateApprovalStarted,omitempty"`
 }
 
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS review_steps (
   status TEXT NOT NULL, report TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(attempt, kind)
 );
-`)
+` + journeySchema)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -155,6 +156,18 @@ func Status(root string) (Progress, error) {
 		return progress, err
 	}
 	defer store.Close()
+	// The pending journal remains visible when a conflicting edit prevents recovery.
+	_, _, pending, err := store.journey()
+	if err != nil {
+		return progress, err
+	}
+	if len(pending) != 0 {
+		_ = store.recoverIdlePublication()
+		state, err = workflow.ProjectState(store.root)
+		if err != nil {
+			return progress, err
+		}
+	}
 	return store.progress(state)
 }
 
@@ -179,6 +192,18 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 		closed = &record
 	}
 	progress.Boundary = projectBoundary(state, current, closed, mode, revision, started)
+	progress.Journey, progress.State, err = store.projectJourney(state)
+	if err != nil {
+		return progress, err
+	}
+	if progress.Journey != nil {
+		progress.Journey.Action = journeyAction(progress)
+	}
+	if progress.Journey != nil && progress.Journey.Issue != "" {
+		progress.Boundary = nil
+		return progress, nil
+	}
+	state = progress.State
 	if progress.Boundary != nil && progress.Boundary.Mode == "closed" {
 		progress.Artifacts = append(progress.Artifacts, workflow.Artifact{Path: HandoffPath, Title: "Handoff do AI-DLC", Group: "Entrega"})
 	}
@@ -218,10 +243,12 @@ func candidate(root string, state workflow.State) (*Boundary, error) {
 	return buildBoundary(state, files)
 }
 
+func revisionOf(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
 func fileRevision(files map[string][]byte) (string, error) {
 	hashes := make(map[string]string, len(files))
 	for name, data := range files {
-		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+		hashes[name] = revisionOf(data)
 	}
 	data, err := json.Marshal(hashes)
 	return fmt.Sprintf("%x", sha256.Sum256(data)), err
@@ -252,11 +279,21 @@ func (store *Store) decide(ctx context.Context, decision Decision) error {
 	if decision.ID == "" || decision.Revision == "" {
 		return errors.New("a decisão exige identidade e revisão")
 	}
+	if err := store.recoverPublication(); err != nil {
+		return err
+	}
+	if decision.Action == "start-preparation" || decision.Action == "confirm-preparation" {
+		return store.decidePreparation(ctx, decision)
+	}
 	state, err := workflow.ProjectState(store.root)
 	if err != nil {
 		return err
 	}
 	progress, err := store.progress(state)
+	if err != nil {
+		return err
+	}
+	step, checkpoint, _, err := store.journey()
 	if err != nil {
 		return err
 	}
@@ -284,10 +321,13 @@ func (store *Store) decide(ctx context.Context, decision Decision) error {
 		return err
 	}
 	if change == lifecycleExit {
+		if step != "" {
+			return store.stageExit(ctx, tx, decision, string(payload), progress, state, step, checkpoint)
+		}
 		if err := store.writeHandoff(boundary, state); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE reviews SET status='cancelled' WHERE status IN ('reserved','connecting','running')"); err != nil {
+		if err := cancelLifecycleReviews(tx); err != nil {
 			return err
 		}
 	}
@@ -295,14 +335,24 @@ func (store *Store) decide(ctx context.Context, decision Decision) error {
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO lifecycle(singleton,mode,revision,snapshot,started) VALUES(1,?,?,?,0)
-ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,snapshot=excluded.snapshot,started=0`, change, boundary.Revision, string(snapshot)); err != nil {
+	if err := persistLifecycle(tx, string(change), boundary.Revision, string(snapshot)); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO decisions VALUES(?,?,?,?,?)", decision.ID, decision.Action, decision.Revision, string(payload), "accepted"); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func persistLifecycle(tx *sql.Tx, mode, revision, snapshot string) error {
+	_, err := tx.Exec(`INSERT INTO lifecycle(singleton,mode,revision,snapshot,started) VALUES(1,?,?,?,0)
+ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,snapshot=excluded.snapshot,started=0`, mode, revision, snapshot)
+	return err
+}
+
+func cancelLifecycleReviews(tx *sql.Tx) error {
+	_, err := tx.Exec("UPDATE reviews SET status='cancelled' WHERE status IN ('reserved','connecting','running')")
+	return err
 }
 
 func (store *Store) writeHandoff(boundary *Boundary, state workflow.State) error {

@@ -19,16 +19,17 @@ type turnScopeKey struct{}
 type readOnlyKey struct{}
 
 type coordinatorSession struct {
-	store     *harness.Store
-	planning  *harness.PlanningWorkspace
-	writer    io.Writer
-	release   func()
-	intent    *harness.Intent
-	role      projectRole
-	profile   string
-	provider  string
-	protected []string
-	turnHead  checkoutHead
+	store          *harness.Store
+	planning       *harness.PlanningWorkspace
+	writer         io.Writer
+	release        func()
+	intent         *harness.Intent
+	role           projectRole
+	profile        string
+	provider       string
+	managedJourney bool
+	protected      []string
+	turnHead       checkoutHead
 }
 
 func ProjectCoordinator(ctx context.Context, workspace, profile, provider, resume, revision string, input io.Reader, output io.Writer) error {
@@ -55,6 +56,10 @@ func coordinateProject(ctx context.Context, workspace, profile, provider, resume
 	}
 	session := &coordinatorSession{store: store, writer: output, role: role, profile: profile, provider: provider}
 	defer session.finish()
+	session.managedJourney, err = store.ManagedJourney()
+	if err != nil {
+		return err
+	}
 	if role != construction {
 		if !canRestrictProjectAgent() {
 			return fmt.Errorf("%w: a proteção do macOS está indisponível", ErrProjectAccessUnavailable)
@@ -156,7 +161,11 @@ func (session *coordinatorSession) Write(data []byte) (int, error) {
 			err = session.publishPlanning()
 		}
 		if err == nil && session.role != consultation {
-			if confirmErr := session.store.ConfirmTurn(session.intent); confirmErr != nil {
+			confirm := session.store.ConfirmTurn
+			if session.role == construction && session.managedJourney {
+				confirm = session.store.ConfirmConstructionProgress
+			}
+			if confirmErr := confirm(session.intent); confirmErr != nil {
 				notice, _ := json.Marshal(ChatEvent{Kind: "notice", Text: confirmErr.Error()})
 				if _, writeErr := session.writer.Write(append(notice, '\n')); writeErr != nil {
 					return 0, writeErr
@@ -182,6 +191,9 @@ func (session *coordinatorSession) publishPlanning() error {
 		if err != nil || head != session.turnHead {
 			return errors.New("a branch ou o commit do projeto mudou durante o turno. Atualize o andamento antes de publicar os artefatos")
 		}
+	}
+	if session.managedJourney {
+		return session.planning.PublishTurn(session.profile == workflow.PreparationProfile, session.intent)
 	}
 	if session.intent != nil && session.intent.Operation == harness.PrepareQuestionsOperation {
 		return session.store.PublishPreparedQuestions(session.planning.Path, session.intent.Revision)
@@ -220,6 +232,13 @@ func coordinatorProfile(ctx context.Context, profile workflow.Profile) workflow.
 	} else {
 		profile.Prompt += " A pessoa autorizou Construction para a revisão de Inception conferida pelo aplicativo. Continue do estado registrado e aplique as revisões humanas da metodologia. " +
 			"Quando o estado indicar uma revisão pendente, identifique o artefato e aguarde uma decisão explícita antes de avançar."
+	}
+	if session.managedJourney {
+		profile.Prompt += " O aplicativo apresenta o AI-DLC uma única vez no início. Continue do contexto confirmado, sem repetir a apresentação. " +
+			"Leia vision.md, tech-env.md e o andamento já salvo para recuperar o contexto em sessões novas. " +
+			"Na Preparação, elabore visão e ambiente em quantos turnos a pessoa precisar, incorporando apenas o que foi discutido. " +
+			"Em Inception, o aplicativo recebe as escolhas pelos cartões. Publique o lote, indique em uma frase que os cartões estão disponíveis e aguarde. " +
+			"Peça confirmações pelo fluxo do aplicativo e não mande a pessoa editar campos [Answer] no Markdown."
 	}
 	if session.planning != nil {
 		profile.Prompt += fmt.Sprintf(" O checkout atual fica em leitura. Para criar ou editar um artefato, use o caminho absoluto dentro de %q, preservando seu caminho relativo. Edições e respostas humanas já registradas estão disponíveis nesse diretório a cada turno. Leia o código e as skills na pasta atual. O Harness publica somente os artefatos admitidos depois que o turno termina.", session.planning.Path)

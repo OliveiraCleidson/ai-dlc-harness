@@ -192,6 +192,19 @@ func readQuestions(root *os.Root, document string) ([]byte, os.FileMode, error) 
 	return readProjectRegular(root, name, maxQuestionDocument)
 }
 
+func ReadQuestionBatch(workspace, document string) (QuestionBatch, error) {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return QuestionBatch{}, err
+	}
+	defer root.Close()
+	data, _, err := readQuestions(root, document)
+	if err != nil {
+		return QuestionBatch{}, err
+	}
+	return parseQuestions(document, data)
+}
+
 func ProjectQuestions(workspace string) (QuestionBatch, error) {
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
@@ -255,6 +268,10 @@ func PublishQuestionDocument(workspace, planningPath, revision string) error {
 }
 
 func SaveProjectAnswers(workspace string, submission QuestionSubmission) (QuestionBatch, error) {
+	return SaveProjectAnswersWithReceipt(workspace, submission, nil)
+}
+
+func SaveProjectAnswersWithReceipt(workspace string, submission QuestionSubmission, reserve func(QuestionBatch) error) (QuestionBatch, error) {
 	questionWrites.Lock()
 	defer questionWrites.Unlock()
 	root, err := os.OpenRoot(workspace)
@@ -356,10 +373,19 @@ func SaveProjectAnswers(workspace string, submission QuestionSubmission) (Questi
 			return QuestionBatch{}, errors.New("a etapa de perguntas mudou durante o envio")
 		}
 	}
+	saved, err := parseQuestions(document, changed)
+	if err != nil {
+		return QuestionBatch{}, err
+	}
+	if reserve != nil {
+		if err := reserve(saved); err != nil {
+			return QuestionBatch{}, err
+		}
+	}
 	if err := saveAnswers(folder, base, changed, mode, digest(data)); err != nil {
 		return QuestionBatch{}, err
 	}
-	return parseQuestions(document, changed)
+	return saved, nil
 }
 
 func saveAnswers(root *os.Root, name string, data []byte, mode os.FileMode, revision string) error {
@@ -388,4 +414,60 @@ func saveAnswers(root *os.Root, name string, data []byte, mode os.FileMode, revi
 		return fmt.Errorf("gravar respostas: %w", err)
 	}
 	return nil
+}
+
+// StageFirstQuestions projects a validated, unanswered requirements batch into
+// the managed staging area. Only the Harness decides when to open the gate.
+func StageFirstQuestions(workspace string) error {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	data, _, err := readQuestions(root, QuestionsPath)
+	if err != nil {
+		return fmt.Errorf("o agente ainda precisa preparar as perguntas de requisitos: %w", err)
+	}
+	batch, err := parseQuestions(QuestionsPath, data)
+	if err != nil {
+		return err
+	}
+	for _, question := range batch.Questions {
+		if question.Answer != "" {
+			return errors.New("as perguntas iniciais precisam manter os campos [Answer] em branco")
+		}
+	}
+	data, _, err = readProjectRegular(root, stateSource, 256*1024)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	const status = "## Current Status\n- **Lifecycle Phase**: INCEPTION\n- **Current Stage**: Requirements Analysis\n- **Status**: Waiting for user answers"
+	var lines []string
+	if err == nil {
+		lines = strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
+	}
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "# AI-DLC State Tracking" {
+		lines = []string{"# AI-DLC State Tracking"}
+	}
+	result := make([]string, 0, len(lines)+2)
+	inStatus, found := false, false
+	for _, line := range lines {
+		switch title := strings.TrimSpace(line); {
+		case title == "## Current Status":
+			inStatus, found = true, true
+			result = append(result, status)
+		case strings.HasPrefix(title, "## "):
+			inStatus = false
+			result = append(result, line)
+		case !inStatus || !workflowField.MatchString(title):
+			result = append(result, line)
+		}
+	}
+	if !found {
+		result = append(result, "", status)
+	}
+	if err := root.MkdirAll(filepath.Dir(stateSource), 0o755); err != nil {
+		return err
+	}
+	return publish(root, stateSource, []byte(strings.Join(result, "\n")+"\n"), true)
 }

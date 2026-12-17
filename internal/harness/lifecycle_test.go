@@ -365,7 +365,12 @@ func TestMissingQuestionDocumentAdmitsOnlyRecoveryForTheCurrentStage(t *testing.
 func TestPlanningPublishesOnlyScopedArtifacts(t *testing.T) {
 	root, copy := t.TempDir(), t.TempDir()
 	projectFiles(t, root, "- [ ] Units Generation")
-	working := PlanningWorkspace{Path: copy, source: root}
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	working := PlanningWorkspace{Path: copy, source: root, store: store}
 	if err := working.Refresh(); err != nil {
 		t.Fatal(err)
 	}

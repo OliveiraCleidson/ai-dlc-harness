@@ -167,6 +167,7 @@ func collectPlanning(workspace string) (map[string][]byte, error) {
 }
 
 type PlanningWorkspace struct {
+	store  *Store
 	Path   string
 	source string
 	base   map[string][]byte
@@ -184,7 +185,7 @@ func (store *Store) OpenPlanningArtifacts() (*PlanningWorkspace, error) {
 		_ = os.RemoveAll(stage)
 		return nil, err
 	}
-	working := &PlanningWorkspace{Path: canonical, source: store.root}
+	working := &PlanningWorkspace{Path: canonical, source: store.root, store: store}
 	if err := workflow.Prepare(canonical); err != nil {
 		working.Close()
 		return nil, err
@@ -230,14 +231,73 @@ func (working *PlanningWorkspace) Refresh() error {
 }
 
 func (working *PlanningWorkspace) Publish() error {
-	return working.publish(false)
+	return working.publish(false, nil)
 }
 
 func (working *PlanningWorkspace) PublishPreparation() error {
-	return working.publish(true)
+	return working.publish(true, nil)
 }
 
-func (working *PlanningWorkspace) publish(preparation bool) error {
+func (working *PlanningWorkspace) PublishTurn(preparation bool, intent *Intent) error {
+	return working.publish(preparation, intent)
+}
+
+func (working *PlanningWorkspace) publish(preparation bool, intent *Intent) error {
+	step, checkpoint, _, err := working.store.journey()
+	if err != nil {
+		return err
+	}
+	var before workflow.State
+	if step != "" {
+		before, err = workflow.InspectState(working.source)
+		if err != nil {
+			return err
+		}
+		if before.SourceRevision != checkpoint.StateDigest {
+			return errors.New("o andamento do projeto mudou durante o turno. Confira a revisão atual")
+		}
+		if intent != nil {
+			_, projected, err := working.store.projectJourney(before)
+			if err != nil {
+				return err
+			}
+			revision := projected.GateRevision
+			if intent.Operation == PrepareQuestionsOperation {
+				revision = projected.QuestionRecoveryRevision
+			}
+			if intent.Gate != projected.Gate || intent.Revision == "" || intent.Revision != revision {
+				return errors.New("a revisão mudou durante o turno. Confira a decisão atual antes de publicar")
+			}
+		}
+		if step == journeyFirstQuestions && before.Phase == "preparation" {
+			revision, err := preparationRevision(working.source)
+			if err != nil {
+				return err
+			}
+			if revision != checkpoint.ConfirmedPreparation {
+				if !preparation {
+					return errors.New("as entradas da Preparação mudaram durante o turno. Confirme a revisão atual")
+				}
+				step = journeyPreparation
+			}
+		}
+		if step == journeyFirstQuestions && (before.Phase == "preparation" || before.QuestionRecoveryRevision != "") {
+			proposal, err := workflow.InspectState(working.Path)
+			if err != nil {
+				return err
+			}
+			if proposal.Phase == "construction" || proposal.Phase == "operations" {
+				return errors.New("a preparação das perguntas não autoriza Construction")
+			}
+			if err := workflow.StageFirstQuestions(working.Path); err != nil {
+				return err
+			}
+		}
+		if step == journeyPreparation {
+			preparation = true
+		}
+	}
+
 	updated, err := collectPlanning(working.Path)
 	if err != nil {
 		return err
@@ -256,43 +316,72 @@ func (working *PlanningWorkspace) publish(preparation bool) error {
 	if err != nil {
 		return err
 	}
+	changes := make(map[string]journeyFile)
 	for name, data := range updated {
-		before, hadBefore := working.base[name]
-		if hadBefore && bytes.Equal(before, data) {
+		baseline, hadBefore := working.base[name]
+		if hadBefore && bytes.Equal(baseline, data) {
 			continue
 		}
 		if preparation && name != workflow.VisionPath && name != workflow.EnvironmentPath {
 			return fmt.Errorf("a Preparação só pode publicar vision.md e tech-env.md: %s", name)
 		}
+		if step == journeyInception && intent != nil && intent.Operation == PrepareQuestionsOperation && name != before.GateDocument {
+			return fmt.Errorf("a recuperação só pode publicar o documento atual de perguntas: %s", before.GateDocument)
+		}
 		now, exists := current[name]
-		if hadBefore != exists || exists && !bytes.Equal(before, now) {
-			if exists && bytes.Equal(data, now) {
-				continue
-			}
+		if exists && bytes.Equal(data, now) {
+			continue
+		}
+		if hadBefore != exists || exists && !bytes.Equal(baseline, now) {
 			return fmt.Errorf("o artefato %s foi alterado durante o turno. Atualize o andamento para evitar sobrescrita", name)
 		}
+		changes[name] = journeyFile{Before: fileDigest(now), After: data}
+	}
+	if step != "" {
+		if status.Gate == "questions" && status.GateRevision != "" && status.GateDocument != before.GateDocument &&
+			before.Gate != "questions" {
+			batch, err := workflow.ProjectQuestions(working.Path)
+			if err != nil {
+				return err
+			}
+			for _, question := range batch.Questions {
+				if question.Answer != "" {
+					return errors.New("um novo lote precisa manter os campos [Answer] em branco")
+				}
+			}
+		}
+		next, err := planJourneyPublication(step, before, status, intent)
+		if err != nil {
+			return err
+		}
+		// Confirm only effects that actually satisfy the decision. A failed
+		// review stays pending and is visible through the existing receipt.
+		var confirmed *Intent
+		if intent != nil && intent.Operation != PrepareQuestionsOperation && confirmTurnReceipt(status, *intent) == nil {
+			confirmed = intent
+		}
+		checkpoint = checkpoint.withState(status)
+		return working.store.recordPublication(journeyPublication{
+			Step: next, Checkpoint: checkpoint, Files: changes, Intent: confirmed,
+		})
 	}
 	root, err := os.OpenRoot(working.source)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	names := make([]string, 0, len(updated))
-	for name := range updated {
+	names := make([]string, 0, len(changes))
+	for name := range changes {
 		if name != statePath {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
-	if _, exists := updated[statePath]; exists {
+	if _, exists := changes[statePath]; exists {
 		names = append(names, statePath)
 	}
 	for _, name := range names {
-		data := updated[name]
-		if now, exists := current[name]; exists && bytes.Equal(now, data) {
-			continue
-		}
-		if err := writeFile(root, name, data); err != nil {
+		if err := writeFile(root, name, changes[name].After); err != nil {
 			return err
 		}
 	}
