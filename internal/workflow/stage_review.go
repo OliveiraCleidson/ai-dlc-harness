@@ -306,3 +306,36 @@ func applyConstructionReview(root *os.Root, state *State, markdown string) {
 		}
 	}
 }
+
+// GateDocument is one document the current stop covers, with the digest of
+// the bytes the person reviews.
+type GateDocument struct {
+	Path   string `json:"path"`
+	Title  string `json:"title"`
+	Digest string `json:"digest"`
+}
+
+func gateDocuments(root *os.Root, state State) []GateDocument {
+	names := state.reviewDocuments
+	if len(names) == 0 && state.GateDocument != "" {
+		names = []string{state.GateDocument}
+	} else if len(names) == 0 && state.Gate == "review" {
+		names = []string{RequirementsPath}
+	}
+	var documents []GateDocument
+	for _, name := range names {
+		data, _, err := readProjectRegular(root, name, maxReviewDocument)
+		if err != nil {
+			continue
+		}
+		title := strings.TrimSuffix(path.Base(name), path.Ext(name))
+		for _, artifact := range state.Artifacts {
+			if artifact.Path == name {
+				title = artifact.Title
+				break
+			}
+		}
+		documents = append(documents, GateDocument{Path: name, Title: title, Digest: digest(data)})
+	}
+	return documents
+}

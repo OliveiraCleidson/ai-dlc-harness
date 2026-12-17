@@ -1,0 +1,130 @@
+{
+  "revision": "fe0c22df6adf06fa70686ed57a402593f3fe948d",
+  "case": "cli.project.v1",
+  "records": {
+    "project": {
+      "installed": false,
+      "vision": true,
+      "environment": true,
+      "phase": "inception",
+      "stage": "Requirements Analysis - Formal Review",
+      "status": "Review required",
+      "gate": "review",
+      "gateRevision": "15e24ab292eb0f83cb4173be47ef4c2a437e6198bafb60171a1dae3640713d39",
+      "gateDocuments": [
+        {
+          "path": "aidlc-docs/inception/requirements/requirements.md",
+          "title": "Requisitos",
+          "digest": "15e24ab292eb0f83cb4173be47ef4c2a437e6198bafb60171a1dae3640713d39"
+        }
+      ],
+      "stages": [
+        {
+          "id": "workspace-detection",
+          "phase": "inception",
+          "title": "Detecção do workspace",
+          "scope": "project",
+          "status": "unrecorded",
+          "approval": "not-required"
+        },
+        {
+          "id": "reverse-engineering",
+          "phase": "inception",
+          "title": "Engenharia reversa",
+          "scope": "project",
+          "status": "unrecorded",
+          "approval": "pending"
+        },
+        {
+          "id": "requirements-analysis",
+          "phase": "inception",
+          "title": "Análise de requisitos",
+          "scope": "project",
+          "status": "current",
+          "approval": "pending",
+          "source": "aidlc-docs/aidlc-state.md"
+        },
+        {
+          "id": "user-stories",
+          "phase": "inception",
+          "title": "Histórias de usuário",
+          "scope": "project",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "workflow-planning",
+          "phase": "inception",
+          "title": "Planejamento do workflow",
+          "scope": "project",
+          "status": "planned",
+          "approval": "pending"
+        },
+        {
+          "id": "application-design",
+          "phase": "inception",
+          "title": "Design da aplicação",
+          "scope": "project",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "units-generation",
+          "phase": "inception",
+          "title": "Geração de unidades",
+          "scope": "project",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "functional-design",
+          "phase": "construction",
+          "title": "Design funcional",
+          "scope": "unit",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "nfr-requirements",
+          "phase": "construction",
+          "title": "Requisitos não funcionais",
+          "scope": "unit",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "nfr-design",
+          "phase": "construction",
+          "title": "Design não funcional",
+          "scope": "unit",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "infrastructure-design",
+          "phase": "construction",
+          "title": "Design de infraestrutura",
+          "scope": "unit",
+          "status": "undecided",
+          "approval": "pending"
+        },
+        {
+          "id": "code-generation",
+          "phase": "construction",
+          "title": "Geração de código",
+          "scope": "unit",
+          "status": "planned",
+          "approval": "pending"
+        },
+        {
+          "id": "build-and-test",
+          "phase": "construction",
+          "title": "Build e testes",
+          "scope": "project",
+          "status": "planned",
+          "approval": "pending"
+        }
+      ]
+    }
+  }
+}

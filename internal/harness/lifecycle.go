@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"aidlc/internal/projectlock"
@@ -193,8 +194,36 @@ func (store *Store) progress(state workflow.State) (Progress, error) {
 			return progress, err
 		}
 	}
+	records, err := store.approvalRecords()
+	if err != nil {
+		return progress, err
+	}
+	progress.Stages = progress.State.RecordApprovals(records)
 	progress.Reviews, err = store.reviews()
 	return progress, err
+}
+
+const maxApprovalRecords = 1000
+
+// approvalRecords reads the accepted approvals without the text sent to the agent.
+func (store *Store) approvalRecords() ([]workflow.ApprovalRecord, error) {
+	rows, err := store.db.Query("SELECT kind, payload FROM decisions WHERE kind LIKE 'approve-%' AND state='accepted' ORDER BY rowid DESC LIMIT ?", maxApprovalRecords)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []workflow.ApprovalRecord
+	for rows.Next() {
+		var kind, payload string
+		if err := rows.Scan(&kind, &payload); err != nil {
+			return nil, err
+		}
+		var receipt struct{ Unit, Stage string }
+		// Older receipts may not carry the stage; the gate in the kind still identifies it.
+		_ = json.Unmarshal([]byte(payload), &receipt)
+		records = append(records, workflow.ApprovalRecord{Gate: strings.TrimPrefix(kind, "approve-"), Stage: receipt.Stage, Unit: receipt.Unit})
+	}
+	return records, rows.Err()
 }
 
 // Candidate snapshots the approved planning inputs without hashing the live

@@ -39,8 +39,12 @@ type State struct {
 	OffersStories            bool              `json:"offersStories,omitempty"`
 	Artifacts                []Artifact        `json:"artifacts,omitempty"`
 	PhaseOutcomes            map[string]string `json:"phaseOutcomes,omitempty"`
+	Stages                   []StageProgress   `json:"stages,omitempty"`
+	GateDocuments            []GateDocument    `json:"gateDocuments,omitempty"`
 	// reviewDocuments lists every document the gate revision covers.
 	reviewDocuments []string
+	// unit is the Current Unit the state file names.
+	unit string
 }
 
 func ProjectState(workspace string) (State, error) {
@@ -191,6 +195,11 @@ func projectState(workspace, source string, persist bool) (State, error) {
 		// A stop without a reviewable document can only ask the agent to prepare it.
 		state.GateRecoveryRevision = digest([]byte("unavailable-review\x00" + state.Gate + "\x00" + state.GateDocument + "\x00" + sourceDigest))
 	}
+	plan, _, _ := readProjectRegular(root, ExecutionPlanPath, maxReviewDocument)
+	audit, _, _ := readProjectRegular(root, AuditPath, maxReviewDocument)
+	state.unit = currentUnit(string(data))
+	state.Stages = projectStages(string(data), string(plan), string(audit), state)
+	state.GateDocuments = gateDocuments(root, state)
 	previous, err := root.Lstat(stateProjection)
 	if errors.Is(err, fs.ErrNotExist) && !state.Installed {
 		return state, nil

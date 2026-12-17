@@ -63,6 +63,12 @@ enum LocalRoutesRegression {
             let progress = try decoder.decode(ProjectProgress.self, from: source)
             try require(progress.nextAction == .prepare && progress.decision == nil,
                         "FA36 project: an older status must suggest preparation")
+        case "project-stages":
+            let progress = try decoder.decode(ProjectProgress.self, from: source)
+            let requirements = progress.stages?.first { $0.id == "requirements-analysis" }
+            try require(requirements?.status == "current" && requirements?.approval == "pending" &&
+                        progress.gateDocuments?.map(\.path) == [WorkflowDecision.requirementsPath],
+                        "FA36 project: a recorded stage list must keep the current stop and its document")
         default: throw Failure("FA36 missing historical family \(family)")
         }
     }
@@ -241,6 +247,10 @@ enum LocalRoutesRegression {
         try require(receipt.to == plan.targetFormat && status.journey?.step == "inception" &&
                     status.decision?.kind == "review" && status.stage == plan.state.stage,
                     "The completed upgrade must reopen at the same review")
+        let stage = status.stages?.first { $0.id == "requirements-analysis" }
+        try require(stage?.status == "current" && stage?.approval == "pending" && stage?.title == "Análise de requisitos" &&
+                    status.gateDocuments?.map(\.path) == [WorkflowDecision.requirementsPath],
+                    "Go → Swift project status: the stage list must show the current stop and its document")
         let skill = ".aidlc-interface/skills/tech-env/SKILL.md"
         let original = "# Padrões internos da fixture\n"
         try write(original, at: skill, under: workspace)

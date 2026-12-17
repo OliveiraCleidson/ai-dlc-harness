@@ -23,6 +23,26 @@ struct ProjectProgress: Decodable, Sendable {
         var canBuild: Bool { mode == .authorized || mode == .construction }
     }
 
+    /// One stage of the journey as the project files record it. Status and
+    /// approval stay strings so a newer helper can add values.
+    struct Stage: Decodable, Sendable, Equatable {
+        let id: String
+        let phase: String
+        let title: String
+        let scope: String
+        let status: String
+        let decision: String?
+        let reason: String?
+        let approval: String
+        let source: String?
+    }
+
+    struct GateDocument: Decodable, Sendable, Equatable {
+        let path: String
+        let title: String
+        let digest: String
+    }
+
     let installed: Bool
     let vision: Bool
     let environment: Bool
@@ -45,6 +65,8 @@ struct ProjectProgress: Decodable, Sendable {
     let offersStories: Bool?
     let artifacts: [ProjectDocuments.Artifact]?
     let phaseOutcomes: [String: String]?
+    let stages: [Stage]?
+    let gateDocuments: [GateDocument]?
     let boundary: Boundary?
     let reviewRevision: String?
     let reviews: [InceptionReview]?

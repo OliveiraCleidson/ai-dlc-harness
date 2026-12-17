@@ -325,6 +325,14 @@ def local_route(entry, root, base, binaries):
     execute([str(bundle), f"historical-{family}", str(root)], env=env)
     assert_record(expected_record, local_sample(family, bundle, root, env),
                   f"FA36 {family} Go → Swift ({reference['revision']} via {comparison})", extensions=True)
+    if family == "project":
+        stages, comparison = history_reference(base, CATALOG / "history/v1/project.stages.json")
+        actual = json.loads(execute([str(bundle.with_name("aidlc-real")), "project", "status",
+                                     str(root / "Projeto anterior à jornada durável")], env=env))
+        historical.write_text(json.dumps(stages["records"]["project"], ensure_ascii=False) + "\n")
+        execute([str(bundle), "historical-project-stages", str(root)], env=env)
+        assert_record(stages["records"]["project"], actual,
+                      f"FA36 project stages Go → Swift ({stages['revision']} via {comparison})", extensions=True)
     return DIRECTIONS
 
 
