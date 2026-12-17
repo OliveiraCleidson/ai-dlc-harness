@@ -11,6 +11,7 @@ enum PresentationCoreRegression {
         for scenario in markdown {
             try PresentationCoreChecks.verify(scenario)
         }
+        try verifyInlineQuestionLabel()
         try expectError("duplicate id") {
             try PresentationScenario.validate([markdown[0], markdown[0]])
         }
@@ -34,6 +35,24 @@ enum PresentationCoreRegression {
             }
         }
         print("Presentation core passed")
+    }
+
+    private static func verifyInlineQuestionLabel() throws {
+        let label = ChatMarkdown.inlineLabel("**Equipe** *interna* lê `CSV` no [guia](https://example.com).")
+        var styles: [String: InlinePresentationIntent] = [:]
+        for run in label.runs {
+            if let style = run.inlinePresentationIntent {
+                styles[String(label[run.range].characters)] = style
+            }
+        }
+        guard String(label.characters) == "Equipe interna lê CSV no guia.",
+              styles["Equipe"]?.contains(.stronglyEmphasized) == true,
+              styles["interna"]?.contains(.emphasized) == true,
+              styles["CSV"]?.contains(.code) == true,
+              label.runs.allSatisfy({ $0.link == nil }),
+              String(ChatMarkdown.inlineLabel(#"Um asterisco literal \*"#).characters) == "Um asterisco literal *" else {
+            throw PresentationScenario.Invalid(reason: "Question label lost formatting, text or selection semantics")
+        }
     }
 
     private static func verifyLayoutStability() throws {

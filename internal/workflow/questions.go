@@ -32,6 +32,7 @@ type Question struct {
 type QuestionBatch struct {
 	Document  string     `json:"document"`
 	Revision  string     `json:"revision"`
+	Context   string     `json:"context,omitempty"`
 	Questions []Question `json:"questions"`
 }
 
@@ -48,7 +49,7 @@ type QuestionSubmission struct {
 }
 
 var questionHeading = regexp.MustCompile(`(?i)^#{1,5}\s+(?:Question|Pergunta)\s+([0-9]+)\b[ \t]*(?:[:.)–—-][ \t]*)?(.*)$`)
-var questionOption = regexp.MustCompile(`^(?:[-*]\s+)?\**([A-Z])\s*[.)]\**\s+(.+)$`)
+var questionOption = regexp.MustCompile(`^(?:[-*]\s+)?(\**)([A-Z])\s*[.)](\**)[ \t]+(.+)$`)
 var answerLine = regexp.MustCompile(`^\s*(?:\*\*)?\[Answer\]:(?:\*\*)?[ \t]*(.*)$`)
 var answerWait = regexp.MustCompile(`\b(?:(?:awaiting|waiting for) (?:(?:user|your) )?answers?|question-answer gate|pending answers?)\b|aguardando (?:suas )?respostas?`)
 var answerWaitNegation = regexp.MustCompile(`(?:\b(?:no|not|sem|nenhuma|nenhum|0)|não)\s+(?:(?:currently|mais)\s+)?$`)
@@ -68,22 +69,34 @@ func parseQuestions(document string, data []byte) (QuestionBatch, error) {
 	var current *Question
 	var prose []string
 	offset := 0
-	inFence := false
+	fence := ""
 	for _, line := range bytes.SplitAfter(data, []byte("\n")) {
 		position := offset
 		offset += len(line)
 		content := bytes.TrimRight(line, "\r\n")
 		trimmed := strings.TrimSpace(string(content))
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
+		if fence != "" || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			if fence == "" {
+				info := strings.TrimLeft(trimmed, trimmed[:1])
+				fence = trimmed[:len(trimmed)-len(info)]
+			} else if len(trimmed) >= len(fence) && strings.Trim(trimmed, fence[:1]) == "" {
+				fence = ""
+			}
+			if current != nil || len(batch.Questions) == 0 {
+				prose = append(prose, string(content))
+			}
 			continue
 		}
 		if match := questionHeading.FindStringSubmatch(trimmed); match != nil {
 			if current != nil {
 				return batch, errors.New("pergunta anterior sem campo [Answer]")
+			}
+			if len(batch.Questions) == 0 {
+				preamble := strings.TrimSpace(strings.Join(prose, "\n"))
+				if strings.HasPrefix(preamble, "# ") {
+					_, preamble, _ = strings.Cut(preamble, "\n")
+				}
+				batch.Context = strings.TrimSpace(preamble)
 			}
 			current = &Question{ID: match[1]}
 			prose = nil
@@ -93,14 +106,19 @@ func parseQuestions(document string, data []byte) (QuestionBatch, error) {
 			continue
 		}
 		if current == nil {
+			if len(batch.Questions) == 0 {
+				prose = append(prose, string(content))
+			}
 			continue
 		}
 		if match := answerLine.FindSubmatchIndex(content); match != nil {
 			current.start, current.end = position+match[2], position+match[3]
 			current.Answer = strings.TrimSpace(string(content[match[2]:match[3]]))
-			current.Text = strings.Join(prose, "\n")
 			if current.Text == "" || len(current.Options) < 2 || len(batch.Questions) >= 50 {
 				return batch, errors.New("formato de perguntas não reconhecido")
+			}
+			if context := strings.TrimSpace(strings.Join(prose, "\n")); context != "" {
+				current.Text += "\n\n" + context
 			}
 			for _, previous := range batch.Questions {
 				if previous.ID == current.ID {
@@ -112,23 +130,30 @@ func parseQuestions(document string, data []byte) (QuestionBatch, error) {
 			continue
 		}
 		if match := questionOption.FindStringSubmatch(trimmed); match != nil {
-			label := strings.Trim(match[2], "* ")
-			lower := strings.ToLower(label)
+			if len(current.Options) == 0 {
+				current.Text = strings.TrimSpace(strings.Join(prose, "\n"))
+				prose = nil
+			}
+			opening, id, closing, label := match[1], match[2], match[3], match[4]
+			if opening != "" && closing == "" && strings.HasSuffix(label, opening) {
+				label = opening + label
+			}
+			lower := strings.ToLower(strings.TrimLeft(label, "*_ "))
 			for _, previous := range current.Options {
-				if previous.ID == match[1] {
+				if previous.ID == id {
 					return batch, errors.New("há opções repetidas na mesma pergunta")
 				}
 			}
-			other := match[1] == "X" || strings.HasPrefix(lower, "other") || strings.HasPrefix(lower, "outro") || strings.HasPrefix(lower, "outra")
+			other := id == "X" || strings.HasPrefix(lower, "other") || strings.HasPrefix(lower, "outro") || strings.HasPrefix(lower, "outra")
 			if other {
 				label = "Outro"
 			}
-			current.Options = append(current.Options, QuestionOption{match[1], label, other})
-		} else if len(current.Options) == 0 && trimmed != "" {
-			prose = append(prose, trimmed)
+			current.Options = append(current.Options, QuestionOption{id, label, other})
+		} else {
+			prose = append(prose, string(content))
 		}
 	}
-	if inFence || current != nil || len(batch.Questions) == 0 {
+	if fence != "" || current != nil || len(batch.Questions) == 0 {
 		return batch, errors.New("formato de perguntas não reconhecido")
 	}
 	return batch, nil

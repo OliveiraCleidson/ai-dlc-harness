@@ -66,6 +66,7 @@ final class WorkflowDecision: ObservableObject {
     struct Batch: Codable {
         let document: String
         let revision: String
+        let context: String?
         let questions: [Question]
     }
 
@@ -651,6 +652,7 @@ struct WorkflowDecisionCard: View {
     var approvalBlocked = false
 
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.colorScheme) private var colorScheme
     @State private var collapsed = false
     @State private var requestingChanges = false
     @State private var changes = ""
@@ -691,7 +693,7 @@ struct WorkflowDecisionCard: View {
             Button(session.target?.project?.journey == true ? "Pedir ao agente para preparar as perguntas" : "Pedir perguntas ao agente") { decision.requestQuestionDocument(gate, in: session) }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSend)
-            Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
+            Button("Abrir estado do AI-DLC") { openArtifact(WorkspaceDocument.workflowStatePath) }
                 .buttonStyle(.link)
         } else if let document = gate.document {
             questionForm(document)
@@ -699,7 +701,7 @@ struct WorkflowDecisionCard: View {
                 Button("Ver documento") { openArtifact(document) }.buttonStyle(.link)
             }
         } else {
-            Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
+            Button("Abrir estado do AI-DLC") { openArtifact(WorkspaceDocument.workflowStatePath) }
         }
     }
 
@@ -726,6 +728,13 @@ struct WorkflowDecisionCard: View {
             }
         } else if let question = decision.pending.dropFirst(questionIndex).first {
             questionProgress
+            if let context = decision.batch?.context, !context.isEmpty {
+                DisclosureGroup("Contexto do documento") {
+                    ScrollView { questionMarkdown(context) }
+                        .frame(maxHeight: 150)
+                }
+                .id(document)
+            }
             if decision.questionNavigation.reviewing {
                 Text("Revise suas respostas").font(AppTypography.label)
                 ScrollView {
@@ -733,9 +742,14 @@ struct WorkflowDecisionCard: View {
                         ForEach(Array(decision.pending.enumerated()), id: \.element.id) { position, item in
                             HStack(alignment: .firstTextBaseline) {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.text).font(AppTypography.label).accessibilityAddTraits(.isHeader)
+                                    questionMarkdown(item.text)
                                     if let answer = decision.choice(for: item.id) {
-                                        Text(answer.detail.isEmpty ? item.options.first { $0.id == answer.option }?.label ?? answer.option : answer.detail)
+                                        if answer.detail.isEmpty {
+                                            let label = item.options.first { $0.id == answer.option }?.label ?? answer.option
+                                            Text(ChatMarkdown.inlineLabel(label)).font(AppTypography.label)
+                                        } else {
+                                            Text(verbatim: answer.detail).font(AppTypography.label)
+                                        }
                                     }
                                 }
                                 Spacer()
@@ -744,7 +758,7 @@ struct WorkflowDecisionCard: View {
                                 }
                                 .buttonStyle(.link)
                                 .disabled(decision.busy)
-                                .accessibilityLabel("Editar resposta: \(item.text)")
+                                .accessibilityLabel("Editar resposta da pergunta \(item.id)")
                                 .accessibilityIdentifier("workflow-review-edit-\(item.id)")
                             }
                             .accessibilityElement(children: .contain)
@@ -761,14 +775,20 @@ struct WorkflowDecisionCard: View {
                 }
             } else {
                 Text("Pergunta \(questionIndex + 1) de \(decision.pending.count)").foregroundStyle(.secondary)
-                Text(question.text).font(AppTypography.body).fontWeight(.medium)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        questionMarkdown(question.text)
                         ForEach(question.options) { option in
                             let selected = decision.choice(for: question.id)?.option == option.id
                             Button { decision.choose(option, for: question) } label: {
-                                Label(option.label, systemImage: selected ? "largecircle.fill.circle" : "circle")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Label {
+                                    Text(ChatMarkdown.inlineLabel(option.label))
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } icon: {
+                                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .buttonStyle(WorkspaceButtonStyle(selected: selected))
                             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -787,7 +807,7 @@ struct WorkflowDecisionCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 120)
+                .frame(maxHeight: 240)
                 .id(question.id)
                 .disabled(decision.busy)
                 HStack {
@@ -838,6 +858,12 @@ struct WorkflowDecisionCard: View {
             .disabled(!canSend || gate.revision == nil)
             Button("Reler perguntas") { Task { await decision.load(document: document, force: true) } }
         }
+    }
+
+    private func questionMarkdown(_ source: String) -> some View {
+        ChatMarkdownView(source: source, dark: colorScheme == .dark, hideHTMLComments: true)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var questionProgress: some View {
@@ -893,7 +919,7 @@ struct WorkflowDecisionCard: View {
                         Text("Abra o plano desta revisão para liberar a aprovação.").foregroundStyle(.secondary)
                     }
                 } else {
-                    Button("Abrir estado do AI-DLC") { openArtifact("aidlc-docs/aidlc-state.md") }
+                    Button("Abrir estado do AI-DLC") { openArtifact(WorkspaceDocument.workflowStatePath) }
                 }
             } else {
                 if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }

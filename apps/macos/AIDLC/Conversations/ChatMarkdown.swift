@@ -6,6 +6,18 @@ struct ChatMarkdown {
         case code(String, language: String?)
     }
 
+    static func inlineLabel(_ source: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        var text = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
+        // A link inside a choice must not compete with the button's selection action.
+        text.link = nil
+        return text
+    }
+
     static func blocks(in source: String, projectLinks: Bool = false, projectDirectory: String = "", projectDocument: String? = nil,
                        hideHTMLComments: Bool = false) -> [Block] {
         let options = AttributedString.MarkdownParsingOptions(

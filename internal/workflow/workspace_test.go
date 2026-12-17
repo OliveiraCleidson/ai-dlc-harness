@@ -3,6 +3,7 @@ package workflow
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,34 @@ func TestProjectGateRecognizesFormalHumanReview(t *testing.T) {
 	state.Artifacts = nil
 	if got := projectGate(state); got != "" {
 		t.Fatalf("got gate %q without requirements file", got)
+	}
+}
+
+func TestQuestionMarkdownPreservesContextAndLabels(t *testing.T) {
+	document := []byte("# Perguntas de requisitos\n\n## Contexto geral\nO arquivo será usado pela **operação**.\n\n" +
+		"## Question 1\nQual é o **público** para `relatorio.csv`? *Uso interno*.\n\n" +
+		"- Considere o [guia](https://example.com/guia).\n\n" +
+		"```text\nA) Exemplo que não é uma alternativa\n```\n\n" +
+		"A) Equipe **interna**\n**B) Clientes**\nC) **Outro**\n\n" +
+		"**Observação:** O formato pode mudar.\n\n[Answer]:\n")
+	batch, err := parseQuestions(QuestionsPath, document)
+	if err != nil || len(batch.Questions) != 1 {
+		t.Fatalf("question batch: %+v, %v", batch, err)
+	}
+	if batch.Context != "## Contexto geral\nO arquivo será usado pela **operação**." {
+		t.Fatalf("document context: %q", batch.Context)
+	}
+	question := batch.Questions[0]
+	const wantText = "Qual é o **público** para `relatorio.csv`? *Uso interno*.\n\n" +
+		"- Considere o [guia](https://example.com/guia).\n\n" +
+		"```text\nA) Exemplo que não é uma alternativa\n```\n\n" +
+		"**Observação:** O formato pode mudar."
+	if question.Text != wantText {
+		t.Fatalf("question body: %q", question.Text)
+	}
+	want := []QuestionOption{{ID: "A", Label: "Equipe **interna**"}, {ID: "B", Label: "**Clientes**"}, {ID: "C", Label: "Outro", Other: true}}
+	if !slices.Equal(question.Options, want) {
+		t.Fatalf("question options: %+v", question.Options)
 	}
 }
 

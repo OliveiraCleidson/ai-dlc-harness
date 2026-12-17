@@ -1505,12 +1505,56 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             }
             try enter("", into: "chat-composer")
         }
-        try press("Revisar e iniciar Inception")
-        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
-        _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
         let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
         let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
         let questions = project.appendingPathComponent(questionPath)
+        let statePath = "aidlc-docs/aidlc-state.md"
+        let stateFile = project.appendingPathComponent(statePath)
+        let stateTab = "workspace-tab-file-\(statePath)"
+        let renderedQuestion = "Qual é o público para relatorio.csv? Uso interno."
+        let renderedOption = "Equipe interna"
+        let renderedContext = "Contexto: Considere as exportações diárias."
+        if codexMode == "workflow-fixture" {
+            try Data().write(to: probe.appendingPathComponent("interrupt-first-questions"))
+        }
+        try press("Revisar e iniciar Inception")
+        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
+        if codexMode == "workflow-fixture" {
+            _ = try wait("Preparar perguntas após a interrupção") { locate("Sessão interrompida") }
+            try press("Opções da conversa", didAct: { locate("Copiar diagnóstico") != nil })
+            _ = try wait("copiar diagnóstico está disponível após interrupção") {
+                locate("Copiar diagnóstico").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+            }
+            pressKey(53)
+            try press("Abrir estado do AI-DLC", didAct: { locate(stateTab) != nil })
+            _ = try wait("andamento visível antes da publicação do Markdown") { locate("workflow-pending-state") }
+            guard locate("Inception · Requirements Analysis · Perguntas a preparar") != nil,
+                  locate("Tentar novamente") == nil else {
+                throw RegressionFailure(message: "A aba de estado não mostrou a etapa pendente corretamente.")
+            }
+            guard !FileManager.default.fileExists(atPath: stateFile.path),
+                  !FileManager.default.fileExists(atPath: questions.path) else {
+                throw RegressionFailure(message: "Abrir o estado publicou documentos antes das perguntas.")
+            }
+            try press("workspace-tab-main")
+            try press("Pedir ao agente para preparar as perguntas")
+        }
+        _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
+        if codexMode == "workflow-fixture" {
+            _ = try wait("cartão interpreta o Markdown do enunciado") { locate(renderedQuestion) }
+            _ = try wait("cartão mostra o contexto da pergunta") { locate(renderedContext) }
+            _ = try wait("cartão mostra o contexto após as alternativas") { locate("Observação: O formato pode mudar.") }
+            _ = try wait("cartão interpreta o Markdown da alternativa") { locate(renderedOption) }
+            try press("Contexto do documento")
+            _ = try wait("cartão mostra o contexto geral do documento") { locate("O arquivo será usado pela operação.") }
+            try press("Contexto do documento")
+            try press(stateTab)
+            _ = try wait("a mesma aba renderiza o Markdown publicado") { locate("Ver fonte") }
+            guard FileManager.default.fileExists(atPath: stateFile.path), locate("workflow-pending-state") == nil else {
+                throw RegressionFailure(message: "A aba não substituiu o andamento provisório pelo Markdown publicado.")
+            }
+            try press("workspace-tab-main")
+        }
         let before = try Data(contentsOf: questions)
         if codexMode == "workflow-fixture" {
             let draft = "Quero esclarecer o formato das exportações."
@@ -1653,9 +1697,20 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("Outro restaurado") { locate("CSV diário") }
         try press("Revisar respostas")
         _ = try wait("revisão do lote") { locate("Revise suas respostas") }
+        if codexMode == "workflow-fixture" {
+            _ = try wait("revisão formata enunciado, contexto e resposta") {
+                locate(renderedOption) != nil && locate(renderedContext) != nil ? locate(renderedQuestion) : nil
+            }
+        }
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         try press("project-document-\(questionPath)")
         _ = try wait("perguntas abertas em outra aba") { locate("project-document-preview") }
+        if codexMode == "workflow-fixture" {
+            _ = try wait("o visualizador interpreta o mesmo Markdown") {
+                locate(renderedQuestion)
+            }
+            print("Markdown das perguntas: enunciado, contexto e alternativas interpretados no cartão e na revisão.")
+        }
         try press("workspace-pending-decision")
         _ = try wait("revisão preservada na volta à aba principal") { locate("Revise suas respostas") }
         try press("workflow-review-edit-1")

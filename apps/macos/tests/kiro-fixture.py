@@ -225,8 +225,16 @@ for line in sys.stdin:
                     questions = requirements / "requirement-verification-questions.md"
                     phase = "INCEPTION"
                     if prompt.startswith(("Vamos usar vision.md", "Prepare o documento de perguntas")):
-                        questions.write_text("# Perguntas da fixture\n\n## Question 1\nQual é o público?\n\n"
-                                             "A) Equipe interna\nB) Clientes\n\n[Answer]:\n\n"
+                        interruption = probe / "interrupt-first-questions"
+                        if interruption.exists():
+                            interruption.unlink()
+                            sys.exit(0)
+                        questions.write_text("# Perguntas da fixture\n\n## Contexto geral\nO arquivo será usado pela **operação**.\n\n"
+                                             "## Question 1\n"
+                                             "Qual é o **público** para `relatorio.csv`? *Uso interno*.\n\n"
+                                             "**Contexto:** Considere as *exportações diárias*.\n\n"
+                                             "A) Equipe **interna**\nB) Clientes\n\n"
+                                             "**Observação:** O formato pode mudar.\n\n[Answer]:\n\n"
                                              "## Question 2\nQual é o formato?\n\nA) Texto\n"
                                              "X) Other (please describe)\n\n[Answer]:\n")
                         report = state.parent / "inception" / "0-relatorios"
