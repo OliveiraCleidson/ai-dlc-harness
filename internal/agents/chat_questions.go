@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type questionOption struct {
@@ -44,24 +46,29 @@ type questionResponse struct {
 }
 
 func (request questionRequest) valid() bool {
-	if request.Version != 1 || !boundedQuestionText(request.ID, 128) || !boundedQuestionText(request.Turn, 128) ||
+	if request.Version != 1 || !boundedQuestionText(request.ID, 128) || strings.ContainsRune(request.ID, 0) ||
+		!boundedQuestionText(request.Turn, 128) ||
 		request.Timeout < 1 || request.Timeout > 120 || len(request.Fields) == 0 || len(request.Fields) > 5 {
 		return false
 	}
 	ids := make(map[string]bool)
 	for _, field := range request.Fields {
-		if !boundedQuestionText(field.ID, 128) || strings.ContainsRune(field.ID, 0) || ids[field.ID] ||
+		// Swift compares strings by canonical equivalence. Use NFC for uniqueness
+		// while preserving the provider's identifiers and option values on the wire.
+		id := norm.NFC.String(field.ID)
+		if !boundedQuestionText(field.ID, 128) || strings.ContainsRune(field.ID, 0) || ids[id] ||
 			!boundedQuestionText(field.Header, 160) || !boundedQuestionText(field.Prompt, 2000) ||
 			len(field.Options) > 8 || len(field.Options) == 0 && !field.Custom && !field.Boolean {
 			return false
 		}
-		ids[field.ID] = true
+		ids[id] = true
 		labels := make(map[string]bool)
 		for _, option := range field.Options {
-			if !boundedQuestionText(option.Label, 160) || len(option.Description) > 800 || labels[option.Label] {
+			label := norm.NFC.String(option.Label)
+			if !boundedQuestionText(option.Label, 160) || len(option.Description) > 800 || labels[label] {
 				return false
 			}
-			labels[option.Label] = true
+			labels[label] = true
 		}
 	}
 	return true

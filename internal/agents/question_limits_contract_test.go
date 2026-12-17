@@ -54,15 +54,21 @@ func TestQuestionValidationContract(t *testing.T) {
 		{"multibyte-over-limit", false, func(q *questionRequest) { q.Fields[0].Prompt = strings.Repeat("á", 1000) + "x" }},
 		{"repeated-ids", false, func(q *questionRequest) { q.Fields = append(q.Fields, q.Fields[0]) }},
 		{"nul-field-id", false, func(q *questionRequest) { q.Fields[0].ID = "id\x00" }},
-		{"nul-request-id", true, func(q *questionRequest) { q.ID = "id\x00" }},
-		{"unicode-equivalent-labels", true, func(q *questionRequest) {
+		{"nul-request-id", false, func(q *questionRequest) { q.ID = "id\x00" }},
+		{"unicode-equivalent-labels", false, func(q *questionRequest) {
 			q.Fields[0].Options = []questionOption{{Label: "é"}, {Label: "e\u0301"}}
+		}},
+		{"unicode-distinct-labels", true, func(q *questionRequest) {
+			q.Fields[0].Options = []questionOption{{Label: "é"}, {Label: "e"}}
+		}},
+		{"unicode-equivalent-field-ids", false, func(q *questionRequest) {
+			q.Fields = []questionField{field("é"), field("e\u0301")}
 		}},
 	} {
 		request := questionRequest{Version: 1, ID: "question", Turn: "turn", Fields: fields(1), Timeout: 120}
 		probe.mutation(&request)
 		accepted := request.valid()
-		if accepted != probe.want && probe.name != "nul-request-id" && probe.name != "unicode-equivalent-labels" {
+		if accepted != probe.want {
 			t.Errorf("FA34 %s: Go accepted=%t, expected=%t", probe.name, accepted, probe.want)
 		}
 		record := struct {

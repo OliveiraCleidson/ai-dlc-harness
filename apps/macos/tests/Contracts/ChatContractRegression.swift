@@ -82,23 +82,18 @@ enum ChatContractRegression {
             let request: ChatQuestionRequest
         }
         let probes = try records(root, "question-limits.jsonl").map { try JSONDecoder().decode(Probe.self, from: $0) }
-        let allowed: Set<String> = ["one-field-one-second", "five-fields-120-seconds", "eight-options", "multibyte-at-limit"]
+        let allowed: Set<String> = ["one-field-one-second", "five-fields-120-seconds", "eight-options",
+                                    "multibyte-at-limit", "unicode-distinct-labels"]
         let denied: Set<String> = ["no-fields", "six-fields", "nine-options", "zero-seconds", "121-seconds",
-                                   "multibyte-over-limit", "repeated-ids", "nul-field-id"]
-        let known: Set<String> = ["nul-request-id", "unicode-equivalent-labels"]
-        try require(Set(probes.map(\.name)) == allowed.union(denied).union(known) && probes.count == 14,
+                                   "multibyte-over-limit", "repeated-ids", "nul-field-id", "nul-request-id",
+                                   "unicode-equivalent-labels", "unicode-equivalent-field-ids"]
+        try require(Set(probes.map(\.name)) == allowed.union(denied) && probes.count == allowed.count + denied.count,
                     "FA34 question validation: incomplete boundary matrix")
         for probe in probes {
+            let expected = allowed.contains(probe.name)
             let swiftAccepted = probe.request.isValid
-            if known.contains(probe.name) {
-                if probe.goAccepted != swiftAccepted {
-                    print("OBSERVATION FA34 Go → Swift question validation \(probe.name): Go=\(probe.goAccepted), Swift=\(swiftAccepted)")
-                }
-            } else {
-                let expected = allowed.contains(probe.name)
-                try require(swiftAccepted == expected && probe.goAccepted == expected,
-                            "FA34 question validation \(probe.name): expected \(expected), Go=\(probe.goAccepted), Swift=\(swiftAccepted)")
-            }
+            try require(swiftAccepted == expected && probe.goAccepted == expected,
+                        "FA34 question validation \(probe.name): expected \(expected), Go=\(probe.goAccepted), Swift=\(swiftAccepted)")
         }
     }
 
