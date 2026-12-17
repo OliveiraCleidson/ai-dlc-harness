@@ -301,6 +301,25 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard helper.terminationStatus == 0 else { throw RegressionFailure(message: "A preparação da fixture falhou.") }
         try chooseExistingFolder()
         try press("project-import-open", didAct: { locate("project-upgrade-review") != nil })
+        let project = try wait("projeto registrado para a atualização") {
+            guard locate("project-upgrade-review") != nil,
+                  let id = try? sqlite("SELECT id FROM projects;"), UUID(uuidString: id) != nil else { return nil as String? }
+            return id
+        }
+        let previousChat = UUID().uuidString
+        let earlierAnswer = "Conversa anterior à atualização."
+        let earlierDraft = "Quero revisar os requisitos com a equipe."
+        let transcript: [String: Any] = ["activities": [Any](), "messages": [
+            ["id": UUID().uuidString, "role": "user", "text": "Vamos conferir o escopo."],
+            ["id": UUID().uuidString, "role": "agent", "text": earlierAnswer],
+        ]]
+        let evidence = try JSONSerialization.data(withJSONObject: transcript)
+        let historyHex = evidence.map { String(format: "%02x", Int($0)) }.joined()
+        _ = try sqlite("""
+            INSERT INTO chats (id, agent, title, modified, transcript)
+            VALUES ('\(previousChat)', 'project:\(project):kiro:aidlc-execucao-v1', 'Revisão existente', 100, X'\(historyHex)');
+            INSERT INTO conversation_drafts (id, draft) VALUES ('\(previousChat)', CAST('\(earlierDraft)' AS BLOB));
+            """)
         try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
         try press("Fechar", didAct: { locate("project-upgrade-apply") == nil })
         let manifest = second.appendingPathComponent(".aidlc-interface/project.json")
@@ -316,9 +335,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
         _ = try wait("revisão histórica após relançar") { locate("Abrir requisitos") }
-        guard try Data(contentsOf: answers) == originalAnswers else {
-            throw RegressionFailure(message: "A atualização alterou as respostas históricas.")
+        guard try Data(contentsOf: answers) == originalAnswers,
+              try sqlite("SELECT id FROM chats WHERE agent='project:\(project):journey';") == previousChat,
+              try sqlite("SELECT CAST(draft AS TEXT) FROM conversation_drafts WHERE id='\(previousChat)';") == earlierDraft else {
+            throw RegressionFailure(message: "A atualização alterou as respostas, o identificador da conversa ou o rascunho.")
         }
+        _ = try wait("conversa anterior restaurada") { locate(earlierAnswer) }
         print("Versionamento: prévia cancelável, migração, respostas preservadas e revisão reaberta.")
         return
     }
