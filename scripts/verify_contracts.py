@@ -241,7 +241,7 @@ trace = Path(os.environ["AIDLC_TEST_DISCOVERY_DIR"]) / "helper-routes"
 with trace.open("ab", buffering=0) as log:
     log.write((route + "\\n").encode())
 if os.environ.get("AIDLC_TEST_JSON_WARNING") == route:
-    print("synthetic stderr warning", file=sys.stderr, flush=True)
+    print("synthetic stderr warning " * 6000, file=sys.stderr, flush=True)
 helper = str(Path(sys.argv[0]).with_name("aidlc-real"))
 os.execv(helper, [helper, *arguments])
 """

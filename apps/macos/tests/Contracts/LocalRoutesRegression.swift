@@ -122,12 +122,16 @@ enum LocalRoutesRegression {
 
     static func previewWithWarning(_ root: URL) async throws {
         let workspace = root.appendingPathComponent("Projeto com espaços", isDirectory: true)
+        let preview = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "preview", workspace: workspace.path,
+                                                           ["docs/visão.md"])
+        try require(preview.path == "docs/visão.md" && String(decoding: preview.data, as: UTF8.self) == "# Visão histórica\n",
+                    "FA34 preview with stderr warning: expected the original file bytes")
         do {
-            let preview = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "preview", workspace: workspace.path,
-                                                               ["docs/visão.md"])
-            try require(!preview.data.isEmpty, "FA34 preview with stderr warning: expected usable file")
-        } catch is DecodingError {
-            print("OBSERVATION FA34 preview Go → Swift: a stderr warning makes valid stdout JSON unreadable")
+            _ = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "preview", workspace: workspace.path,
+                                                      ["docs/ausente.md"])
+            throw Failure("FA34 preview with stderr warning: missing file should be refused")
+        } catch let failure as AIDLCHelper.ProjectRequestFailure {
+            try require(failure.message.contains("ausente.md"), "FA34 preview: the helper error on stderr was lost")
         }
     }
 

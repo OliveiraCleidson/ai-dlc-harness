@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum AIDLCHelper {
     enum Failure: Error {
@@ -50,20 +51,38 @@ enum AIDLCHelper {
         let request = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             let output = Pipe()
+            let diagnostics = Pipe()
             process.standardOutput = output
-            process.standardError = output
+            process.standardError = diagnostics
             let input = payload.map { _ in Pipe() }
             if let input { process.standardInput = input }
             try process.run()
             if Task.isCancelled && cancellable && process.isRunning { process.terminate() }
+
+            // Drain stderr concurrently so diagnostics cannot block the helper's JSON response.
+            let errorBytes = OSAllocatedUnfairLock(initialState: Data())
+            let errorDrain = DispatchGroup()
+            errorDrain.enter()
+            DispatchQueue.global(qos: .utility).async {
+                let data = diagnostics.fileHandleForReading.readDataToEndOfFile()
+                errorBytes.withLock { $0 = data }
+                errorDrain.leave()
+            }
             if let input, let payload {
                 defer { try? input.fileHandleForWriting.close() }
                 try input.fileHandleForWriting.write(contentsOf: payload)
             }
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            await withCheckedContinuation { continuation in
+                errorDrain.notify(queue: .global(qos: .utility)) { continuation.resume() }
+            }
             guard process.terminationStatus == 0 else {
-                throw ProjectRequestFailure(message: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+                let stderr = errorBytes.withLock { String(decoding: $0, as: UTF8.self) }
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = stderr.isEmpty
+                    ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : stderr
+                throw ProjectRequestFailure(message: message)
             }
             return data
         }
