@@ -104,6 +104,10 @@ func projectState(workspace, source string, persist bool) (State, error) {
 			}
 		}
 	}
+	if stop := constructionStop(state); stop != "" && state.Gate == "" {
+		state.Gate = stop
+		applyConstructionReview(root, &state, string(data))
+	}
 	manifest := hasDocument(root, visualManifest)
 	adoptedDesign := inApplicationDesign(state) && hasDocument(root, adoptionDesignMarker)
 	if manifest || adoptedDesign || (inApplicationDesign(state) && state.VisualSkillsAvailable) {

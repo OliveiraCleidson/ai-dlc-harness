@@ -82,21 +82,23 @@ func TestCancelledConstructionTurnDivergesWithoutExitCharacterization(t *testing
 	}
 }
 
-// A Construction gate other than construction-plan drops the authorization:
-// the boundary disappears and the session reopens as planning.
-func TestNewConstructionGateDropsAuthorizationCharacterization(t *testing.T) {
+// Any stop inside Construction keeps the authorization. Before the stop
+// catalog, every gate other than construction-plan dropped it.
+func TestConstructionStopKeepsAuthorization(t *testing.T) {
 	authorized := &Boundary{Mode: "authorized", Revision: "inputs"}
 	for _, test := range []struct {
-		gate string
-		kept bool
+		phase, gate string
+		kept        bool
 	}{
-		{"", true},
-		{workflow.ConstructionPlanGate, true},
-		{"functional-design", false},
-		{"build-and-test", false},
+		{"construction", "", true},
+		{"construction", workflow.ConstructionPlanGate, true},
+		{"construction", "functional-design", true},
+		{"construction", "questions", true},
+		{"operations", "build-and-test", true},
+		{"inception", "plan", false},
 	} {
-		t.Run(test.gate, func(t *testing.T) {
-			state := workflow.State{Vision: true, Environment: true, Phase: "construction", Stage: "Functional Design",
+		t.Run(test.phase+"/"+test.gate, func(t *testing.T) {
+			state := workflow.State{Vision: true, Environment: true, Phase: test.phase, Stage: "Functional Design",
 				Status: "Awaiting approval", Gate: test.gate, GateRevision: "gate-revision"}
 			if boundaryEligible(state) != test.kept {
 				t.Fatalf("eligibility for %q: %t", test.gate, !test.kept)

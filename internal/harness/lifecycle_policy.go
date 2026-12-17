@@ -47,8 +47,9 @@ func projectBoundary(state workflow.State, current, closed *Boundary, mode, revi
 		record.Mode = "closed"
 		return &record
 	}
-	if mode == "authorized" && current != nil && current.Revision == revision &&
-		(state.Gate == "" || state.Gate == workflow.ConstructionPlanGate) {
+	// Any stop inside Construction keeps the authorization. Eligibility already
+	// excludes stops outside it.
+	if mode == "authorized" && current != nil && current.Revision == revision {
 		record := *current
 		record.Mode = "authorized"
 		if started {
@@ -60,10 +61,10 @@ func projectBoundary(state workflow.State, current, closed *Boundary, mode, revi
 }
 
 func boundaryEligible(state workflow.State) bool {
-	if !state.Vision || !state.Environment || state.Stale || (state.Gate != "" && state.Gate != workflow.ConstructionPlanGate) {
+	continuing := state.Phase == "construction" || state.Phase == "operations"
+	if !state.Vision || !state.Environment || state.Stale || (state.Gate != "" && !continuing) {
 		return false
 	}
-	continuing := state.Phase == "construction" || state.Phase == "operations"
 	status := strings.ToLower(strings.TrimSpace(state.Status))
 	if !continuing && (state.Phase != "inception" || state.PhaseOutcomes["inception"] != "complete" ||
 		(status != "ready for handoff" && status != "inception approved")) {

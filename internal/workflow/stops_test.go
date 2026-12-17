@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -71,22 +72,24 @@ var humanStops = []struct {
 	{"units", UnitsPath,
 		stopBehavior{gate: "units", document: UnitsPath}, stopBehavior{gate: "units", document: UnitsPath, issue: true}},
 	{"functional-design", "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: "functional-design", document: "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md"}, stopBehavior{gate: "functional-design", document: "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md", issue: true}},
 	{"functional-design-questions", "aidlc-docs/construction/plans/u1-orders-functional-design-plan.md",
 		stopBehavior{}, stopBehavior{}},
 	{"nfr-requirements", "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: "nfr-requirements", document: "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md"}, stopBehavior{gate: "nfr-requirements", document: "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md", issue: true}},
 	{"nfr-design", "aidlc-docs/construction/u1-orders/nfr-design/nfr-design-patterns.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: "nfr-design", document: "aidlc-docs/construction/u1-orders/nfr-design/nfr-design-patterns.md"}, stopBehavior{gate: "nfr-design", document: "aidlc-docs/construction/u1-orders/nfr-design/nfr-design-patterns.md", issue: true}},
 	{"infrastructure-design", "aidlc-docs/construction/u1-orders/infrastructure-design/infrastructure-design.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: "infrastructure-design", document: "aidlc-docs/construction/u1-orders/infrastructure-design/infrastructure-design.md"}, stopBehavior{gate: "infrastructure-design", document: "aidlc-docs/construction/u1-orders/infrastructure-design/infrastructure-design.md", issue: true}},
 	{"code-plan", "aidlc-docs/construction/plans/u1-orders-code-generation-plan.md",
 		stopBehavior{gate: ConstructionPlanGate, document: "aidlc-docs/construction/plans/u1-orders-code-generation-plan.md"},
 		stopBehavior{issue: true}},
+	// Without a summary, the code stop reviews the approved plan.
 	{"code", "aidlc-docs/construction/u1-orders/code/code-summary.md",
-		stopBehavior{}, stopBehavior{}},
-	{"build-and-test", "aidlc-docs/construction/build-and-test/build-and-test-summary.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: CodeGate, document: "aidlc-docs/construction/u1-orders/code/code-summary.md"},
+		stopBehavior{gate: CodeGate, document: "aidlc-docs/construction/plans/u1-orders-code-generation-plan.md"}},
+	{"build-and-test", BuildAndTestPath,
+		stopBehavior{gate: "build-and-test", document: BuildAndTestPath}, stopBehavior{gate: "build-and-test", document: BuildAndTestPath, issue: true}},
 }
 
 func TestHumanStopMatrixCharacterization(t *testing.T) {
@@ -213,4 +216,86 @@ func TestExistingStopRevisionsAreUnchanged(t *testing.T) {
 	if err != nil || readErr != nil || state.GateRevision != ConstructionPlanRevision(state.GateDocument, data) {
 		t.Fatalf("construction plan revision changed: %+v %v %v", state, err, readErr)
 	}
+}
+
+func setConstructionStatus(t *testing.T, root, unit, stage, status string) {
+	t.Helper()
+	state := "# AI-DLC State Tracking\n\n## Current Status\n- **Lifecycle Phase**: CONSTRUCTION\n"
+	if unit != "" {
+		state += "- **Current Unit**: " + unit + "\n"
+	}
+	state += "- **Current Stage**: " + stage + "\n- **Status**: " + status + "\n"
+	if err := os.WriteFile(filepath.Join(root, stateSource), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConstructionStopsLocateTheUnitDocuments(t *testing.T) {
+	const folder = "aidlc-docs/construction/u1-orders/"
+	for _, test := range []struct {
+		fixture, unit, stage, status string
+		gate, document, issue        string
+		documents                    []string
+	}{
+		{fixture: "functional-design", unit: "u1-orders", stage: "Functional Design", status: "Awaiting approval",
+			gate: "functional-design", document: folder + "functional-design/business-logic-model.md",
+			documents: []string{folder + "functional-design/business-logic-model.md", folder + "functional-design/business-rules.md"}},
+		{fixture: "functional-design", unit: "Unit 1 - Orders", stage: "Design Funcional", status: "Aguardando aprovação",
+			gate: "functional-design", document: folder + "functional-design/business-logic-model.md"},
+		{fixture: "functional-design", stage: "Functional Design", status: "Awaiting approval",
+			gate: "functional-design", issue: "Identifique a unidade atual"},
+		{fixture: "infrastructure-design", unit: "u1", stage: "Infrastructure Design", status: "Awaiting approval",
+			gate: "infrastructure-design", document: folder + "infrastructure-design/infrastructure-design.md",
+			documents: []string{folder + "infrastructure-design/deployment-architecture.md", folder + "infrastructure-design/infrastructure-design.md",
+				"aidlc-docs/construction/shared-infrastructure.md"}},
+		{fixture: "nfr-design", unit: "u1-orders", stage: "NFR Design", status: "Aguardando revisão",
+			gate: "nfr-design", document: folder + "nfr-design/nfr-design-patterns.md"},
+		{fixture: "nfr-requirements", unit: "u1-orders", stage: "NFR Requirements", status: "Awaiting approval",
+			gate: "nfr-requirements", document: folder + "nfr-requirements/nfr-requirements.md"},
+		{fixture: "code", unit: "u1-orders", stage: "Code Generation - Part 2", status: "Awaiting code review",
+			gate: CodeGate, document: folder + "code/code-summary.md",
+			documents: []string{folder + "code/code-summary.md", "aidlc-docs/construction/plans/u1-orders-code-generation-plan.md"}},
+		{fixture: "code", unit: "u1-orders", stage: "Geração de Código - Parte 2", status: "Aguardando aprovação",
+			gate: CodeGate, document: folder + "code/code-summary.md"},
+		// An ambiguous Code Generation review keeps today's guidance without a stop.
+		{fixture: "code", unit: "u1-orders", stage: "Code Generation", status: "Awaiting approval", issue: "Confira Current Stage"},
+		{fixture: "build-and-test", stage: "Build and Test", status: "Awaiting approval", gate: "build-and-test",
+			document: BuildAndTestPath, documents: []string{BuildAndTestPath, "aidlc-docs/construction/build-and-test/unit-test-instructions.md"}},
+		{fixture: "build-and-test", stage: "Build and Test", status: "In progress"},
+	} {
+		t.Run(test.stage+"/"+test.unit, func(t *testing.T) {
+			root := copyStop(t, test.fixture)
+			setConstructionStatus(t, root, test.unit, test.stage, test.status)
+			state, err := InspectState(root)
+			if err != nil || state.Gate != test.gate || state.GateDocument != test.document {
+				t.Fatalf("stop: %+v %v", state, err)
+			}
+			if test.issue != "" {
+				if !strings.Contains(state.GateIssue, test.issue) || state.GateRevision != "" {
+					t.Fatalf("issue: %+v", state)
+				}
+				return
+			}
+			if test.gate != "" && (state.GateIssue != "" || state.GateRevision == "") {
+				t.Fatalf("stop without revision: %+v", state)
+			}
+			if test.documents != nil && !slices.Equal(state.reviewDocuments, test.documents) {
+				t.Fatalf("documents: %v", state.reviewDocuments)
+			}
+			if test.gate == "build-and-test" && state.GateUnit != "" || test.gate == "functional-design" && state.GateUnit != test.unit {
+				t.Fatalf("unit: %q", state.GateUnit)
+			}
+		})
+	}
+	t.Run("two candidate folders", func(t *testing.T) {
+		root := copyStop(t, "functional-design")
+		if err := os.MkdirAll(filepath.Join(root, "aidlc-docs/construction/u1-legacy/functional-design"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		setConstructionStatus(t, root, "u1", "Functional Design", "Awaiting approval")
+		state, err := InspectState(root)
+		if err != nil || state.Gate != "functional-design" || state.GateRevision != "" || !strings.Contains(state.GateIssue, "mais de uma pasta") {
+			t.Fatalf("ambiguous unit: %+v %v", state, err)
+		}
+	})
 }

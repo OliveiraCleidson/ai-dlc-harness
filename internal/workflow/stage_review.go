@@ -154,3 +154,155 @@ func applyDocumentReview(root *os.Root, state *State) {
 		}
 	}
 }
+
+const (
+	constructionFolder     = "aidlc-docs/construction"
+	BuildAndTestPath       = "aidlc-docs/construction/build-and-test/build-and-test-summary.md"
+	sharedInfrastructure   = "aidlc-docs/construction/shared-infrastructure.md"
+	CodeGate               = "code"
+	buildAndTestFolderName = "build-and-test"
+)
+
+// Main document of each unit-scoped design stop, inside construction/{unit}/{stage}/.
+var unitStopDocuments = map[string]string{
+	"functional-design":     "business-logic-model.md",
+	"nfr-requirements":      "nfr-requirements.md",
+	"nfr-design":            "nfr-design-patterns.md",
+	"infrastructure-design": "infrastructure-design.md",
+}
+
+var codeExecution = []string{"part 2", "parte 2", "code review", "revisão do código", "generation complete", "geração concluída"}
+
+// constructionStop finds the Construction approval stop described by the state,
+// other than the code generation plan, which keeps its own reader.
+func constructionStop(state State) string {
+	situation := strings.ToLower(state.Stage + " " + state.Status)
+	if state.Stale || state.Phase != "construction" ||
+		!awaitingReview(situation) && !strings.Contains(situation, "awaiting code review") {
+		return ""
+	}
+	definition := matchStage(state.Stage)
+	if definition == nil {
+		return ""
+	}
+	switch definition.ID {
+	case "functional-design", "nfr-requirements", "nfr-design", "infrastructure-design", "build-and-test":
+		return definition.Gate
+	case "code-generation":
+		situation = strings.NewReplacer("-", " ", "_", " ").Replace(situation)
+		for _, marker := range codeExecution {
+			if strings.Contains(situation, marker) {
+				return CodeGate
+			}
+		}
+	}
+	return ""
+}
+
+// unitFolder locates construction/{unit} with the rule used for code plans:
+// exactly one candidate, or none.
+func unitFolder(root *os.Root, markdown string) (string, error) {
+	unitName, shortName, unitCode := unitPlanNames(currentUnit(markdown))
+	if unitName == "" {
+		return "", errors.New("Identifique a unidade atual no estado do AI-DLC para localizar seus documentos.")
+	}
+	if err := checkProjectParents(root, constructionFolder+"/entry"); err != nil {
+		return "", err
+	}
+	directory, err := root.Open(constructionFolder)
+	if err != nil {
+		return "", errors.New(missingReviewDocument)
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(maxReviewFolder + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxReviewFolder {
+		return "", errors.New("Não foi possível identificar a pasta da unidade atual.")
+	}
+	selected := ""
+	for _, entry := range entries {
+		stem := strings.ToLower(entry.Name())
+		if !entry.IsDir() || stem == "plans" || stem == buildAndTestFolderName {
+			continue
+		}
+		matchesCode := unitCode != "" && (stem == unitCode || strings.HasPrefix(stem, unitCode+"-"))
+		if stem != unitName && stem != shortName && !matchesCode {
+			continue
+		}
+		if selected != "" {
+			return "", errors.New("Há mais de uma pasta possível para a unidade atual. Confira a unidade no estado do AI-DLC.")
+		}
+		selected = path.Join(constructionFolder, entry.Name())
+	}
+	if selected == "" {
+		return "", errors.New(missingReviewDocument)
+	}
+	return selected, nil
+}
+
+// constructionDocuments resolves the documents and revision of a Construction stop.
+func constructionDocuments(root *os.Root, gate, markdown string) documentReview {
+	var review documentReview
+	all := func(string) bool { return true }
+	if gate == "build-and-test" {
+		review.main = BuildAndTestPath
+		review.documents = markdownIn(root, path.Dir(BuildAndTestPath), all)
+	} else {
+		folder, err := unitFolder(root, markdown)
+		switch {
+		case gate == CodeGate:
+			// Summaries come first. Without them the approved plan is the document under review.
+			if err == nil {
+				review.documents = markdownIn(root, folder+"/code", all)
+			}
+			if len(review.documents) > 0 {
+				review.main = review.documents[0]
+			}
+			if plan, _, planErr := constructionReview(root, markdown); planErr == nil {
+				review.documents = append(review.documents, plan)
+				if review.main == "" {
+					review.main = plan
+				}
+			}
+		case err != nil:
+			review.issue = err.Error()
+			return review
+		default:
+			stage := path.Join(folder, gate)
+			review.main = path.Join(stage, unitStopDocuments[gate])
+			review.documents = markdownIn(root, stage, all)
+			if gate == "infrastructure-design" && hasDocument(root, sharedInfrastructure) {
+				review.documents = append(review.documents, sharedInfrastructure)
+			}
+		}
+	}
+	if review.main == "" || !slices.Contains(review.documents, review.main) {
+		review.issue = missingReviewDocument
+		return review
+	}
+	revision, err := setRevision(root, gate, review.documents)
+	if err != nil {
+		review.issue = missingReviewDocument
+		return review
+	}
+	review.revision = revision
+	return review
+}
+
+func applyConstructionReview(root *os.Root, state *State, markdown string) {
+	review := constructionDocuments(root, state.Gate, markdown)
+	state.GateUnit = currentUnit(markdown)
+	if state.Gate == "build-and-test" {
+		state.GateUnit = ""
+	}
+	state.GateDocument, state.reviewDocuments = review.main, review.documents
+	if review.issue != "" {
+		state.GateIssue = review.issue
+		return
+	}
+	state.GateRevision = review.revision
+	for _, name := range review.documents {
+		if !slices.ContainsFunc(state.Artifacts, func(artifact Artifact) bool { return artifact.Path == name }) {
+			state.Artifacts = append(state.Artifacts, Artifact{name, path.Base(name), "Revisão atual"})
+		}
+	}
+}
