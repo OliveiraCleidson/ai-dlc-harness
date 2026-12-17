@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- A durable AI-DLC journey that keeps preparation, requirement questions, and later approvals in one project conversation.
+- Revision-bound confirmation of the project vision and technical environment before Inception begins.
+- A recoverable project journal for publishing workflow artifacts and handoff documents, with receipts for saved answers and human decisions.
+- Go and Swift contract checks for helper routes, historical data, and native agent interactions, plus architectural checks selected by change scope.
+
+### Changed
+
+- Open requirements questions as cards after preparation is approved. Resume from saved answers after a connection interruption.
+- Restore project chat history across profile changes and preserve explicit Construction authorization.
+
+### Fixed
+
+- Reject extra or oversized JSON input before running a one-shot helper command. Keep diagnostics separate from helper responses.
+- Keep Go and Swift aligned on native question identifiers and choice labels.
+- Reap voice helper processes reliably when they terminate immediately.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
