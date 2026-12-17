@@ -82,7 +82,7 @@ func TestPurePolicies(t *testing.T) {
 		"aidlc/internal/harness":        {"turn_policy.go", "lifecycle_policy.go", "journey_policy.go"},
 		"aidlc/internal/projectimport":  {"policy.go"},
 		"aidlc/internal/projectupgrade": {"policy.go"},
-		"aidlc/internal/workflow":       {"stages.go", "route.go", "audit.go"},
+		"aidlc/internal/workflow":       {"stages.go", "route.go", "audit.go", "units.go", "code_plan.go"},
 	}
 	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-json", "./internal/harness", "./internal/projectimport", "./internal/projectupgrade", "./internal/workflow")
 	cmd.Dir = root

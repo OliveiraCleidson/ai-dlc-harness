@@ -14,7 +14,10 @@ type RouteStep struct {
 
 const maxRouteReason = 280
 
-var routeDecision = regexp.MustCompile(`(?i)\b(execute|skip|skipped)\b`)
+var (
+	routeDecision  = regexp.MustCompile(`(?i)\b(execute|skip|skipped)\b`)
+	rationaleLabel = regexp.MustCompile(`(?i)rationale|justificativa`)
+)
 
 // readRoute reads the EXECUTE or SKIP decision and the rationale of each
 // catalog stage named in a list item or heading. The first decision of a stage
@@ -80,16 +83,13 @@ func lineDecision(line string) string {
 }
 
 func cutRationale(line string) (string, string, bool) {
-	lower := strings.ToLower(line)
-	at := strings.Index(lower, "rationale")
-	if at < 0 {
-		at = strings.Index(lower, "justificativa")
-	}
-	if at < 0 {
+	found := rationaleLabel.FindStringIndex(line)
+	if found == nil {
 		return line, "", false
 	}
-	_, reason, found := strings.Cut(line[at:], ":")
-	if !found {
+	at := found[0]
+	_, reason, labeled := strings.Cut(line[at:], ":")
+	if !labeled {
 		return line[:at], "", false
 	}
 	reason = strings.TrimSpace(strings.Trim(strings.TrimSpace(reason), "*_"))
