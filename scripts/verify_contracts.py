@@ -342,15 +342,21 @@ def one_shot_inputs(helper, root, env):
 
     for command, limit in (("decide", 64 << 10), ("answers", 256 << 10), ("apply-construction-plan", 384 << 10)):
         baseline = rejection(command, b"{}")
+        oversized = f"excede o limite de {limit} bytes"
         for size in (limit - 1, limit, limit + 1):
             payload = b"{" + b" " * (size - 2) + b"}"
             actual = rejection(command, payload)
-            if (size <= limit and actual != baseline) or (size > limit and "unexpected EOF" not in actual):
+            if (size <= limit and actual != baseline) or (size > limit and oversized not in actual):
                 raise ContractFailure(f"FA34 {command} stdin: unexpected result for {size} bytes")
         if "unknown field" not in rejection(command, b'{"futureField": true}'):
             raise ContractFailure(f"FA36 {command} stdin: unknown field should be refused")
-        if rejection(command, b"{} {}") == baseline:
-            observe(root, f"FA34 {command} stdin: the decoder ignores trailing JSON after the first object")
+        if rejection(command, b"{} \t\r\n") != baseline:
+            raise ContractFailure(f"FA34 {command} stdin: trailing JSON whitespace should be accepted")
+        for suffix in (b" {}", b" broken"):
+            if "um único valor JSON" not in rejection(command, b"{}" + suffix):
+                raise ContractFailure(f"FA34 {command} stdin: trailing data reached the handler")
+        if oversized not in rejection(command, b"{}" + b" " * (limit - 1)):
+            raise ContractFailure(f"FA34 {command} stdin: trailing whitespace exceeded the byte limit")
     if workspace.exists():
         raise ContractFailure("FA34 stdin probes unexpectedly created the workspace")
 

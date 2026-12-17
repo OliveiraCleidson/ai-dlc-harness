@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,11 +172,7 @@ func main() {
 		encode(batch, err)
 	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "answers":
 		var submission workflow.QuestionSubmission
-		decoder := json.NewDecoder(io.LimitReader(os.Stdin, 256*1024))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&submission); err != nil {
-			fail(err)
-		}
+		decodeLimit(&submission, 256*1024)
 		batch, err := harness.SaveAnswers(context.Background(), arguments[2], submission)
 		encode(batch, err)
 	case len(arguments) == 2 && arguments[0] == "voice":
@@ -201,10 +198,21 @@ func decode(value any) {
 }
 
 func decodeLimit(value any, limit int64) {
-	decoder := json.NewDecoder(io.LimitReader(os.Stdin, limit))
+	payload, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+	if err != nil {
+		fail(err)
+	}
+	if int64(len(payload)) > limit {
+		fail(fmt.Errorf("a solicitação excede o limite de %d bytes", limit))
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		fail(err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		fail(errors.New("a solicitação deve conter um único valor JSON"))
 	}
 }
 
