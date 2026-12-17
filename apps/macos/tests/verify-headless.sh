@@ -3,16 +3,18 @@ set -eu
 
 cd "$(dirname "$0")/../../.."
 if [ "$#" -eq 0 ]; then
-    set -- policies transcript documents storage conversation presentation-core
+    set -- policies process transcript documents storage conversation presentation-core
 fi
 
 policies=false
+process=false
 conversation=false
 presentation_core=false
 transcript_groups=
 for suite do
     case "$suite" in
         policies) policies=true ;;
+        process) process=true ;;
         transcript|documents|storage) transcript_groups="$transcript_groups $suite" ;;
         conversation) conversation=true ;;
         presentation-core) presentation_core=true ;;
@@ -30,6 +32,12 @@ if "$policies"; then
         apps/macos/tests/WorkflowGateRegression.swift apps/macos/tests/ArchitectureCoreRegression.swift \
         -o "$test_root/policies"
     "$test_root/policies"
+fi
+
+if "$process"; then
+    swiftc -swift-version 6 apps/macos/AIDLC/Process/ProcessMode.swift apps/macos/AIDLC/Process/ProcessOverview.swift \
+        apps/macos/tests/ProcessRegression.swift -o "$test_root/process"
+    "$test_root/process"
 fi
 
 if [ -n "$transcript_groups" ]; then

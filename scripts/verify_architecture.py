@@ -19,7 +19,7 @@ from verify_contracts import ContractFailure, ROOT, execute
 APP = Path("apps/macos/AIDLC")
 CONVERSATIONS = APP / "Conversations"
 POLICIES = [CONVERSATIONS / f"{name}.swift" for name in ("ConversationRecovery", "ComposerPolicy", "ChatQuestions")] + [
-    APP / "Workflow/WorkflowGateCatalog.swift", APP / "Process/ProcessOverview.swift"]
+    APP / "Workflow/WorkflowGateCatalog.swift", APP / "Process/ProcessOverview.swift", APP / "Process/ProcessMode.swift"]
 QUESTION = [CONVERSATIONS / "Presentation/ChatQuestionCard.swift", CONVERSATIONS / "ChatQuestions.swift",
             APP / "App/AppTypography.swift", APP / "Workspace/WorkspaceButtonStyle.swift"]
 MARKDOWN = [CONVERSATIONS / "Presentation/ChatMarkdownView.swift", CONVERSATIONS / "ChatMarkdown.swift",
@@ -163,7 +163,7 @@ def swift_boundaries(compiler):
             if edge in existing:
                 raise ContractFailure(f"FA05 duplicate exception {edge}")
             existing.add(edge)
-    sources = [path for area in ("Workflow", "Artifacts") for path in sorted((ROOT / APP / area).glob("*.swift"))]
+    sources = [path for area in ("Workflow", "Artifacts", "Process") for path in sorted((ROOT / APP / area).glob("*.swift"))]
     plugins = swift_plugin_flags(compiler, sources[0])
     observed = set()
     for path in sources:

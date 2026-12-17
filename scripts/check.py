@@ -16,7 +16,7 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parent.parent
 MAC_TESTS = "apps/macos/tests/"
 APP = "apps/macos/AIDLC/"
-SWIFT = ("policies", "transcript", "documents", "storage", "conversation", "presentation-core")
+SWIFT = ("policies", "process", "transcript", "documents", "storage", "conversation", "presentation-core")
 GUI = ("onboarding", "codex-fixture", "workflow-fixture", "agent-context",
        "workspace-shell", "workspace-restore", "import-project", "project-upgrade")
 PRESENTATION_GUI = (
@@ -184,6 +184,8 @@ RULES = (
     ((MAC_TESTS + "verify-headless.sh",), SWIFT_ALL + SELECTOR),
     ((MAC_TESTS + "ArchitectureCoreRegression.swift", MAC_TESTS + "WorkflowGateRegression.swift",
       APP + "Workflow/WorkflowGateCatalog.swift"), checks("swift", "policies")),
+    ((MAC_TESTS + "ProcessRegression.swift", APP + "Process/ProcessMode.swift", APP + "Process/ProcessOverview.swift"),
+     checks("swift", "process")),
     ((MAC_TESTS + "ChatTranscriptRegression.swift",), checks("swift", "transcript", "storage", "documents")),
     ((MAC_TESTS + "ConversationRegression.swift",), checks("swift", "conversation")),
     ((MAC_TESTS + "verify-onboarding.sh", MAC_TESTS + "OnboardingRegression.swift"), BUILD + GUI_ALL),
