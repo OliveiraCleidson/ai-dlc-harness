@@ -5,10 +5,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -184,6 +187,71 @@ func questionDocument(state State) (document string, waiting bool) {
 	return document, document != ""
 }
 
+// Construction stages whose question batches live in construction/plans/{unit}-{stage}-plan.md.
+var constructionQuestionStages = []string{"functional-design", "nfr-requirements", "nfr-design", "infrastructure-design"}
+
+// constructionQuestionStage returns the unit-scoped stage waiting for answers.
+func constructionQuestionStage(state State) string {
+	if state.Stale || state.Phase != "construction" ||
+		!waitingForAnswers(strings.ToLower(state.Status)) && !waitingForAnswers(strings.ToLower(state.Stage)) {
+		return ""
+	}
+	if definition := matchStage(state.Stage); definition != nil && slices.Contains(constructionQuestionStages, definition.ID) {
+		return definition.ID
+	}
+	return ""
+}
+
+// constructionQuestionDocument locates the question batch of the current unit
+// with the code plan rule: one candidate, or none.
+func constructionQuestionDocument(root *os.Root, markdown, stage string) (string, error) {
+	unitName, shortName, unitCode := unitPlanNames(currentUnit(markdown))
+	if unitName == "" {
+		return "", errors.New("Identifique a unidade atual no estado do AI-DLC para localizar as perguntas.")
+	}
+	if err := checkProjectParents(root, constructionPlans+"/entry"); err != nil {
+		return "", err
+	}
+	suffix := "-" + stage + "-plan.md"
+	directory, err := root.Open(constructionPlans)
+	if err != nil {
+		return "", errors.New("O agente precisa preparar um documento válido para exibir as perguntas desta etapa.")
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(maxReviewFolder + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxReviewFolder {
+		return "", errors.New("Não foi possível identificar o documento de perguntas da unidade atual.")
+	}
+	selected := ""
+	for _, entry := range entries {
+		stem, ok := strings.CutSuffix(strings.ToLower(entry.Name()), suffix)
+		if !ok || !entry.Type().IsRegular() || stem == "" {
+			continue
+		}
+		matchesCode := unitCode != "" && (stem == unitCode || strings.HasPrefix(stem, unitCode+"-"))
+		if stem != unitName && stem != shortName && !matchesCode {
+			continue
+		}
+		if selected != "" {
+			return "", errors.New("Há mais de um documento de perguntas possível. Confira a unidade atual no estado do AI-DLC.")
+		}
+		selected = path.Join(constructionPlans, entry.Name())
+	}
+	if selected == "" {
+		return "", errors.New("O agente precisa preparar um documento válido para exibir as perguntas desta etapa.")
+	}
+	return selected, nil
+}
+
+// expectedConstructionQuestions names the batch the agent should prepare when none exists yet.
+func expectedConstructionQuestions(markdown, stage string) string {
+	name, _, _ := unitPlanNames(currentUnit(markdown))
+	if name == "" {
+		return ""
+	}
+	return path.Join(constructionPlans, name+"-"+stage+"-plan.md")
+}
+
 func waitingForAnswers(situation string) bool {
 	for _, match := range answerWait.FindAllStringIndex(situation, -1) {
 		if !answerWaitNegation.MatchString(situation[:match[0]]) && !answerWaitCompleted.MatchString(situation[match[1]:]) {
@@ -202,6 +270,10 @@ func activeQuestionDocument(root *os.Root) (document string, hasState bool, err 
 		return "", false, err
 	}
 	phase, stage, status := readProgress(string(data))
+	if unitStage := constructionQuestionStage(State{Phase: phase, Stage: stage, Status: status}); unitStage != "" {
+		document, err := constructionQuestionDocument(root, string(data), unitStage)
+		return document, true, err
+	}
 	document, waiting := questionDocument(State{Phase: phase, Stage: stage, Status: status})
 	if document == "" && waiting {
 		return "", true, errors.New("o estado não identifica um único documento de perguntas")

@@ -35,6 +35,12 @@ func TestTurnPolicy(t *testing.T) {
 			state: workflow.State{Phase: "inception", Stage: "User Stories - Part 2", Gate: workflow.StoriesGate, GateRevision: "stories-v1",
 				GateDocument: workflow.StoriesPath},
 			intent: &Intent{ID: "stories", Gate: workflow.StoriesGate, Revision: "stories-v1", Operation: "approve"}, wantReceipt: true},
+		{name: "prepare Construction questions in the Construction session", boundary: authorized, construction: true,
+			state:  workflow.State{Phase: "construction", Gate: "questions", QuestionRecoveryRevision: "missing"},
+			intent: &Intent{ID: "prepare", Gate: "questions", Revision: "missing", Operation: PrepareQuestionsOperation}},
+		{name: "prepare Inception questions only in planning", construction: true, boundary: authorized,
+			state:  workflow.State{Phase: "inception", Gate: "questions", QuestionRecoveryRevision: "missing"},
+			intent: &Intent{ID: "prepare", Gate: "questions", Revision: "missing", Operation: PrepareQuestionsOperation}, wantError: "etapa de perguntas mudou"},
 		{name: "resume current Construction", boundary: authorized, construction: true,
 			intent: &Intent{ID: "resume", Gate: "construction", Revision: authorized.Revision, Operation: resumeConstructionOperation}},
 	} {

@@ -45,7 +45,8 @@ func planTurn(state workflow.State, boundary *Boundary, construction bool, inten
 		return nil, nil
 	}
 	if intent != nil && intent.Operation == PrepareQuestionsOperation {
-		if construction || intent.Gate != "questions" || state.Gate != "questions" || intent.ID == "" ||
+		// Construction batches are prepared by the Construction session, Inception batches by planning.
+		if construction != (state.Phase == "construction") || intent.Gate != "questions" || state.Gate != "questions" || intent.ID == "" ||
 			state.QuestionRecoveryRevision == "" || intent.Revision != state.QuestionRecoveryRevision {
 			return nil, errors.New("a etapa de perguntas mudou. Atualize o andamento para conferir o documento atual")
 		}
@@ -104,6 +105,10 @@ func confirmTurnReceipt(state workflow.State, intent Intent) error {
 	if intent.Operation == "approve" && state.Gate == intent.Gate && state.GateRevision == intent.Revision &&
 		(intent.Gate != "design" || state.VisualReview == nil || !state.VisualReview.Approved) {
 		return fmt.Errorf("a aprovação foi enviada. A etapa %s ainda aguarda confirmação", state.Stage)
+	}
+	if (intent.Operation == "answer" || intent.Operation == resumeAnswersOperation) &&
+		state.Gate == "questions" && state.GateRevision == intent.Revision {
+		return errors.New("as respostas permanecem gravadas. O agente ainda não publicou a próxima revisão")
 	}
 	return nil
 }

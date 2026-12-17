@@ -73,8 +73,10 @@ var humanStops = []struct {
 		stopBehavior{gate: "units", document: UnitsPath}, stopBehavior{gate: "units", document: UnitsPath, issue: true}},
 	{"functional-design", "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md",
 		stopBehavior{gate: "functional-design", document: "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md"}, stopBehavior{gate: "functional-design", document: "aidlc-docs/construction/u1-orders/functional-design/business-logic-model.md", issue: true}},
+	// A missing Construction batch keeps the questions stop with recovery.
 	{"functional-design-questions", "aidlc-docs/construction/plans/u1-orders-functional-design-plan.md",
-		stopBehavior{}, stopBehavior{}},
+		stopBehavior{gate: "questions", document: "aidlc-docs/construction/plans/u1-orders-functional-design-plan.md"},
+		stopBehavior{gate: "questions", document: "aidlc-docs/construction/plans/u1-orders-functional-design-plan.md", issue: true}},
 	{"nfr-requirements", "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md",
 		stopBehavior{gate: "nfr-requirements", document: "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md"}, stopBehavior{gate: "nfr-requirements", document: "aidlc-docs/construction/u1-orders/nfr-requirements/nfr-requirements.md", issue: true}},
 	{"nfr-design", "aidlc-docs/construction/u1-orders/nfr-design/nfr-design-patterns.md",

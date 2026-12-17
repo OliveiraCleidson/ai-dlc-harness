@@ -406,12 +406,19 @@ func (store *Store) ConfirmConstructionProgress(intent *Intent) error {
 		(checkpoint.Phase == "construction" && state.Phase == "inception") {
 		return errors.New("Construction retornou um andamento incompatível com a etapa confirmada")
 	}
+	// Compatible progress is confirmed even when the decision is not yet
+	// satisfied. The receipt then stays pending and visible to the person.
+	var confirmed *Intent
+	var pending error
 	if intent != nil {
-		if err := confirmTurnReceipt(state, *intent); err != nil {
-			return err
+		if pending = confirmTurnReceipt(state, *intent); pending == nil {
+			confirmed = intent
 		}
 	}
-	return store.recordPublication(journeyPublication{Step: step, Checkpoint: checkpoint.withState(state), Intent: intent})
+	if err := store.recordPublication(journeyPublication{Step: step, Checkpoint: checkpoint.withState(state), Intent: confirmed}); err != nil {
+		return err
+	}
+	return pending
 }
 
 func fileDigest(data []byte) string {

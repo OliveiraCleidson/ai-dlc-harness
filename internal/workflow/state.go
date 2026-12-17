@@ -104,6 +104,18 @@ func projectState(workspace, source string, persist bool) (State, error) {
 			}
 		}
 	}
+	if unitStage := constructionQuestionStage(state); unitStage != "" {
+		state.Gate, state.GateUnit = "questions", currentUnit(string(data))
+		document, err := constructionQuestionDocument(root, string(data), unitStage)
+		if err != nil {
+			// Recovery prepares the batch where the agent is expected to write it.
+			document = expectedConstructionQuestions(string(data), unitStage)
+			if document == "" {
+				state.GateIssue = err.Error()
+			}
+		}
+		state.GateDocument = document
+	}
 	if stop := constructionStop(state); stop != "" && state.Gate == "" {
 		state.Gate = stop
 		applyConstructionReview(root, &state, string(data))
@@ -144,9 +156,13 @@ func projectState(workspace, source string, persist bool) (State, error) {
 	case "units", ReverseEngineeringGate, StoriesGate:
 		applyDocumentReview(root, &state)
 	case "questions":
-		state.GateDocument, _ = questionDocument(state)
+		if state.Phase != "construction" {
+			state.GateDocument, _ = questionDocument(state)
+		}
 		if state.GateDocument == "" {
-			state.GateIssue = "Confira Current Stage no bloco Current Status. O campo precisa indicar uma única etapa para localizar as perguntas."
+			if state.GateIssue == "" {
+				state.GateIssue = "Confira Current Stage no bloco Current Status. O campo precisa indicar uma única etapa para localizar as perguntas."
+			}
 		} else {
 			questions, _, readErr := readQuestions(root, state.GateDocument)
 			batch, parseErr := parseQuestions(state.GateDocument, questions)
