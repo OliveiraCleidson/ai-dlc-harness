@@ -532,7 +532,10 @@ struct ProjectWorkspace: View {
                                           waitingForAgents: waitingForAgents, showsNewConversation: false, onConfigure: onConfigure)
                 }
             case .file(let document):
-                if let selected {
+                if document.path == WorkspaceDocument.workflowStatePath,
+                   let selected, let item = progress[selected.id], item.awaitsFirstQuestionsDocument {
+                    pendingWorkflowState(item)
+                } else if let selected {
                     ProjectDocumentReader(project: selected, document: document,
                                           revision: model.state.documentRevisions[selected.id, default: 0],
                                           onMode: { mode in
@@ -563,6 +566,24 @@ struct ProjectWorkspace: View {
             }
         }
         .id(SurfaceIdentity(scope: scope, tab: tab.id))
+    }
+
+    private func pendingWorkflowState(_ item: ProjectProgress) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Estado do AI-DLC", systemImage: "list.bullet.clipboard")
+                .font(AppTypography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("workflow-pending-state")
+            Text([item.title, item.stage, item.workspaceStatus].compactMap { $0 }.joined(separator: " · "))
+                .font(AppTypography.label)
+            Text("O documento de estado será publicado quando as primeiras perguntas estiverem prontas.")
+                .font(AppTypography.body)
+                .foregroundStyle(AppTypography.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 480, alignment: .leading)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private struct SurfaceIdentity: Hashable {
@@ -756,7 +777,7 @@ struct ProjectWorkspace: View {
                     Button("Abrir plano da unidade", systemImage: "doc.text") { tabs.openFile(path, in: .project(project.id)) }
                 } else {
                     Button("Abrir estado do AI-DLC", systemImage: "doc.text") {
-                        tabs.openFile("aidlc-docs/aidlc-state.md", in: .project(project.id))
+                        tabs.openFile(WorkspaceDocument.workflowStatePath, in: .project(project.id))
                     }
                 }
             }
@@ -776,7 +797,7 @@ struct ProjectWorkspace: View {
             Text(issue).foregroundStyle(AppTypography.secondaryText)
         }
         Button("Abrir estado do AI-DLC", systemImage: "doc.text") {
-            tabs.openFile("aidlc-docs/aidlc-state.md", in: .project(project.id))
+            tabs.openFile(WorkspaceDocument.workflowStatePath, in: .project(project.id))
         }
         .accessibilityIdentifier("construction-review-state")
     }
@@ -924,10 +945,8 @@ struct ProjectWorkspace: View {
                     }
                     .font(AppTypography.label)
                 }
-                let next = item.gate == "questions" ? "Aguardando respostas" : item.gate == "review" ? "Revisar requisitos" :
-                    item.gate == "design" ? "Revisar design" : item.status
                 let activity = session.target?.project?.project.id == project.id ? backgroundActivity : nil
-                let status = Text([item.title, item.stage, legacyEntry ? item.status : next].compactMap { $0 }.joined(separator: " · "))
+                let status = Text([item.title, item.stage, legacyEntry ? item.status : item.workspaceStatus].compactMap { $0 }.joined(separator: " · "))
                     .foregroundStyle(AppTypography.secondaryText)
                 if !legacyEntry, item.boundary?.mode != .closed, activity != nil || item.decision != nil,
                    tabs.active(in: scope).id != .main || (compact && documentsVisible) {

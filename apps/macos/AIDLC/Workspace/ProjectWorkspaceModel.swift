@@ -53,6 +53,20 @@ struct ProjectProgress: Decodable, Sendable {
 
     var unresolvedConstructionReview: Bool { phase == "construction" && gate == nil && gateIssue != nil }
 
+    var awaitsFirstQuestionsDocument: Bool {
+        journey?.step == "first-questions" && questionRecoveryRevision != nil &&
+            artifacts?.contains { $0.path == WorkspaceDocument.workflowStatePath } != true
+    }
+
+    var workspaceStatus: String? {
+        switch gate {
+        case "questions": questionRecoveryRevision == nil ? "Aguardando respostas" : "Perguntas a preparar"
+        case "review": "Revisar requisitos"
+        case "design": "Revisar design"
+        default: status
+        }
+    }
+
     var planReviewScope: ConstructionPlanReviewModel.Scope? {
         guard gate == "construction-plan", let gateDocument, let gateRevision, let gateUnit else { return nil }
         return .init(document: gateDocument, revision: gateRevision, unit: gateUnit)

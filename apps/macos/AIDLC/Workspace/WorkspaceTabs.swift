@@ -2,6 +2,7 @@ import Combine
 import Foundation
 
 struct WorkspaceDocument: Equatable {
+    static let workflowStatePath = "aidlc-docs/aidlc-state.md"
     static let prototypePath = "aidlc-docs/inception/application-design/prototype/index.html"
     enum Mode: Equatable { case preview, source }
     let path: String
