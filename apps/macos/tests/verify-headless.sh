@@ -36,6 +36,7 @@ fi
 
 if "$process"; then
     swiftc -swift-version 6 apps/macos/AIDLC/Process/ProcessMode.swift apps/macos/AIDLC/Process/ProcessOverview.swift \
+        apps/macos/AIDLC/Process/ProcessOverviewModel.swift \
         apps/macos/tests/ProcessRegression.swift -o "$test_root/process"
     "$test_root/process"
 fi

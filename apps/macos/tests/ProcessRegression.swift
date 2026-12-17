@@ -2,12 +2,14 @@ import Foundation
 
 @main
 struct ProcessRegression {
-    static func main() {
+    @MainActor
+    static func main() async {
         verifyPolicyTable()
         verifyRefusedActions()
         verifyPresentation()
         verifyOverviewDecoding()
-        print("process: mode policy, actions, presentation, and overview decoding")
+        await verifyOverviewModel()
+        print("process: mode policy, actions, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -126,5 +128,141 @@ struct ProcessRegression {
         }
         precondition(overview.units.first?.column == "future-column" && overview.work == nil && overview.codePlan == nil &&
                      overview.timeline.first?.at == nil && overview.truncated == ["timeline"], "overview fields")
+    }
+
+    // MARK: - Overview model
+
+    struct ReadFailure: LocalizedError {
+        var errorDescription: String? { "Falha simulada na leitura." }
+    }
+
+    /// A helper whose answers the test releases one by one.
+    @MainActor
+    final class FakeHelper {
+        private(set) var requests: [String] = []
+        private var pending: [CheckedContinuation<ProcessOverview, any Error>?] = []
+
+        func load(_ workspace: String) async throws -> ProcessOverview {
+            try await withCheckedThrowingContinuation { continuation in
+                requests.append(workspace)
+                pending.append(continuation)
+            }
+        }
+
+        var waiting: Int { pending.compactMap { $0 }.count }
+
+        func answer(_ index: Int, _ result: Result<ProcessOverview, any Error>) {
+            pending[index]?.resume(with: result)
+            pending[index] = nil
+        }
+    }
+
+    /// A clock that only advances when the test ticks it.
+    @MainActor
+    final class FakeClock {
+        private var sleepers: [UUID: CheckedContinuation<Void, any Error>] = [:]
+        var sleeping: Int { sleepers.count }
+
+        func sleep() async throws {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    sleepers[id] = continuation
+                }
+            } onCancel: {
+                Task { @MainActor in self.wake(id, with: .failure(CancellationError())) }
+            }
+        }
+
+        func tick() {
+            for id in Array(sleepers.keys) { wake(id, with: .success(())) }
+        }
+
+        private func wake(_ id: UUID, with result: Result<Void, any Error>) {
+            sleepers.removeValue(forKey: id)?.resume(with: result)
+        }
+    }
+
+    @MainActor
+    private static func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    private static func overview(_ revision: String) -> ProcessOverview {
+        ProcessOverview(version: 1, stateRevision: revision, work: nil, route: [], units: [], stories: [], codePlan: nil,
+                        timeline: [], issues: [], truncated: [])
+    }
+
+    @MainActor
+    private static func verifyOverviewModel() async {
+        let helper = FakeHelper()
+        let clock = FakeClock()
+        let model = ProcessOverviewModel(loader: { try await helper.load($0) }, sleeper: { _ in try await clock.sleep() })
+        let first = UUID(), second = UUID()
+
+        // Switching projects mid-read drops the late answer of the first one.
+        model.show(project: first, workspace: "/a")
+        await settle()
+        model.show(project: second, workspace: "/b")
+        await settle()
+        precondition(helper.requests == ["/a", "/b"] && model.snapshot == nil, "both projects requested")
+        helper.answer(0, .success(overview("a")))
+        await settle()
+        precondition(model.snapshot == nil && model.loading, "late answer from another project is dropped")
+        helper.answer(1, .success(overview("b")))
+        await settle()
+        precondition(model.snapshot?.overview.stateRevision == "b" && model.snapshot?.provisional == false && !model.loading, "current answer")
+
+        // An older request that answers after a newer one is dropped too.
+        model.reload()
+        model.reload()
+        await settle()
+        helper.answer(3, .success(overview("b3")))
+        helper.answer(2, .success(overview("b2")))
+        await settle()
+        precondition(model.snapshot?.overview.stateRevision == "b3", "older attempt is dropped")
+
+        // An error after success keeps the data and explains the failure.
+        model.reload()
+        await settle()
+        helper.answer(4, .failure(ReadFailure()))
+        await settle()
+        precondition(model.snapshot?.overview.stateRevision == "b3" && model.error == "Falha simulada na leitura.", "error after success")
+
+        // A visible Construction turn reads on every tick, marked provisional.
+        model.update(.init(turnRunning: true, construction: true, visible: true))
+        await settle()
+        precondition(clock.sleeping == 1 && helper.waiting == 0, "polling waits on the clock")
+        clock.tick()
+        await settle()
+        precondition(helper.requests.count == 6, "one read per tick")
+        helper.answer(5, .success(overview("running")))
+        await settle()
+        precondition(model.snapshot?.provisional == true && model.error == nil, "data read during the turn is provisional")
+
+        // A hidden window stops reading, even when the clock advances.
+        model.update(.init(turnRunning: true, construction: true, visible: false))
+        await settle()
+        clock.tick()
+        await settle()
+        precondition(clock.sleeping == 0 && helper.requests.count == 6, "hidden window does not read")
+
+        // Inception turns never poll.
+        model.update(.init(turnRunning: true, construction: false, visible: true))
+        await settle()
+        precondition(clock.sleeping == 0, "no polling outside Construction")
+        helper.answer(6, .success(overview("shown")))
+        await settle()
+
+        // The end of the turn reads once more and confirms the data.
+        model.update(.init(turnRunning: true, construction: true, visible: true))
+        await settle()
+        let before = helper.requests.count
+        model.update(.init(turnRunning: false, construction: true, visible: true))
+        await settle()
+        precondition(clock.sleeping == 0 && helper.requests.count == before + 1, "turn end reads once and stops polling")
+        helper.answer(before, .success(overview("confirmed")))
+        await settle()
+        precondition(model.snapshot == .init(overview: overview("confirmed"), provisional: false), "confirmed after the turn")
     }
 }
