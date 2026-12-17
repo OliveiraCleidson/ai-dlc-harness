@@ -982,7 +982,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let design = aidlc.appendingPathComponent("inception/application-design")
         try press("Preparar projeto")
         try press("Revisar e iniciar Inception")
-        try press("Iniciar Inception")
+        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         try press("workflow-option-A")
         try press("Revisar respostas")
         try press("Enviar respostas")
@@ -1285,7 +1285,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Enviar")
         _ = try wait("ambiente preparado em outro turno") { locate("Ambiente preparado pelo Codex.") }
         try press("Revisar e iniciar Inception")
-        try press("Iniciar Inception")
+        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         _ = try wait("perguntas do AI-DLC abertas no Codex") { locate("workflow-option-A") }
         guard try sqlite("SELECT id FROM chats WHERE agent LIKE 'project:%:journey';") == originalJourney,
               try sqlite("""
@@ -1369,7 +1369,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         print("Kiro real no app escreveu as duas entradas.")
         try press("Revisar e iniciar Inception")
-        try press("Iniciar Inception")
+        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         try expectKiro("a abertura das perguntas") { locate("workflow-option-A") != nil }
         let count = try wait("contagem de perguntas") { (1...50).first { locate("Pergunta 1 de \($0)") != nil } }
         for index in 0..<count {
@@ -1444,7 +1444,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             try enter("", into: "chat-composer")
         }
         try press("Revisar e iniciar Inception")
-        try press("Iniciar Inception")
+        try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         _ = try wait("pergunta inicial") { locate("Pergunta 1 de 2") }
         let questionPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
         let project = projectRoot.appendingPathComponent("meu-primeiro-projeto", isDirectory: true)
@@ -1516,6 +1516,13 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let alternative = try wait("alternativa na segunda janela") { find("workflow-option-B", in: secondWindow) }
         guard AXUIElementPerformAction(alternative, kAXPressAction as CFString) == .success else {
             throw RegressionFailure(message: "Não foi possível editar a resposta na segunda janela.")
+        }
+        _ = try wait("segunda janela persistiu a alternativa antes de trocar o foco") {
+            (try? sqlite("""
+                SELECT json_extract(value, '$.option')
+                FROM workflow_drafts, json_each(payload, '$.answers')
+                WHERE workflow_drafts.id LIKE 'questions:%' AND json_extract(value, '$.id')='1';
+                """)) == "B" ? true : nil
         }
         pressKey(50, modifiers: .maskCommand)
         _ = try wait("formulário atualizado ao retornar à janela original") {

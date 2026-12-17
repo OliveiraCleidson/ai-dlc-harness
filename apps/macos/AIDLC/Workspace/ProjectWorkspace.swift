@@ -1059,7 +1059,12 @@ private struct ProjectWorkflowChat: View {
     let openConsultation: (() -> Void)?
     let confirmPreparation: (String) -> Void
     let start: () -> Void
-    @State private var preparationReview: String?
+    private struct PreparationReview: Identifiable {
+        let revision: String
+        var id: String { revision }
+    }
+
+    @State private var preparationReview: PreparationReview?
 
     private var actionTitle: String? {
         guard coordinator else { return nil }
@@ -1082,7 +1087,7 @@ private struct ProjectWorkflowChat: View {
                     preparationArtifact("Ambiente técnico", path: "tech-env.md", exists: item.environment)
                     Spacer()
                     if let revision = item.journey?.preparationRevision {
-                        Button("Revisar e iniciar Inception") { preparationReview = revision }
+                        Button("Revisar e iniciar Inception") { preparationReview = PreparationReview(revision: revision) }
                             .buttonStyle(.borderedProminent)
                     } else {
                         Button("Preparar projeto", action: start)
@@ -1114,13 +1119,28 @@ private struct ProjectWorkflowChat: View {
                                   onConfigure: onConfigure)
                 .id(conversation.target)
         }
-        .confirmationDialog("Iniciar Inception?", isPresented: Binding(
-            get: { preparationReview != nil }, set: { if !$0 { preparationReview = nil } }
-        ), titleVisibility: .visible, presenting: preparationReview) { revision in
-            Button("Iniciar Inception") { confirmPreparation(revision) }
-                .disabled(item.journey?.preparationRevision != revision || conversation.status == .waiting)
-        } message: { _ in
-            Text("Confirme a revisão atual da visão e do ambiente técnico. O agente vai preparar as perguntas de requisitos nesta conversa.")
+        .sheet(item: $preparationReview) { review in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Iniciar Inception?").font(AppTypography.label)
+                Text("Confirme a revisão atual da visão e do ambiente técnico. O agente vai preparar as perguntas de requisitos nesta conversa.")
+                    .font(AppTypography.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Agora não") { preparationReview = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Iniciar Inception") {
+                        preparationReview = nil
+                        confirmPreparation(review.revision)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(item.journey?.preparationRevision != review.revision || conversation.status == .waiting)
+                    .accessibilityIdentifier("confirm-preparation-start")
+                }
+            }
+            .padding(20)
+            .frame(width: 410)
         }
     }
 
