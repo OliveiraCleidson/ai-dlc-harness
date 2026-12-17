@@ -18,7 +18,8 @@ from verify_contracts import ContractFailure, ROOT, execute
 
 APP = Path("apps/macos/AIDLC")
 CONVERSATIONS = APP / "Conversations"
-POLICIES = [CONVERSATIONS / f"{name}.swift" for name in ("ConversationRecovery", "ComposerPolicy", "ChatQuestions")]
+POLICIES = [CONVERSATIONS / f"{name}.swift" for name in ("ConversationRecovery", "ComposerPolicy", "ChatQuestions")] + [
+    APP / "Workflow/WorkflowGateCatalog.swift"]
 QUESTION = [CONVERSATIONS / "Presentation/ChatQuestionCard.swift", CONVERSATIONS / "ChatQuestions.swift",
             APP / "App/AppTypography.swift", APP / "Workspace/WorkspaceButtonStyle.swift"]
 MARKDOWN = [CONVERSATIONS / "Presentation/ChatMarkdownView.swift", CONVERSATIONS / "ChatMarkdown.swift",

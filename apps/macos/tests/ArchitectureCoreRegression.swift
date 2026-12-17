@@ -6,6 +6,7 @@ struct ArchitectureCoreRegression {
         verifyComposerInput()
         verifyRecovery()
         verifyArtifactReferences()
+        WorkflowGateRegression.verify()
     }
 
     private static func verifyComposerInput() {

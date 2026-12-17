@@ -26,7 +26,8 @@ trap 'rm -rf "$test_root"' EXIT
 if "$policies"; then
     swiftc -swift-version 6 apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
         apps/macos/AIDLC/Conversations/ComposerPolicy.swift \
-        apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/tests/ArchitectureCoreRegression.swift \
+        apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/AIDLC/Workflow/WorkflowGateCatalog.swift \
+        apps/macos/tests/WorkflowGateRegression.swift apps/macos/tests/ArchitectureCoreRegression.swift \
         -o "$test_root/policies"
     "$test_root/policies"
 fi

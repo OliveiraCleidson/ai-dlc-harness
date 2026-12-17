@@ -26,41 +26,21 @@ final class WorkflowDecision: ObservableObject {
         let document: String?
         let approvalStarted: Bool
         let questionRecoveryRevision: String?
+        var unit: String? = nil
         var isDesign: Bool { kind == "design" }
-        var isConstructionPlan: Bool { kind == "construction-plan" }
+        var isConstructionPlan: Bool { kind == WorkflowGateCatalog.constructionPlan }
+        var entry: WorkflowGateCatalog.Entry? { WorkflowGateCatalog.entry(kind) }
+        /// Approval is offered only for kinds this app knows.
+        var isKnown: Bool { entry != nil }
+        var isConstruction: Bool { entry?.phase == .construction }
         var reviewPaths: [String] {
             if isDesign { return visual?.paths ?? [] }
-            if isConstructionPlan, let document { return [document] }
-            return []
+            guard entry?.requiresViewing == true, let documentPath else { return [] }
+            return [documentPath]
         }
-        var subject: String {
-            switch kind {
-            case "plan": "o plano do workflow"
-            case "units": "a divisão em unidades"
-            case "design": "o design da aplicação"
-            case "construction-plan": "o plano de geração de código"
-            default: "os requisitos"
-            }
-        }
-        var documentPath: String {
-            if let document { return document }
-            return switch kind {
-            case "plan": "aidlc-docs/inception/plans/execution-plan.md"
-            case "units": "aidlc-docs/inception/application-design/unit-of-work.md"
-            case "design": "aidlc-docs/inception/application-design/application-design.md"
-            default: WorkflowDecision.requirementsPath
-            }
-        }
-        var title: String {
-            switch kind {
-            case "questions": questionRecoveryRevision == nil ? "Responder perguntas" : "Preparar perguntas"
-            case "plan": "Revisar plano"
-            case "units": "Revisar unidades"
-            case "design": "Revisar design"
-            case "construction-plan": "Revisar plano de geração de código"
-            default: "Revisar requisitos"
-            }
-        }
+        var subject: String { entry?.subject ?? "a etapa atual" }
+        var documentPath: String? { document ?? entry?.document }
+        var title: String { WorkflowGateCatalog.title(kind, preparingQuestions: questionRecoveryRevision != nil) }
     }
 
     struct Batch: Codable {
@@ -139,7 +119,7 @@ final class WorkflowDecision: ObservableObject {
     }
 
     static let questionsPath = "aidlc-docs/inception/requirements/requirement-verification-questions.md"
-    nonisolated static let requirementsPath = "aidlc-docs/inception/requirements/requirements.md"
+    nonisolated static let requirementsPath = WorkflowGateCatalog.requirementsPath
     private static var answerWrites: Set<String> = []
 
     let project: ChatHistoryStore.Project
@@ -521,8 +501,9 @@ final class WorkflowDecision: ObservableObject {
     func review(_ session: ConversationViewModel, gate: Gate, changes: String? = nil, includeStories: Bool = false) async -> Bool {
         guard !sentReview, !busy, let revision = gate.revision,
               let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return false }
-        guard !gate.isConstructionPlan || (changes == nil && session.target?.project?.construction == true) else { return false }
-        if (gate.isDesign || gate.isConstructionPlan) && changes == nil && !hasViewedReview(gate) { return false }
+        guard !gate.isConstructionPlan || changes == nil else { return false }
+        guard !gate.isConstruction || session.target?.project?.construction == true else { return false }
+        if !gate.reviewPaths.isEmpty && changes == nil && !hasViewedReview(gate) { return false }
         busy = true
         defer { busy = false }
         do {
@@ -538,16 +519,11 @@ final class WorkflowDecision: ObservableObject {
                 sentReview = true
                 return claimed && sendDesignApproval(session, revision: revision)
             }
-            let approval: String
-            if gate.isConstructionPlan {
-                approval = "Aprovo explicitamente o plano desta unidade em \(gate.documentPath), revisão \(revision). " +
-                    "Registre a aprovação em aidlc-docs/audit.md, siga apenas o plano desta unidade e pare na próxima revisão humana."
-            } else if gate.kind == "review" && includeStories {
-                approval = "Aprovo explicitamente os requisitos de \(Self.requirementsPath) e escolho incluir a etapa User Stories."
-            } else {
-                approval = "Aprovo explicitamente \(gate.subject) de \(gate.documentPath). Registre a aprovação em aidlc-docs/audit.md e prossiga apenas nas etapas aplicáveis de Inception."
-            }
-            let text = changes.map { "Solicito ajustes em \(gate.documentPath): \($0)" } ?? approval
+            if changes == nil && !gate.isKnown { return false }
+            let text = changes.map { WorkflowGateCatalog.adjustmentText(document: gate.documentPath, revision: revision, changes: $0) }
+                ?? WorkflowGateCatalog.approvalText(kind: gate.kind, document: gate.documentPath, revision: revision,
+                                                    unit: gate.unit, includeStories: includeStories)
+            guard let text else { return false }
             if changes == nil {
                 let delivery = try JSONEncoder().encode(ReviewDelivery(identity: identity, text: text))
                 let claimed = try store.claimWorkflowDecision(String(decoding: delivery, as: UTF8.self), key: reviewKey(revision, gate: gate))
@@ -563,7 +539,7 @@ final class WorkflowDecision: ObservableObject {
     func retryReview(_ session: ConversationViewModel, gate: Gate) async {
         guard gate.visual?.approved != true, !busy, let revision = gate.revision,
               let identity = reviewIdentity(session), let attempt = session.readyAttempt else { return }
-        guard !gate.isConstructionPlan || session.target?.project?.construction == true else { return }
+        guard !gate.isConstruction || session.target?.project?.construction == true else { return }
         busy = true
         defer { busy = false }
         do {
@@ -588,10 +564,8 @@ final class WorkflowDecision: ObservableObject {
     }
 
     private func sendDesignApproval(_ session: ConversationViewModel, revision: String) -> Bool {
-        let text = "Aprovo explicitamente o design da aplicação na revisão \(revision). " +
-            "Registre a decisão em aidlc-docs/audit.md, incluindo em linha própria <!-- aidlc-design-approved:\(revision) -->. " +
-            "Reaproveite a decisão se já estiver registrada. Prossiga apenas nas etapas aplicáveis de Inception e pare antes de Construction."
-        guard session.send(text, intent: intent("design", revision: revision, operation: "approve")) != nil else {
+        guard let text = WorkflowGateCatalog.approvalText(kind: "design", document: "", revision: revision),
+              session.send(text, intent: intent("design", revision: revision, operation: "approve")) != nil else {
             error = "A aprovação foi guardada localmente. O envio à sessão ainda precisa de confirmação."
             return false
         }
@@ -923,7 +897,18 @@ struct WorkflowDecisionCard: View {
                 }
             } else {
                 if let issue = gate.issue { Label(issue, systemImage: "exclamationmark.circle") }
-                Button(gate.kind == "review" ? "Abrir requisitos" : "Abrir documento") { openArtifact(gate.documentPath) }
+                if let path = gate.documentPath {
+                    Button(gate.kind == "review" ? "Abrir requisitos" : "Abrir documento") { openArtifact(path) }
+                    if !gate.reviewPaths.isEmpty && !decision.hasViewedReview(gate) {
+                        Text("Abra o documento desta revisão para liberar a aprovação.").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button("Abrir estado do AI-DLC") { openArtifact(WorkspaceDocument.workflowStatePath) }
+                }
+                if !gate.isKnown {
+                    Text("Esta versão do app não conhece a etapa \(gate.kind). Confira o documento e use a conversa para orientar o agente.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if requestingChanges {
                 TextField("Quais ajustes são necessários?", text: $changes)
@@ -964,11 +949,13 @@ struct WorkflowDecisionCard: View {
             Button("Incluir histórias") { Task { await decision.review(session, gate: gate, includeStories: true) } }
                 .disabled(!canSend || gate.revision == nil)
         }
-        Button(gate.isDesign ? "Aprovar design" : gate.isConstructionPlan ? "Aprovar plano e continuar" : "Aprovar e continuar") {
-            Task { await decision.review(session, gate: gate) }
+        if gate.isKnown {
+            Button(gate.isDesign ? "Aprovar design" : gate.isConstructionPlan ? "Aprovar plano e continuar" : "Aprovar e continuar") {
+                Task { await decision.review(session, gate: gate) }
+            }
+                .buttonStyle(.borderedProminent)
+                .disabled(approvalBlocked || !canSend || gate.revision == nil || (!gate.reviewPaths.isEmpty && !decision.hasViewedReview(gate))
+                          || (gate.isConstruction && session.target?.project?.construction != true))
         }
-            .buttonStyle(.borderedProminent)
-            .disabled(approvalBlocked || !canSend || gate.revision == nil || ((gate.isDesign || gate.isConstructionPlan) && !decision.hasViewedReview(gate))
-                      || (gate.isConstructionPlan && session.target?.project?.construction != true))
     }
 }

@@ -48,7 +48,8 @@ struct ProjectProgress: Decodable, Sendable {
     var decision: WorkflowDecision.Gate? {
         gate.map { WorkflowDecision.Gate(kind: $0, revision: gateRevision, offersStories: offersStories == true,
                                          visual: visualReview, issue: gateIssue, document: gateDocument,
-                                         approvalStarted: gateApprovalStarted == true, questionRecoveryRevision: questionRecoveryRevision) }
+                                         approvalStarted: gateApprovalStarted == true, questionRecoveryRevision: questionRecoveryRevision,
+                                         unit: gateUnit) }
     }
 
     var unresolvedConstructionReview: Bool { phase == "construction" && gate == nil && gateIssue != nil }
