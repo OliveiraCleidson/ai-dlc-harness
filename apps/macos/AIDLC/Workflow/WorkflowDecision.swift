@@ -27,7 +27,9 @@ final class WorkflowDecision: ObservableObject {
         let approvalStarted: Bool
         let questionRecoveryRevision: String?
         var unit: String? = nil
-        var isDesign: Bool { kind == "design" }
+        /// A visual design package has its own approval flow. Without one, the
+        /// design documents follow the same review as any other stop.
+        var isDesign: Bool { kind == "design" && visual != nil }
         var isConstructionPlan: Bool { kind == WorkflowGateCatalog.constructionPlan }
         var entry: WorkflowGateCatalog.Entry? { WorkflowGateCatalog.entry(kind) }
         /// Approval is offered only for kinds this app knows.

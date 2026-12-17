@@ -13,6 +13,7 @@ type turnReceipt struct {
 	Text     string
 	Document string `json:",omitempty"`
 	Unit     string `json:",omitempty"`
+	Stage    string `json:",omitempty"`
 }
 
 type turnReceiptStatus struct {
@@ -74,6 +75,8 @@ func planTurn(state workflow.State, boundary *Boundary, construction bool, inten
 	record := &turnReceipt{Intent: intent, Text: text}
 	if intent.Gate == workflow.ConstructionPlanGate && intent.Operation == "approve" {
 		record.Document, record.Unit = state.GateDocument, state.GateUnit
+	} else if !workflow.LegacyGate(intent.Gate) && intent.Operation == "approve" {
+		record.Document, record.Unit, record.Stage = state.GateDocument, state.GateUnit, state.Stage
 	}
 	return record, nil
 }

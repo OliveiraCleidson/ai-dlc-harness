@@ -38,6 +38,8 @@ type State struct {
 	OffersStories            bool              `json:"offersStories,omitempty"`
 	Artifacts                []Artifact        `json:"artifacts,omitempty"`
 	PhaseOutcomes            map[string]string `json:"phaseOutcomes,omitempty"`
+	// reviewDocuments lists every document the gate revision covers.
+	reviewDocuments []string
 }
 
 func ProjectState(workspace string) (State, error) {
@@ -122,21 +124,21 @@ func projectState(workspace, source string, persist bool) (State, error) {
 				state.GateIssue = "A revisão visual precisa de um pacote válido. " + reviewErr.Error()
 			}
 		}
+	} else if state.Gate == "" && inApplicationDesign(state) && awaitingReview(state.Stage+" "+state.Status) {
+		// Without a visual package, the design documents themselves are reviewed.
+		state.Gate = "design"
+		applyDocumentReview(root, &state)
 	}
 	switch state.Gate {
-	case "plan", "units":
+	case "plan":
 		state.GateDocument = ExecutionPlanPath
-		if state.Gate == "units" {
-			state.GateDocument = UnitsPath
-			if !hasDocument(root, UnitsPath) {
-				state.GateDocument = UnitsPlanPath
-			}
-		}
 		if data, _, err := readProjectRegular(root, state.GateDocument, 1024*1024); err == nil {
 			state.GateRevision = digest(data)
 		} else {
-			state.GateIssue = "O documento da etapa ainda precisa ser disponibilizado para revisão."
+			state.GateIssue = missingReviewDocument
 		}
+	case "units", ReverseEngineeringGate, StoriesGate:
+		applyDocumentReview(root, &state)
 	case "questions":
 		state.GateDocument, _ = questionDocument(state)
 		if state.GateDocument == "" {
@@ -249,6 +251,10 @@ func projectGate(state State) string {
 			return "plan"
 		case strings.Contains(stage, "units generation") || strings.Contains(stage, "geração de unidades"):
 			return "units"
+		}
+		if definition := matchStage(stage); definition != nil &&
+			(definition.Gate == ReverseEngineeringGate || definition.Gate == StoriesGate) {
+			return definition.Gate
 		}
 	}
 	if !strings.Contains(stage, "requirements analysis") && !strings.Contains(stage, "análise de requisitos") {

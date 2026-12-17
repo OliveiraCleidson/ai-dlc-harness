@@ -31,6 +31,10 @@ func TestTurnPolicy(t *testing.T) {
 		{name: "stale approval", state: plan, boundary: authorized, construction: true,
 			intent: &Intent{ID: "old", Gate: plan.Gate, Revision: "plan-v1", Operation: "approve"}, wantError: "revisão atual"},
 		{name: "approval captures document and unit", state: plan, boundary: authorized, construction: true, intent: approve, wantReceipt: true},
+		{name: "new stop receipt records document, stage, and unit",
+			state: workflow.State{Phase: "inception", Stage: "User Stories - Part 2", Gate: workflow.StoriesGate, GateRevision: "stories-v1",
+				GateDocument: workflow.StoriesPath},
+			intent: &Intent{ID: "stories", Gate: workflow.StoriesGate, Revision: "stories-v1", Operation: "approve"}, wantReceipt: true},
 		{name: "resume current Construction", boundary: authorized, construction: true,
 			intent: &Intent{ID: "resume", Gate: "construction", Revision: authorized.Revision, Operation: resumeConstructionOperation}},
 	} {
@@ -44,6 +48,15 @@ func TestTurnPolicy(t *testing.T) {
 			}
 			if err != nil || (receipt != nil) != test.wantReceipt {
 				t.Fatalf("unexpected admission: %+v, %v", receipt, err)
+			}
+			if receipt != nil && receipt.Intent.Gate == workflow.StoriesGate {
+				payload, err := json.Marshal(receipt)
+				const recorded = `{"Intent":{"id":"stories","gate":"stories","revision":"stories-v1","operation":"approve"},"Text":"Continue",` +
+					`"Document":"aidlc-docs/inception/user-stories/stories.md","Stage":"User Stories - Part 2"}`
+				if err != nil || string(payload) != recorded {
+					t.Fatalf("new stop receipt: %s, %v", payload, err)
+				}
+				return
 			}
 			if receipt != nil && (receipt.Document != plan.GateDocument || receipt.Unit != plan.GateUnit || receipt.Text != "Continue") {
 				t.Fatalf("unexpected receipt: %+v", receipt)
