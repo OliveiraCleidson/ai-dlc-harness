@@ -38,6 +38,9 @@ func (profile Profile) TurnPrompt(message string) string {
 }
 
 func LoadProfile(workspace, id string) (Profile, error) {
+	if err := CheckProjectWrites(workspace); err != nil {
+		return Profile{}, err
+	}
 	profile := Profile{ID: id, Tools: []string{"read", "write"}}
 	skills := profilePermission{Capability: "skill", Effect: "deny", Match: []string{"*"}}
 	switch id {

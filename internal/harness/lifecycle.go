@@ -7,15 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"aidlc/internal/projectlock"
 	"aidlc/internal/workflow"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -52,6 +49,13 @@ type Store struct {
 }
 
 func Open(root string) (*Store, error) {
+	if err := workflow.CheckProjectWrites(root); err != nil {
+		return nil, err
+	}
+	return openStore(root)
+}
+
+func openStore(root string) (*Store, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -60,7 +64,7 @@ func Open(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openDatabase(root, "workflow.sqlite3")
+	db, err := projectlock.OpenDatabase(root, "workflow.sqlite3")
 	if err != nil {
 		return nil, err
 	}
@@ -95,37 +99,6 @@ CREATE TABLE IF NOT EXISTS review_steps (
 	return &Store{root: root, db: db}, nil
 }
 
-func openDatabase(root, filename string) (*sql.DB, error) {
-	folder := filepath.Join(root, ".aidlc-interface")
-	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
-		return nil, errors.New("a pasta de controle do AI-DLC precisa ser local ao projeto")
-	}
-	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
-		info, err := os.Lstat(filepath.Join(folder, filename+suffix))
-		if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, errors.New("o arquivo de controle do AI-DLC não pode ser aberto")
-		}
-	}
-	databasePath := filepath.ToSlash(filepath.Join(folder, filename))
-	if !strings.HasPrefix(databasePath, "/") {
-		databasePath = "/" + databasePath
-	}
-	query := "_pragma=busy_timeout(1200)&_txlock=immediate"
-	if strings.HasPrefix(filename, "review-") {
-		query = "_pragma=busy_timeout(25)&_txlock=immediate"
-	}
-	location := url.URL{Scheme: "file", Path: databasePath, RawQuery: query}
-	db, err := sql.Open("sqlite", location.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	return db, nil
-}
-
 func (store *Store) Close() { _ = store.db.Close() }
 
 func (store *Store) Root() string { return store.root }
@@ -133,16 +106,7 @@ func (store *Store) Root() string { return store.root }
 // A separate database keeps the turn lease independent of status reads and
 // releases the write authority if the coordinator process exits.
 func (store *Store) Lease(ctx context.Context) (func(), error) {
-	db, err := openDatabase(store.root, "turn.sqlite3")
-	if err != nil {
-		return nil, err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		db.Close()
-		return nil, errors.New("há outro turno AI-DLC em andamento neste projeto")
-	}
-	return func() { _ = tx.Rollback(); _ = db.Close() }, nil
+	return projectlock.Acquire(ctx, store.root)
 }
 
 func Status(root string) (Progress, error) {

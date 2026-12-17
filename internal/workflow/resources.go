@@ -88,6 +88,9 @@ func Initialize(workspace string) error {
 }
 
 func prepareWorkspace(workspace string, initialize bool) error {
+	if err := CheckProjectWrites(workspace); err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return fmt.Errorf("abrir pasta do projeto: %w", err)
@@ -100,7 +103,14 @@ func prepareWorkspace(workspace string, initialize bool) error {
 	if err := prepareResources(root, files); err != nil || !initialize {
 		return err
 	}
-	return initializeLayout(root)
+	if err := initializeLayout(root); err != nil {
+		return err
+	}
+	// Existing workspaces acquire a manifest through a confirmed migration.
+	if hasDocument(root, stateSource) || hasDocument(root, "aidlc-state.md") || hasDocument(root, ".aidlc/aidlc-state.md") {
+		return nil
+	}
+	return initializeProjectManifest(root)
 }
 
 type preparedResource struct {
@@ -109,6 +119,10 @@ type preparedResource struct {
 }
 
 func planResources(root *os.Root, files []resourceFile) ([]preparedResource, error) {
+	return planResourceReplacement(root, files, "")
+}
+
+func planResourceReplacement(root *os.Root, files []resourceFile, preserve string) ([]preparedResource, error) {
 	var known []resourceVersion
 	if err := json.Unmarshal(resourceHistory, &known); err != nil {
 		return nil, fmt.Errorf("ler revisões incorporadas: %w", err)
@@ -137,7 +151,7 @@ func planResources(root *os.Root, files []resourceFile) ([]preparedResource, err
 		if old == current {
 			continue
 		}
-		if old != "" {
+		if old != "" && item.path != preserve {
 			recognized := false
 			for _, version := range known {
 				if version.SHA256[item.path] == old {
@@ -291,7 +305,15 @@ func visualResources(root *os.Root) (map[string]string, error) {
 var errResourceConflict = errors.New("conflito com recurso do AI-DLC")
 
 func resourceConflict(name string) error {
-	return fmt.Errorf("%w: o arquivo %s já existe com outro conteúdo e foi preservado", errResourceConflict, name)
+	return &conflictingResource{path: name}
+}
+
+type conflictingResource struct{ path string }
+
+func (conflict *conflictingResource) Unwrap() error { return errResourceConflict }
+
+func (conflict *conflictingResource) Error() string {
+	return fmt.Sprintf("%v: o arquivo %s já existe com outro conteúdo e foi preservado", errResourceConflict, conflict.path)
 }
 
 func resourceDigest(root *os.Root, name string) (string, error) {

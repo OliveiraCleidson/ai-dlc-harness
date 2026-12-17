@@ -9,8 +9,8 @@ class ArchitectureChecks(unittest.TestCase):
     def test_import_paths_exclude_test_imports_and_report_transitive_edges(self):
         prefix = "aidlc/internal/"
         packages = [{"ImportPath": prefix + name, "Imports": []}
-                    for name in ("workflow", "harness", "projectimport", "agents", "core")]
-        workflow, harness, _, _, core = packages
+                    for name in ("workflow", "harness", "projectimport", "agents", "core", "projectupgrade")]
+        workflow, harness, _, _, core, _ = packages
         workflow["TestImports"] = [prefix + "agents"]
         harness["Imports"] = [prefix + "workflow"]
         self.assertEqual(list(forbidden_routes(packages)), [])

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aidlc/internal/projectlock"
 	"aidlc/internal/workflow"
 )
 
@@ -272,7 +273,7 @@ AND status IN ('reserved','connecting','running','interrupted')`, id, attempt)
 // Active reviews use a distinct SQLite lease per attempt. A recovered UI can
 // distinguish a living executor from a process that exited without a result.
 func (store *Store) reviewLease(ctx context.Context, attempt string) (func(), error) {
-	db, err := openDatabase(store.root, "review-"+attempt+".sqlite3")
+	db, err := projectlock.OpenDatabase(store.root, "review-"+attempt+".sqlite3")
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aidlc/internal/harness"
+	"aidlc/internal/projectlock"
 	"aidlc/internal/workflow"
 )
 
@@ -80,7 +81,27 @@ func ProjectAssistant(ctx context.Context, workspace, id, resumeID string, input
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return errors.New("pasta do projeto indisponível")
 	}
+	release, err := legacyProjectLease(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return chatWithDirectory(ctx, id, resumeID, path, input, output, nil)
+}
+
+func legacyProjectLease(ctx context.Context, workspace string) (func(), error) {
+	if err := workflow.CheckProjectWrites(workspace); err != nil {
+		return nil, err
+	}
+	release, err := projectlock.Acquire(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if err := workflow.CheckProjectWrites(workspace); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 func chatWithDirectory(ctx context.Context, id, resumeID, directory string, input io.Reader, output io.Writer, profile *workflow.Profile) error {
@@ -160,12 +181,19 @@ func ProjectWorkflow(ctx context.Context, workspace, profileID, provider, resume
 	if err != nil {
 		return fmt.Errorf("abrir pasta do projeto: %w", err)
 	}
+	_, coordinated := ctx.Value(turnScopeKey{}).(*coordinatorSession)
+	if !coordinated {
+		release, err := legacyProjectLease(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	profile, err := workflow.LoadProfile(workspace, profileID)
 	if err != nil {
 		return err
 	}
 	profile = coordinatorProfile(ctx, profile)
-	_, coordinated := ctx.Value(turnScopeKey{}).(*coordinatorSession)
 	if resumeID != "" && (coordinated || savedRevision != "") && savedRevision != profile.Revision {
 		return fmt.Errorf("os recursos, a pasta ou as permissões do perfil mudaram. Continue em uma nova conversa: %w", ErrResumeUnavailable)
 	}

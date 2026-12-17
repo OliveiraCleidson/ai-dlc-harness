@@ -114,6 +114,9 @@ func routeNames(t *testing.T, condition ast.Expr) []string {
 	if greeting {
 		return []string{"greeting"}
 	}
+	if slices.Equal(names[0], []string{"version"}) && len(names) == 1 {
+		return []string{"version"}
+	}
 	if slices.Equal(names[0], []string{"voice"}) && len(names) == 1 {
 		file, err := parser.ParseFile(token.NewFileSet(), "../../internal/voice/elevenlabs.go", nil, parser.SkipObjectResolution)
 		if err != nil {

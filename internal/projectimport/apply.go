@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"aidlc/internal/projectlock"
 	"aidlc/internal/workflow"
 	_ "modernc.org/sqlite"
 )
@@ -36,15 +37,15 @@ type Receipt struct {
 	Issue    string   `json:"issue,omitempty"`
 }
 
-func receiptFolder(folder string) (string, error) {
+func ReceiptFolder(folder string) (string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(config, "AI DLC", "imports", scopeID(folder)), nil
+	return filepath.Join(config, "AI DLC", "imports", ScopeID(folder)), nil
 }
 
-func scopeID(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
+func ScopeID(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
 func readReceipt(directory string) (*Receipt, error) {
 	file, err := os.Open(filepath.Join(directory, "receipt.json"))
@@ -61,10 +62,10 @@ func readReceipt(directory string) (*Receipt, error) {
 }
 
 func saveReceipt(directory string, receipt Receipt) error {
-	return persistReceipt(directory, "receipt.json", receipt)
+	return PersistReceipt(directory, "receipt.json", receipt)
 }
 
-func persistReceipt(directory, name string, receipt Receipt) error {
+func PersistReceipt(directory, name string, receipt any) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}
@@ -91,7 +92,7 @@ func lock(ctx context.Context, directory, scope string) (func(), error) {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
-	name := filepath.ToSlash(filepath.Join(parent, scopeID(scope)+".sqlite3"))
+	name := filepath.ToSlash(filepath.Join(parent, ScopeID(scope)+".sqlite3"))
 	if !strings.HasPrefix(name, "/") {
 		name = "/" + name
 	}
@@ -117,7 +118,18 @@ func Apply(ctx context.Context, folder string, request Request) (Receipt, error)
 	if err != nil {
 		return Receipt{}, err
 	}
-	directory, err := receiptFolder(canonical)
+	if err := workflow.CheckProjectWrites(canonical); err != nil {
+		return Receipt{}, err
+	}
+	release, err := projectlock.Acquire(ctx, canonical)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer release()
+	if err := workflow.CheckProjectWrites(canonical); err != nil {
+		return Receipt{}, err
+	}
+	directory, err := ReceiptFolder(canonical)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -183,7 +195,7 @@ func apply(ctx context.Context, folder, directory string, request Request) (Rece
 			}
 		}
 		if saved != nil {
-			if err := persistReceipt(directory, scopeID(saved.Request.ID)+".json", *saved); err != nil {
+			if err := PersistReceipt(directory, ScopeID(saved.Request.ID)+".json", *saved); err != nil {
 				return Receipt{}, err
 			}
 		}
@@ -268,7 +280,7 @@ func validateChoice(ctx context.Context, plan Plan, request Request) error {
 	return nil
 }
 
-func changePaths(changes []workflow.AdoptionFile) []string {
+func ChangePaths(changes []workflow.AdoptionFile) []string {
 	result := make([]string, 0, len(changes))
 	for _, change := range changes {
 		result = append(result, change.Path)
@@ -276,7 +288,7 @@ func changePaths(changes []workflow.AdoptionFile) []string {
 	return result
 }
 
-func fileDigest(root *os.Root, name string) (string, error) {
+func FileDigest(root *os.Root, name string) (string, error) {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -302,7 +314,7 @@ func appliedPaths(folder string, changes []workflow.AdoptionFile) []string {
 	}
 	defer root.Close()
 	for _, change := range changes {
-		if seen, err := fileDigest(root, change.Path); err == nil && seen == change.After {
+		if seen, err := FileDigest(root, change.Path); err == nil && seen == change.After {
 			result = append(result, change.Path)
 		}
 	}

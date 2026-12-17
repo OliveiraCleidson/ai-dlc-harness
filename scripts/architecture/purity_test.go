@@ -79,10 +79,11 @@ func TestPurePolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	targets := map[string][]string{
-		"aidlc/internal/harness":       {"turn_policy.go", "lifecycle_policy.go"},
-		"aidlc/internal/projectimport": {"policy.go"},
+		"aidlc/internal/harness":        {"turn_policy.go", "lifecycle_policy.go"},
+		"aidlc/internal/projectimport":  {"policy.go"},
+		"aidlc/internal/projectupgrade": {"policy.go"},
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-json", "./internal/harness", "./internal/projectimport")
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-json", "./internal/harness", "./internal/projectimport", "./internal/projectupgrade")
 	cmd.Dir = root
 	raw, err := cmd.Output()
 	if err != nil {

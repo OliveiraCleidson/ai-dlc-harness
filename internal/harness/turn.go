@@ -90,7 +90,8 @@ func (store *Store) AdmitTurn(ctx context.Context, construction bool, intent *In
 		// The checked gate revision fingerprints the exact document bytes.
 		// A crash between writing the file and committing its receipt is safe to reconcile here.
 		var written bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM decisions WHERE kind='write-answers' AND revision=?)", intent.Revision).Scan(&written)
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions WHERE revision=? AND
+			(kind='write-answers' OR kind='adopt-answers' AND ?='resume-answers'))`, intent.Revision, intent.Operation).Scan(&written)
 		if err != nil {
 			return err
 		}

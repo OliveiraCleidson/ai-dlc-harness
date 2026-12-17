@@ -82,9 +82,10 @@ def json_stream(data):
 def forbidden_routes(packages):
     prefix = "aidlc/internal/"
     paths = {prefix + key: {prefix + target for target in value} for key, value in {
-        "workflow": {"agents", "harness", "projectimport"},
-        "harness": {"projectimport", "agents"},
-        "projectimport": {"harness", "agents"},
+        "workflow": {"agents", "harness", "projectimport", "projectupgrade"},
+        "harness": {"projectimport", "projectupgrade", "agents"},
+        "projectimport": {"harness", "agents", "projectupgrade"},
+        "projectupgrade": {"agents"},
     }.items()}
     graph = {package["ImportPath"]: package.get("Imports", []) for package in packages}
     for origin, forbidden in paths.items():

@@ -111,7 +111,7 @@ func InspectAdoption(workspace, mapping string) (Adoption, error) {
 		}
 	}
 	for _, change := range resources {
-		result.Changes = append(result.Changes, AdoptionFile{change.file.path, change.old, digest(change.file.data), change.file.data})
+		result.Changes = append(result.Changes, adoptionFileWithDigest(change))
 	}
 	old, err := adoptionRead(root, stateProjection, 4096)
 	if err != nil {

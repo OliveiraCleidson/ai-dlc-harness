@@ -176,6 +176,7 @@ func (store *Store) projectJourney(state workflow.State) (*Journey, workflow.Sta
 	}
 	if state.Gate == "questions" && state.GateRevision != "" {
 		err = store.db.QueryRow(`SELECT CASE
+  WHEN EXISTS (SELECT 1 FROM decisions WHERE revision=?1 AND kind='adopt-answers') THEN 'uncertain'
   WHEN NOT EXISTS (SELECT 1 FROM decisions WHERE revision=?1 AND kind='write-answers') THEN ''
   WHEN EXISTS (SELECT 1 FROM decisions WHERE revision=?1 AND kind IN ('answer-questions','resume-answers-questions')) THEN 'uncertain'
   ELSE 'written' END`, state.GateRevision).Scan(&journey.AnswerDelivery)

@@ -41,6 +41,9 @@ type State struct {
 }
 
 func ProjectState(workspace string) (State, error) {
+	if err := CheckProjectWrites(workspace); err != nil {
+		return State{}, err
+	}
 	return projectState(workspace, stateSource, true)
 }
 

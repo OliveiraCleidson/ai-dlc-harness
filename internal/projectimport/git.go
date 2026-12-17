@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"aidlc/internal/workflow"
 )
 
 type Git struct {
@@ -86,7 +88,18 @@ func inspectGit(ctx context.Context, folder string) (*Git, error) {
 	git := &Git{Root: root, Dirty: []string{}}
 	git.Branch, _ = gitText(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	git.Head, _ = gitText(ctx, root, "rev-parse", "--verify", "HEAD")
-	list, err := gitCommand(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	relative, err := filepath.Rel(root, folder)
+	if err != nil {
+		return nil, err
+	}
+	arguments := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."}
+	for _, name := range []string{"turn.sqlite3", "workflow.sqlite3"} {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			arguments = append(arguments, ":(exclude,literal)"+filepath.ToSlash(filepath.Join(relative, ".aidlc-interface", name+suffix)))
+		}
+	}
+	arguments = append(arguments, ":(exclude,literal)"+filepath.ToSlash(filepath.Join(relative, workflow.UpgradeJournal)))
+	list, err := gitCommand(ctx, root, arguments...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,4 +187,39 @@ func dirtyTargets(folder string, git Git, paths []string) []string {
 		}
 	}
 	return targets
+}
+
+// InspectChangeGit applies the same checkout rules to another project file
+// operation, with a branch name appropriate to that operation.
+func InspectChangeGit(ctx context.Context, folder string, paths []string, verb string) (*Git, error) {
+	git, err := inspectGit(ctx, folder)
+	if err != nil || git == nil {
+		return git, err
+	}
+	git.Conflicts = dirtyTargets(folder, *git, paths)
+	if git.Suggested == "" || verb == "importar" {
+		return git, nil
+	}
+	base := "aidlc/" + verb + "-" + slug(filepath.Base(folder))
+	git.Suggested = base
+	for suffix := 2; suffix <= 30; suffix++ {
+		if _, err := gitText(ctx, git.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+git.Suggested); err != nil {
+			break
+		}
+		git.Suggested = fmt.Sprintf("%s-%d", base, suffix)
+	}
+	return git, nil
+}
+
+func ValidateGitChoice(ctx context.Context, git *Git, request Request) error {
+	return validateChoice(ctx, Plan{Git: git}, request)
+}
+
+func CreateConfirmedBranch(ctx context.Context, git Git, branch string) error {
+	canonical, err := gitText(ctx, git.Root, "check-ref-format", "--branch", branch)
+	if err != nil || canonical != branch || strings.HasPrefix(branch, "-") {
+		return errors.New("o nome da branch não é válido")
+	}
+	_, err = gitText(ctx, git.Root, "switch", "--no-guess", "--create", branch, git.Head)
+	return err
 }

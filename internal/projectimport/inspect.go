@@ -38,7 +38,7 @@ func Inspect(ctx context.Context, folder, mapping string) (Plan, error) {
 	if err != nil {
 		return plan, err
 	}
-	if directory, storageErr := receiptFolder(plan.Folder); storageErr == nil {
+	if directory, storageErr := ReceiptFolder(plan.Folder); storageErr == nil {
 		pending, receiptErr := readReceipt(directory)
 		if receiptErr != nil {
 			return plan, receiptErr
@@ -65,7 +65,12 @@ func inspect(ctx context.Context, folder, mapping string) (Plan, error) {
 	}
 	defer root.Close()
 	plan := Plan{Folder: folder, Kind: "plain", Mapping: mapping, Evidence: []Evidence{}, Changes: []workflow.AdoptionFile{}, Candidates: []workflow.StateCandidate{}}
-	evidence, err := collectEvidence(ctx, root)
+	if err := workflow.CheckProjectWrites(folder); err != nil {
+		plan.Kind, plan.Issue = "review-update", err.Error()
+		plan.Fingerprint, err = planFingerprint(plan)
+		return plan, err
+	}
+	evidence, err := CollectEvidence(ctx, root)
 	if err != nil {
 		return plan, err
 	}
@@ -86,13 +91,13 @@ func inspect(ctx context.Context, folder, mapping string) (Plan, error) {
 		}
 	}
 	if plan.Git != nil && plan.Kind == "adopt" {
-		plan.Git.Conflicts = dirtyTargets(folder, *plan.Git, changePaths(plan.Changes))
+		plan.Git.Conflicts = dirtyTargets(folder, *plan.Git, ChangePaths(plan.Changes))
 	}
 	plan.Fingerprint, err = planFingerprint(plan)
 	return plan, err
 }
 
-func collectEvidence(ctx context.Context, root *os.Root) ([]Evidence, error) {
+func CollectEvidence(ctx context.Context, root *os.Root) ([]Evidence, error) {
 	result := []Evidence{}
 	var total int64
 	add := func(name string) error {

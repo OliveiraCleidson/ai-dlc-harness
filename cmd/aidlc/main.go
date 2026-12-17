@@ -17,17 +17,25 @@ import (
 	"aidlc/internal/core"
 	"aidlc/internal/harness"
 	"aidlc/internal/projectimport"
+	"aidlc/internal/projectlock"
+	"aidlc/internal/projectupgrade"
 	"aidlc/internal/voice"
 	"aidlc/internal/workflow"
 )
 
 var debugFixtures string
+var buildVersion = "dev"
 
 func main() {
 	arguments := os.Args[1:]
 	switch {
 	case len(arguments) == 0:
 		fmt.Println(core.Greeting())
+	case len(arguments) == 1 && arguments[0] == "version":
+		encode(struct {
+			Build         string `json:"build"`
+			ProjectFormat int    `json:"projectFormat"`
+		}{buildVersion, workflow.CurrentProjectFormat}, nil)
 	case len(arguments) == 2 && arguments[0] == "agents" && arguments[1] == "discover":
 		if err := json.NewEncoder(os.Stdout).Encode(agents.Discover(context.Background())); err != nil {
 			fail(err)
@@ -85,18 +93,47 @@ func main() {
 			return agents.ProjectCoordinator(ctx, arguments[2], arguments[3], "kiro", optional(arguments[4:]), savedRevision, os.Stdin, os.Stdout)
 		})
 	case len(arguments) == 3 && arguments[0] == "project" && (arguments[1] == "init" || arguments[1] == "prepare" || arguments[1] == "status"):
-		switch arguments[1] {
-		case "init":
-			if err := workflow.Initialize(arguments[2]); err != nil {
+		if arguments[1] != "status" {
+			workspace := arguments[2]
+			if err := workflow.CheckProjectWrites(workspace); err != nil {
 				fail(err)
 			}
-		case "prepare":
-			if err := workflow.Prepare(arguments[2]); err != nil {
+			release, err := projectlock.Acquire(context.Background(), workspace)
+			if err != nil {
+				fail(err)
+			}
+			if arguments[1] == "init" {
+				err = workflow.Initialize(workspace)
+			} else {
+				err = workflow.Prepare(workspace)
+			}
+			release()
+			if err != nil {
 				fail(err)
 			}
 		}
 		state, err := harness.Status(arguments[2])
 		encode(state, err)
+	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "project" && arguments[1] == "inspect-upgrade":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		plan, err := projectupgrade.InspectUpgrade(ctx, arguments[2], optional(arguments[3:]))
+		encode(plan, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "analyze-upgrade":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		report, err := agents.AnalyzeProjectUpgrade(ctx, arguments[2])
+		encode(report, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "apply-upgrade":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var request struct {
+			projectupgrade.Request
+			PreserveSkill string `json:"preserveSkill,omitempty"`
+		}
+		decode(&request)
+		receipt, err := projectupgrade.ApplyUpgrade(ctx, arguments[2], request.Request, request.PreserveSkill, buildVersion)
+		encode(receipt, err)
 	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "decide":
 		var request harness.Decision
 		decode(&request)

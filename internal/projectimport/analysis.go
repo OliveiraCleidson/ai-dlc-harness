@@ -71,7 +71,7 @@ func Analyze(ctx context.Context, folder, revision string, run func(context.Cont
 		if len(data) > 512<<10 {
 			continue
 		}
-		if scopeID(string(data)) != item.Digest {
+		if ScopeID(string(data)) != item.Digest {
 			return Analysis{}, errors.New("um documento mudou na preparação da análise")
 		}
 		destination := filepath.Join(temp, filepath.FromSlash(item.Path))
