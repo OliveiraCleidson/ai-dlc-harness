@@ -103,11 +103,14 @@ enum ElevenVoiceService {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         let data = try JSONEncoder().encode(request)
-        try process.run()
 
         let worker = Task.detached(priority: .userInitiated) {
             try await withTaskCancellationHandler {
+                try Task.checkCancellation()
                 defer { try? output.fileHandleForReading.close() }
+                // Launch and reap the helper on the same worker, including immediate exits.
+                try process.run()
+                if Task.isCancelled && process.isRunning { process.terminate() }
                 do {
                     try input.fileHandleForWriting.write(contentsOf: data)
                     try input.fileHandleForWriting.close()

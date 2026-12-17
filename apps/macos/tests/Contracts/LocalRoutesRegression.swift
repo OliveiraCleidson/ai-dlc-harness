@@ -174,12 +174,15 @@ enum LocalRoutesRegression {
         try await expectRefused("stage missing image") {
             _ = try await AIDLCHelper.request(ComposerImage.self, arguments: ["agents", "stage-image", root.path + "/missing.png"])
         }
-        for operation in [ElevenVoiceService.Operation.speak, .transcribe] {
-            do {
-                _ = try await ElevenVoiceService.convert(operation, request: .init(key: "", text: "Síntese"))
-                throw Failure("Go → Swift voice: expected explicit missing-key error")
-            } catch let error as VoiceError {
-                try require(error.message.contains("chave"), "Go → Swift voice: JSON error was lost")
+        // Repeated immediate exits exercise the race between launch and reaping.
+        for _ in 0..<5 {
+            for operation in [ElevenVoiceService.Operation.speak, .transcribe] {
+                do {
+                    _ = try await ElevenVoiceService.convert(operation, request: .init(key: "", text: "Síntese"))
+                    throw Failure("Go → Swift voice: expected explicit missing-key error")
+                } catch let error as VoiceError {
+                    try require(error.message.contains("chave"), "Go → Swift voice: JSON error was lost")
+                }
             }
         }
         for operation in ["speak", "transcribe"] {
