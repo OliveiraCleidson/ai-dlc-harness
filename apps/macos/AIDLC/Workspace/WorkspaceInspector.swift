@@ -52,6 +52,7 @@ struct WorkspaceInspector<Artifacts: View>: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace-inspector")
     }
 }
