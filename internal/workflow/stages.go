@@ -386,6 +386,15 @@ func (state State) RecordApprovals(records []ApprovalRecord) []StageProgress {
 	return stages
 }
 
+// StageOf identifies the stage a receipt names, by its recorded stage or,
+// for older receipts, by its gate.
+func StageOf(stage, gate string) *StageDefinition {
+	if definition := matchStage(stage); definition != nil {
+		return definition
+	}
+	return stageForGate(gate)
+}
+
 func stageForGate(gate string) *StageDefinition {
 	if gate == CodeGate {
 		gate = ConstructionPlanGate

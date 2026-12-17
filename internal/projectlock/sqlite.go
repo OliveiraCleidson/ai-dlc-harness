@@ -56,3 +56,27 @@ func Acquire(ctx context.Context, root string) (func(), error) {
 	}
 	return func() { _ = tx.Rollback(); _ = db.Close() }, nil
 }
+
+// OpenDatabaseReadOnly opens an existing project database without creating
+// files or taking write locks. It returns fs.ErrNotExist when there is none.
+func OpenDatabaseReadOnly(root, filename string) (*sql.DB, error) {
+	databasePath := filepath.Join(root, ".aidlc-interface", filename)
+	info, err := os.Lstat(databasePath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("o arquivo de controle do AI-DLC não pode ser aberto")
+	}
+	databasePath = filepath.ToSlash(databasePath)
+	if !strings.HasPrefix(databasePath, "/") {
+		databasePath = "/" + databasePath
+	}
+	location := url.URL{Scheme: "file", Path: databasePath, RawQuery: "mode=ro&_pragma=busy_timeout(200)"}
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}

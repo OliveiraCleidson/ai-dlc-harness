@@ -14,6 +14,7 @@
     "project prepare": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
     "project status": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
     "project decide": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
+    "project overview": ["project", "Process/ProcessOverview.swift", "json"],
     "project review-inception": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
     "project cancel-review": ["project", "Workspace/ProjectWorkspaceModel.swift", "json"],
     "project questions": ["project", "Workflow/WorkflowDecision.swift", "json"],

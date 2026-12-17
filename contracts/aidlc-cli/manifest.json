@@ -114,7 +114,7 @@
         "Swift → Go"
       ],
       "producer": "Product CLI and its Swift caller",
-      "consumer": "ProjectProgress, ProjectImport and ProjectUpgrade",
+      "consumer": "ProjectProgress, ProcessOverview, ProjectImport and ProjectUpgrade",
       "precondition": "Disposable workspace and offline fixtures",
       "expectation": "The product decodes project responses, applies an upgrade, and rejects mismatched requests using the real helper.",
       "functions": [

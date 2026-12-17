@@ -114,6 +114,9 @@ func main() {
 		}
 		state, err := harness.Status(arguments[2])
 		encode(state, err)
+	case len(arguments) == 3 && arguments[0] == "project" && arguments[1] == "overview":
+		overview, err := harness.Overview(arguments[2])
+		encode(overview, err)
 	case len(arguments) >= 3 && len(arguments) <= 4 && arguments[0] == "project" && arguments[1] == "inspect-upgrade":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

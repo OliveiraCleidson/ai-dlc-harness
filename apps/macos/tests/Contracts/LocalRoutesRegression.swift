@@ -222,6 +222,29 @@ enum LocalRoutesRegression {
         try await workflowQuestions(root)
         try await inceptionReview(root)
         try await constructionReview(root)
+        try await processOverview(root)
+    }
+
+    static func processOverview(_ root: URL) async throws {
+        let workspace = try folder("Projeto com unidades", under: root)
+        try seedState("- **Lifecycle Phase**: CONSTRUCTION\n- **Current Unit**: u2-billing\n- **Current Stage**: Functional Design\n- **Status**: In progress\n",
+                      workspace: workspace)
+        let design = "aidlc-docs/inception/application-design/"
+        try write("# Units\n\n## Unit 1: Orders (`u1-orders`)\n\n## Unit 2: Billing (`u2-billing`)\n", at: design + "unit-of-work.md", under: workspace)
+        try write("| Unit | Depends on |\n|---|---|\n| u2-billing | u1-orders |\n", at: design + "unit-of-work-dependency.md", under: workspace)
+        try write("# Stories\n\n### US-01: Fazer pedido\n\n### US-02: Pagar pedido\n", at: "aidlc-docs/inception/user-stories/stories.md", under: workspace)
+        try write("| Story | Unit |\n|---|---|\n| US-01 | u1-orders |\n| US-02 | u2-billing |\n", at: design + "unit-of-work-story-map.md", under: workspace)
+        try write("# Plano\n## Domínio\n- [x] Entidades\n- [x] Serviços\n", at: "aidlc-docs/construction/plans/u1-orders-code-generation-plan.md", under: workspace)
+        try write("# Código\n", at: "aidlc-docs/construction/u1-orders/code/summary.md", under: workspace)
+        try write("## Workflow Planning\n**Timestamp**: 2026-12-01T10:00:00Z\n**User Input**: \"Aprovo\"\n", at: "aidlc-docs/audit.md", under: workspace)
+        let overview = try await AIDLCHelper.projectRequest(ProcessOverview.self, "overview", workspace: workspace.path)
+        let columns = Dictionary(uniqueKeysWithValues: overview.units.map { ($0.id, $0.column) })
+        try require(overview.version == 1 && !overview.stateRevision.isEmpty && overview.work?.title == "Visão" &&
+                    columns == ["u1-orders": "code-ready", "u2-billing": "design"] &&
+                    overview.units.first { $0.id == "u2-billing" }?.dependsOn == ["u1-orders"] &&
+                    overview.stories.map(\.done) == [true, false] && overview.codePlan == nil &&
+                    overview.timeline.first?.kind == "approve" && overview.timeline.first?.stage == "workflow-planning",
+                    "Go → Swift project overview: units, stories, and timeline must reach the process model")
     }
 
     static func projectUpgrade(_ root: URL) async throws {

@@ -31,6 +31,7 @@
 		A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000047 /* ProjectWorkspace.swift */; };
 		A1D1C0000000000000000048 /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
 		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
+		31E86A076D10FD1FE9A6572D /* ProcessOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8082198DE24430AD7D58D199 /* ProcessOverview.swift */; };
 		F379B124CFFB3F405719699F /* WorkflowGateCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51C46A22DB50C418210310F /* WorkflowGateCatalog.swift */; };
 		A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000053 /* WorkflowDecision.swift */; };
 		B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000010 /* ConversationIdentity.swift */; };
@@ -113,6 +114,7 @@
 		A1D1C0000000000000000047 /* ProjectWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspace.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000049 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
+		8082198DE24430AD7D58D199 /* ProcessOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverview.swift; sourceTree = "<group>"; };
 		B51C46A22DB50C418210310F /* WorkflowGateCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGateCatalog.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000053 /* WorkflowDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDecision.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000016 /* ConstructionPlanReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConstructionPlanReview.swift; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 				D81D1C000000000000000020 /* Projects */,
 				D81D1C000000000000000021 /* Conversations */,
 				D81D1C000000000000000022 /* Workflow */,
+				D81D1C000000000000000025 /* Process */,
 				D81D1C000000000000000023 /* Artifacts */,
 				D81D1C000000000000000024 /* Workspace */,
 			);
@@ -253,6 +256,14 @@
 				A1D1C0000000000000000053 /* WorkflowDecision.swift */,
 			);
 			path = Workflow;
+			sourceTree = "<group>";
+		};
+		D81D1C000000000000000025 /* Process */ = {
+			isa = PBXGroup;
+			children = (
+				8082198DE24430AD7D58D199 /* ProcessOverview.swift */,
+			);
+			path = Process;
 			sourceTree = "<group>";
 		};
 		D81D1C000000000000000023 /* Artifacts */ = {
@@ -427,6 +438,7 @@
 				A1D1C0000000000000000044 /* ChatHistoryStore.swift in Sources */,
 				A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */,
 				A1D1C0000000000000000048 /* AppTypography.swift in Sources */,
+				31E86A076D10FD1FE9A6572D /* ProcessOverview.swift in Sources */,
 				F379B124CFFB3F405719699F /* WorkflowGateCatalog.swift in Sources */,
 				A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */,
 				C71D1C000000000000000026 /* ConstructionPlanReview.swift in Sources */,
