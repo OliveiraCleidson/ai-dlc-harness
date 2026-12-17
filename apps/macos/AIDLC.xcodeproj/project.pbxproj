@@ -34,6 +34,7 @@
 		A1D1C0000000000000000052 /* WorkflowDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000053 /* WorkflowDecision.swift */; };
 		B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000010 /* ConversationIdentity.swift */; };
 		B61D1C000000000000000021 /* ConversationTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000011 /* ConversationTransport.swift */; };
+		B61D1C000000000000000071 /* ConversationDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000073 /* ConversationDiagnostics.swift */; };
 		B61D1C000000000000000027 /* ConversationMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000017 /* ConversationMetadata.swift */; };
 		B61D1C000000000000000022 /* JourneyModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000012 /* JourneyModel.swift */; };
 		B61D1C000000000000000023 /* ProjectWorkspaceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */; };
@@ -69,6 +70,7 @@
 		E91D1C000000000000000054 /* ConversationRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000001 /* ConversationRecovery.swift */; };
 		E91D1C000000000000000055 /* ConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000033 /* ConversationViewModel.swift */; };
 		E91D1C000000000000000056 /* ConversationTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000011 /* ConversationTransport.swift */; };
+		B61D1C000000000000000072 /* ConversationDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000073 /* ConversationDiagnostics.swift */; };
 		E91D1C000000000000000057 /* ConversationMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000017 /* ConversationMetadata.swift */; };
 		E91D1C000000000000000058 /* AIDLCHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000014 /* AIDLCHelper.swift */; };
 		E91D1C000000000000000059 /* AgentSetupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000023 /* AgentSetupService.swift */; };
@@ -114,6 +116,7 @@
 		C71D1C000000000000000016 /* ConstructionPlanReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConstructionPlanReview.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000010 /* ConversationIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationIdentity.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000011 /* ConversationTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTransport.swift; sourceTree = "<group>"; };
+		B61D1C000000000000000073 /* ConversationDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationDiagnostics.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000017 /* ConversationMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationMetadata.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000012 /* JourneyModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyModel.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000013 /* ProjectWorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspaceModel.swift; sourceTree = "<group>"; };
@@ -232,6 +235,7 @@
 				B61D1C000000000000000017 /* ConversationMetadata.swift */,
 				D81D1C000000000000000001 /* ConversationRecovery.swift */,
 				B61D1C000000000000000011 /* ConversationTransport.swift */,
+				B61D1C000000000000000073 /* ConversationDiagnostics.swift */,
 				A1D1C0000000000000000033 /* ConversationViewModel.swift */,
 				A1D1C0000000000000000029 /* ElevenVoiceService.swift */,
 				A1D1C0000000000000000031 /* VoiceTurn.swift */,
@@ -391,6 +395,7 @@
 				B61D1C000000000000000041 /* ProjectImport.swift in Sources */,
 				B61D1C000000000000000022 /* JourneyModel.swift in Sources */,
 				B61D1C000000000000000021 /* ConversationTransport.swift in Sources */,
+				B61D1C000000000000000071 /* ConversationDiagnostics.swift in Sources */,
 				B61D1C000000000000000027 /* ConversationMetadata.swift in Sources */,
 				B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */,
 				A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */,
@@ -456,6 +461,7 @@
 				E91D1C000000000000000054 /* ConversationRecovery.swift in Sources */,
 				E91D1C000000000000000055 /* ConversationViewModel.swift in Sources */,
 				E91D1C000000000000000056 /* ConversationTransport.swift in Sources */,
+				B61D1C000000000000000072 /* ConversationDiagnostics.swift in Sources */,
 				E91D1C000000000000000057 /* ConversationMetadata.swift in Sources */,
 				E91D1C000000000000000058 /* AIDLCHelper.swift in Sources */,
 				E91D1C000000000000000059 /* AgentSetupService.swift in Sources */,

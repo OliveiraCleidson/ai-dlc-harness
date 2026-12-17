@@ -158,6 +158,10 @@ enum ChatContractRegression {
             try require(model.status == .closed && model.diagnostics.failure == reason &&
                         transport.arguments.count == 1 && transport.sent.isEmpty,
                         "Go → Swift error/EOF: expected \(reason) with one closed attempt")
+            if reason == "tempo limite da resposta atingido" {
+                try require(model.diagnosticReport.contains(#""cause":"turn_timeout""#) &&
+                            model.diagnosticReport.contains(#""deadlineMs":300000"#), "Go → Swift: missing structured deadline")
+            }
         }
     }
 
@@ -181,10 +185,11 @@ enum ChatContractRegression {
         }
         defer { process.close() }
         var delivered: [Data] = []
-        var eofCount = 0
-        try process.start([], receive: { delivered.append($0) }, ended: { _ in eofCount += 1 })
-        try await wait(for: "Go → Swift JSONL: timed out waiting for EOF") { eofCount != 0 }
-        try require(delivered == rows && eofCount == 1, "Go → Swift JSONL: final line must be delivered once before EOF")
+        var endings: [ACPTransportEnd] = []
+        try process.start([], receive: { delivered.append($0) }, ended: { endings.append($0) })
+        try await wait(for: "Go → Swift JSONL: timed out waiting for EOF") { !endings.isEmpty }
+        try require(delivered == rows && endings.count == 1 && endings[0].code == 0 && endings[0].unterminatedFrame,
+                    "Go → Swift JSONL: final line and process status must be delivered once before EOF")
     }
 
     private static func forms(_ root: URL, checkResult: Bool) throws {

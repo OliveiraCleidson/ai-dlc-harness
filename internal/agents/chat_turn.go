@@ -80,14 +80,19 @@ type promptTurn struct {
 }
 
 func sendPrompt(ctx context.Context, connection *acpConnection, output *json.Encoder, settings *chatSettings,
-	sessionID, text string, commands *chatCommands, images ...map[string]string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	sessionID, text string, commands *chatCommands, images ...map[string]string) (failure error) {
+	defer func() { failure = diagnosticPhase(failure, "session/prompt", connection) }()
+	ctx, cancel := context.WithTimeout(ctx, chatTurnLimit)
 	defer cancel()
 	stopTimeout := context.AfterFunc(ctx, func() { _ = connection.stdin.Close() })
 	defer stopTimeout()
 	blocks := append([]map[string]string{{"type": "text", "text": text}}, images...)
 	id, err := connection.request("session/prompt", map[string]any{"sessionId": sessionID, "prompt": blocks})
 	if err != nil {
+		return err
+	}
+	if err := output.Encode(ChatEvent{Kind: "diagnostic", Detail: "agent_request_written",
+		Diagnostic: &ChatDiagnostic{Phase: "session/prompt"}}); err != nil {
 		return err
 	}
 

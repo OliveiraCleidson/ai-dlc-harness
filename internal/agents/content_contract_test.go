@@ -53,7 +53,7 @@ func TestChatContentExchange(t *testing.T) {
 			{Kind: "disconnected", Text: "Fim do processo"},
 			{Kind: "error", Detail: "resume_unavailable", Text: "Sessão antiga"},
 			{Kind: "error", Detail: "project_access_unavailable", Text: "Proteção indisponível"},
-			{Kind: "error", Detail: "turn_timeout", Text: "Prazo"},
+			{Kind: "error", Detail: "turn_timeout", Text: "Prazo", Diagnostic: DescribeChatFailure(ErrTurnTimeout)},
 			{Kind: "error", Detail: "stop_unconfirmed", Text: "Parada incerta"},
 			{Kind: "error", Text: "Falha genérica"},
 		} {

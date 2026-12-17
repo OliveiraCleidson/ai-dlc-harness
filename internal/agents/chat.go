@@ -20,6 +20,7 @@ import (
 
 type ChatEvent struct {
 	Kind             string            `json:"kind"`
+	Diagnostic       *ChatDiagnostic   `json:"diagnostic,omitempty"`
 	Provider         string            `json:"provider,omitempty"`
 	Transport        string            `json:"transport,omitempty"`
 	Text             string            `json:"text,omitempty"`

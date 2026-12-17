@@ -85,6 +85,7 @@ struct ConversationWorkspace: View {
     let onConfigure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.copyChatText) private var copyChatText
     @State private var showingHistory = false
     @State private var showingDiagnostics = false
     @State private var showingMetadata = false
@@ -137,6 +138,8 @@ struct ConversationWorkspace: View {
                         .disabled(session.transcript.messages.isEmpty)
                     Button("Sugestões e títulos") { showingMetadata = true }
                     Button("Diagnóstico") { showingDiagnostics = true }
+                    Button("Copiar diagnóstico") { copyChatText(session.diagnosticReport) }
+                        .disabled(session.diagnosticReport.isEmpty)
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
                 }
@@ -200,6 +203,8 @@ struct ConversationWorkspace: View {
                 Text("Último evento · \(last) · \(date.formatted(date: .omitted, time: .standard))")
             }
             if let failure = info.failure { Text("Motivo · \(failure)") }
+            Button("Copiar diagnóstico") { copyChatText(session.diagnosticReport) }
+                .disabled(session.diagnosticReport.isEmpty)
             Text("Eventos operacionais disponíveis no Console do macOS.").foregroundStyle(.secondary)
         }
         .font(AppTypography.detail)

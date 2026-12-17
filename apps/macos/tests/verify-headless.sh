@@ -45,6 +45,7 @@ if "$conversation"; then
     swiftc -swift-version 6 apps/macos/AIDLC/Onboarding/JourneyState.swift apps/macos/AIDLC/Conversations/ConversationIdentity.swift \
         apps/macos/AIDLC/Conversations/ComposerPolicy.swift apps/macos/AIDLC/Conversations/ConversationRecovery.swift \
         apps/macos/AIDLC/Conversations/ConversationViewModel.swift apps/macos/AIDLC/Conversations/ConversationTransport.swift \
+        apps/macos/AIDLC/Conversations/ConversationDiagnostics.swift \
         apps/macos/AIDLC/Conversations/ConversationMetadata.swift apps/macos/AIDLC/App/AIDLCHelper.swift \
         apps/macos/AIDLC/Onboarding/AgentSetupService.swift apps/macos/AIDLC/Conversations/ChatQuestions.swift apps/macos/AIDLC/Conversations/ChatHistoryStore.swift \
         apps/macos/AIDLC/Conversations/ChatTranscript.swift apps/macos/tests/Presentation/TransportFixture.swift apps/macos/tests/ConversationRegression.swift \

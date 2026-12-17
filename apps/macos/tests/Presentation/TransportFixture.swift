@@ -3,13 +3,13 @@ import Foundation
 @MainActor
 final class TransportFixture: ACPTransport {
     private var receivers: [(Data) -> Void] = []
-    private var endings: [(String) -> Void] = []
+    private var endings: [(ACPTransportEnd) -> Void] = []
     private(set) var arguments: [[String]] = []
     private(set) var sent: [Data] = []
     private(set) var closes = 0
     var sendError: Error?
 
-    func start(_ arguments: [String], receive: @escaping (Data) -> Void, ended: @escaping (String) -> Void) {
+    func start(_ arguments: [String], receive: @escaping (Data) -> Void, ended: @escaping (ACPTransportEnd) -> Void) {
         self.arguments.append(arguments)
         receivers.append(receive)
         endings.append(ended)
@@ -23,5 +23,6 @@ final class TransportFixture: ACPTransport {
 
     func emit(_ record: String, from attempt: Int) { emit(Data(record.utf8), from: attempt) }
     func emit(_ record: Data, from attempt: Int) { receivers[attempt](record) }
-    func end(_ message: String, from attempt: Int) { endings[attempt](message) }
+    func end(_: String, from attempt: Int) { end(ACPTransportEnd(), from: attempt) }
+    func end(_ result: ACPTransportEnd, from attempt: Int) { endings[attempt](result) }
 }

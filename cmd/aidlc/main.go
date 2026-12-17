@@ -266,7 +266,7 @@ func runChat(chat func(context.Context) error) {
 	stopped := ctx.Err() != nil
 	stop()
 	if err != nil && !stopped {
-		event := agents.ChatEvent{Kind: "error", Text: err.Error()}
+		event := agents.ChatEvent{Kind: "error", Text: err.Error(), Diagnostic: agents.DescribeChatFailure(err)}
 		switch {
 		case errors.Is(err, agents.ErrAgentDisconnected):
 			event.Kind = "disconnected"

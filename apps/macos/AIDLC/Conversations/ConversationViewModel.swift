@@ -10,6 +10,7 @@ final class ConversationViewModel: ObservableObject {
 
     private struct Event: Decodable {
         let kind: String
+        let diagnostic: AgentDiagnostic?
         let provider: String?
         let transport: String?
         let text: String?
@@ -133,6 +134,12 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var history: [ChatHistoryStore.Entry] = []
     @Published private(set) var historyError: String?
     @Published private(set) var diagnostics = Diagnostics()
+    private var diagnosticLines: [String] = []
+    private var lastTurnActivity: Date?
+    private var lastActivitySample: Date?
+    private var invalidFrameRecorded = false
+    private var recoveringInterruptedTurn = false
+    var diagnosticReport: String { diagnosticLines.joined(separator: "\n") }
     @Published private(set) var titleOverride: String?
     @Published private(set) var suggestions: [String] = []
     var title: String { titleOverride ?? transcript.title }
@@ -171,6 +178,7 @@ final class ConversationViewModel: ObservableObject {
         var lastEvent: String?
         var lastEventAt: Date?
         var failure: String?
+        var failureSummary: String?
         var projectAccessUnavailable = false
     }
 
@@ -325,6 +333,7 @@ final class ConversationViewModel: ObservableObject {
         if isRecovering { return "Retomando conversa…" }
         if resumeUnavailable && status == .closed { return "A sessão anterior está indisponível." }
         if diagnostics.projectAccessUnavailable && status == .closed { return detail }
+        if let summary = diagnostics.failureSummary, status == .closed { return summary }
         if stopping { return "Interrompendo resposta…" }
         if !permissions.isEmpty { return "Sua aprovação é necessária" }
         return switch status {
@@ -341,6 +350,47 @@ final class ConversationViewModel: ObservableObject {
         if let last = diagnostics.lastEventAt, diagnostics.lastEvent == kind, now.timeIntervalSince(last) < 1 { return }
         diagnostics.lastEvent = kind
         diagnostics.lastEventAt = now
+    }
+
+    private func recordDiagnostic(_ kind: ConversationDiagnostic.Kind, evidence: ConversationDiagnostic.Evidence? = nil,
+                                  turn: UUID? = nil, transport: ConversationTransport? = nil, at timestamp: Date? = nil) {
+        guard let attempt = diagnostics.attempt else { return }
+        let now = timestamp ?? recoveryClock()
+        let turn = turn ?? transcript.activeMessageID
+        let record = ConversationDiagnostic(
+            kind: kind, timestamp: now, attempt: attempt, turn: turn, agent: target?.agent.rawValue,
+            transport: (transport ?? connection?.transport)?.rawValue,
+            elapsedMs: (turn == nil ? diagnostics.openedAt : diagnostics.turnStartedAt).map {
+                max(0, Int(now.timeIntervalSince($0) * 1000))
+            },
+            idleMs: turn == nil ? nil : (lastTurnActivity ?? diagnostics.turnStartedAt).map {
+                max(0, Int(now.timeIntervalSince($0) * 1000))
+            },
+            awaitingPermission: turn == nil ? nil : !permissions.isEmpty,
+            awaitingQuestion: turn == nil ? nil : question != nil && pendingQuestionID == nil,
+            awaitingQuestionReceipt: turn == nil ? nil : pendingQuestionID != nil,
+            runningTools: turn.flatMap { transcript.activities[$0]?.tools.filter(\.isRunning).count }, evidence: evidence
+        )
+        guard let line = record.jsonLine else { return }
+        if diagnosticLines.count == 120 { diagnosticLines.removeFirst() }
+        diagnosticLines.append(line)
+        Self.logger.notice("\(line, privacy: .public)")
+    }
+
+    private func recordTurnActivity() {
+        guard transcript.hasActiveTurn else { return }
+        let now = recoveryClock()
+        if lastTurnActivity == nil {
+            lastTurnActivity = now
+            lastActivitySample = now
+            recordDiagnostic(.firstActivity, at: now)
+        } else {
+            lastTurnActivity = now
+            if lastActivitySample.map({ now.timeIntervalSince($0) >= 15 }) == true {
+                lastActivitySample = now
+                recordDiagnostic(.activity, at: now)
+            }
+        }
     }
 
     var agent: SetupAgent? { target?.agent }
@@ -360,6 +410,7 @@ final class ConversationViewModel: ObservableObject {
         stopConnection()
         resetRecovery()
         diagnostics = Diagnostics()
+        recoveringInterruptedTurn = false
         if let target, target.project?.journey == true, self.target?.historyKey == target.historyKey {
             resetMetadata(keepingTitle: true)
             self.target = target
@@ -377,6 +428,7 @@ final class ConversationViewModel: ObservableObject {
             return
         }
         resetMetadata()
+        diagnosticLines.removeAll()
         conversationID = UUID()
         transcript.clear()
         questionReceipts = []
@@ -542,8 +594,9 @@ final class ConversationViewModel: ObservableObject {
         let attempt = UUID()
         diagnostics = Diagnostics(attempt: attempt, openedAt: .now)
         recordEvent(resumeID == nil ? "abertura" : "retomada")
-        Self.logger.notice("Conversa: \(self.diagnostics.lastEvent ?? "", privacy: .public) \(attempt, privacy: .public)")
         connection = ConversationConnection(target: target, attempt: attempt)
+        invalidFrameRecorded = false
+        recordDiagnostic(resumeID == nil ? .opening : .resuming)
         detail = resumeID == nil ? "Preparando conversa…" : "Retomando conversa…"
 
         var arguments = target.arguments
@@ -554,13 +607,23 @@ final class ConversationViewModel: ObservableObject {
         let decoder = JSONDecoder()
         do {
             try transportClient.start(arguments, receive: { [weak self] data in
-                guard let event = try? decoder.decode(Event.self, from: data) else { return }
-                self?.receive(event, attempt: attempt)
-            }, ended: { [weak self] message in
                 guard let self, self.connection?.accepts(attempt) == true else { return }
-                self.connectionLost(message)
+                guard let event = try? decoder.decode(Event.self, from: data) else {
+                    if !self.invalidFrameRecorded {
+                        self.invalidFrameRecorded = true
+                        self.recordDiagnostic(.invalidFrame)
+                    }
+                    return
+                }
+                self.receive(event, attempt: attempt)
+            }, ended: { [weak self] exit in
+                guard let self, self.connection?.accepts(attempt) == true else { return }
+                self.recordDiagnostic(.helperEnded, evidence: .init(helperExit: exit.code, helperSignal: exit.signal,
+                                                                      unterminatedFrame: exit.unterminatedFrame))
+                self.connectionLost("O agente perdeu a conexão.")
             })
         } catch {
+            recordDiagnostic(.launchFailure)
             if recovery.hasRetried && resumeID != nil {
                 connectionLost("Não foi possível iniciar o agente.")
             } else {
@@ -644,14 +707,17 @@ final class ConversationViewModel: ObservableObject {
         completedTurn = nil
         suggestions = []
         needsWorkflowRefresh = target?.project != nil
-        diagnostics.turnStartedAt = .now
+        diagnostics.turnStartedAt = recoveryClock()
         diagnostics.firstActivityDuration = nil
+        lastTurnActivity = nil
+        lastActivitySample = nil
         recordEvent("envio ao cliente local")
         saveHistoryIfNeeded()
         let references = editorText.flatMap { payload?.activeReferences(in: $0) }
         let skills = editorText.flatMap { payload?.activeSkills(in: $0) }
         guard write(Command(text: text, intent: intent, images: images.isEmpty ? nil : images.map(\.id),
                             references: references, skills: skills)) else { return nil }
+        recordDiagnostic(.promptSent)
         beginWork()
         detail = "Aguardando resposta…"
         requestMetadata()
@@ -857,6 +923,7 @@ final class ConversationViewModel: ObservableObject {
     func cancelTurn() {
         guard transcript.hasActiveTurn, !stopping, write(Command(cancel: true)) else { return }
         stopping = true
+        recordDiagnostic(.stopRequested)
         transcript.stopRequested()
         detail = "Interrompendo resposta…"
     }
@@ -865,6 +932,7 @@ final class ConversationViewModel: ObservableObject {
         guard permissions.contains(where: { $0.id == request.id }),
               write(Command(permission: request.id, option: option?.id)) else { return }
         permissions.removeAll { $0.id == request.id }
+        recordDiagnostic(.permissionResponded)
     }
 
     func answerQuestion(_ id: String, values: [String: String], action: String? = nil) {
@@ -958,6 +1026,8 @@ final class ConversationViewModel: ObservableObject {
         guard status != .waiting, target != nil, projectConnectionAllowed else { return }
         saveHistoryIfNeeded()
         resetRecovery()
+        diagnosticLines.removeAll()
+        recoveringInterruptedTurn = false
         conversationID = UUID()
         resetMetadata()
         transcript.clear()
@@ -998,6 +1068,8 @@ final class ConversationViewModel: ObservableObject {
             stopConnection()
             resetRecovery()
             diagnostics = Diagnostics()
+            diagnosticLines.removeAll()
+            recoveringInterruptedTurn = false
             resetMetadata()
             conversationID = id
             transcript.restore(saved)
@@ -1132,7 +1204,8 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
-    private func stopConnection() {
+    private func stopConnection(recordingClose: Bool = true) {
+        if recordingClose && connection != nil { recordDiagnostic(.connectionClosed) }
         closeQuestions()
         closedQuestionIDs.removeAll()
         acceptsNativeQuestions = false
@@ -1173,6 +1246,7 @@ final class ConversationViewModel: ObservableObject {
             try transportClient.send(frame)
             return true
         } catch {
+            recordDiagnostic(.writeFailure)
             connectionLost("Não foi possível enviar a solicitação ao agente.")
             return false
         }
@@ -1210,9 +1284,13 @@ final class ConversationViewModel: ObservableObject {
         if diagnostics.firstActivityDuration == nil, transcript.hasActiveTurn,
            ["accepted", "text", "progress", "tool", "toolOutput", "artifact", "permission"].contains(event.kind),
            let start = diagnostics.turnStartedAt {
-            let duration = Date.now.timeIntervalSince(start)
+            let duration = recoveryClock().timeIntervalSince(start)
             diagnostics.firstActivityDuration = duration
             Self.logger.notice("Primeira atividade \(attempt, privacy: .public) após \(duration, privacy: .public) s")
+        }
+        if ["text", "progress", "artifact", "tool", "toolOutput", "permission", "permissionResolved", "question",
+            "questionResult"].contains(event.kind) {
+            recordTurnActivity()
         }
         switch event.kind {
         case "ready", "models", "modelResult":
@@ -1232,6 +1310,10 @@ final class ConversationViewModel: ObservableObject {
                 acceptsNativeQuestions = confirmed?.transport != nil && event.nativeQuestions == true && historyStore != nil
                 skills = event.skills ?? []
                 applyRecovery(.ready(at: recoveryClock()))
+                if expectedResumeID != nil && recoveringInterruptedTurn {
+                    transcript.notice("A conversa foi retomada. Confira a resposta interrompida antes de reenviar.")
+                }
+                recoveringInterruptedTurn = false
                 transcript.resumeID = event.resumeId
                 transcript.profileRevision = event.profileRevision
                 transcript.remoteScope = target?.project?.journey == true ? target?.arguments.joined(separator: "\u{0}") : nil
@@ -1247,7 +1329,7 @@ final class ConversationViewModel: ObservableObject {
                 diagnostics.workspace = event.workspace
                 diagnostics.projectRole = event.projectRole
                 diagnostics.openingDuration = diagnostics.openedAt.map { Date.now.timeIntervalSince($0) }
-                Self.logger.notice("Conversa pronta \(attempt, privacy: .public) em \(self.diagnostics.openingDuration ?? 0, privacy: .public) s")
+                recordDiagnostic(expectedResumeID == nil ? .ready : .resumed, transport: confirmed?.transport)
                 detail = "Conversa pronta"
                 if let confirmed { connection = confirmed }
             } else if previousModel != modelValue {
@@ -1261,6 +1343,11 @@ final class ConversationViewModel: ObservableObject {
         case "accepted":
             optionsForNextTurn = false
             remoteTurn = event.turnId
+            if current.transport == .codexAppServer { recordDiagnostic(.accepted) }
+        case "diagnostic":
+            if event.detail == "agent_request_written", transcript.hasActiveTurn {
+                recordDiagnostic(.agentRequestWritten, evidence: event.diagnostic?.evidence)
+            }
         case "steerUnavailable":
             acceptsSteering = false
         case "steerResult":
@@ -1291,16 +1378,26 @@ final class ConversationViewModel: ObservableObject {
         case "commands":
             capabilities.commands = event.commands ?? []
         case "tool":
-            if let tool = event.tool { transcript.receiveTool(tool) }
+            if let tool = event.tool, let turn = transcript.activeMessageID {
+                let tools = transcript.activities[turn]?.tools ?? []
+                let index = tools.firstIndex { $0.id == tool.id }
+                transcript.receiveTool(tool)
+                if let status = tool.status.flatMap(ChatTool.Status.init(rawValue:)),
+                   index.map({ tools[$0].status != status.rawValue }) ?? true {
+                    recordDiagnostic(.toolStatus, evidence: .init(toolStatus: status.rawValue, tool: (index ?? tools.count) + 1))
+                }
+            }
         case "toolOutput":
             if let itemID = event.itemId, let text = event.text { transcript.receiveToolOutput(text, itemID: itemID) }
         case "permission":
             if let permission = event.permission, !permissions.contains(where: { $0.id == permission.id }) {
                 transcript.receiveTool(permission.toolCall)
                 permissions.append(permission)
+                recordDiagnostic(.permissionRequested)
             }
         case "permissionResolved":
             permissions.removeAll { $0.id == event.request }
+            if transcript.hasActiveTurn, event.request != nil { recordDiagnostic(.permissionResolved) }
         case "question":
             guard acceptsNativeQuestions, status == .waiting, !stopping, permissions.isEmpty,
                   let request = event.question, request.isValid, request.turn == remoteTurn,
@@ -1309,12 +1406,14 @@ final class ConversationViewModel: ObservableObject {
             questionDeadline = .now + .seconds(request.timeout)
             questionExpiresAt = Date.now.addingTimeInterval(Double(request.timeout))
             question = request
+            recordDiagnostic(.questionRequested)
         case "questionResult":
             guard acceptsNativeQuestions, let id = event.request,
                   let state = event.text.flatMap(ChatQuestionReceipt.State.init(rawValue:)),
                   [.written, .withdrawn, .expired, .decline, .cancel].contains(state) else { return }
             if pendingQuestionID == id {
                 finishQuestion(id, state: state)
+                recordDiagnostic(.questionResolved)
             } else if question?.id == id, state != .written, let message = transcript.activeMessageID {
                 closedQuestionIDs.insert(id)
                 question = nil
@@ -1322,9 +1421,12 @@ final class ConversationViewModel: ObservableObject {
                 questionExpiresAt = nil
                 questionError = nil
                 questionReceipts.append(.init(id: id, state: state, messageID: message))
+                recordDiagnostic(.questionResolved)
             }
         case "done":
             guard let turn = transcript.finish(cancelled: event.text == "cancelled", failed: event.text == "failed") else { return }
+            recordDiagnostic(turn.failed ? .turnFailed : (turn.cancelled ? .turnCancelled : .turnCompleted),
+                             evidence: event.diagnostic?.evidence, turn: turn.id)
             let wasStopping = stopping
             let nextAfterStop = sendAfterStop
             let pendingPermission = !permissions.isEmpty || question != nil || pendingQuestionID != nil
@@ -1367,6 +1469,15 @@ final class ConversationViewModel: ObservableObject {
                 sendNextQueued()
             }
         case "error":
+            var evidence = event.diagnostic?.evidence ?? .init()
+            if evidence.cause == nil {
+                switch event.detail {
+                case "turn_timeout", "stop_unconfirmed", "resume_unavailable", "project_access_unavailable":
+                    evidence.cause = event.detail
+                default: evidence.cause = "agent_error"
+                }
+            }
+            recordDiagnostic(.agentFailure, evidence: evidence)
             let reason = switch event.detail {
             case "turn_timeout": "tempo limite da resposta atingido"
             case "stop_unconfirmed": "interrupção sem confirmação"
@@ -1380,11 +1491,19 @@ final class ConversationViewModel: ObservableObject {
                 fail(message, reason: "proteção de escrita indisponível")
             } else if event.detail == "turn_timeout" || event.detail == "stop_unconfirmed" ||
                         (recovery.hasRetried && status == .opening) {
-                connectionLost(message, reason: reason)
+                let interruption = switch event.detail {
+                case "turn_timeout": evidence.deadlineMs == 300_000
+                    ? "A resposta atingiu o limite de 5 minutos."
+                    : "A resposta atingiu o limite de tempo."
+                case "stop_unconfirmed": "O agente não confirmou a interrupção."
+                default: nil as String?
+                }
+                connectionLost(message, reason: reason, interruption: interruption)
             } else {
-                fail(message, reason: reason)
+                fail(message, reason: reason, interruption: "O agente encontrou um erro durante a resposta.")
             }
         case "disconnected":
+            recordDiagnostic(.agentFailure, evidence: event.diagnostic?.evidence ?? .init(cause: "agent_disconnected"))
             connectionLost(event.text ?? "O agente perdeu a conexão.")
         default:
             break
@@ -1416,23 +1535,24 @@ final class ConversationViewModel: ObservableObject {
         }
     }
 
-    private func fail(_ message: String, reason: String = "falha do agente") {
+    private func fail(_ message: String, reason: String = "falha do agente", interruption: String? = nil) {
         let interrupted = transcript.hasActiveTurn
         let receivedActivity = diagnostics.firstActivityDuration != nil
         if interrupted {
             heldQueue = !queue.isEmpty
-            transcript.notice(receivedActivity
+            transcript.notice(interruption ?? (receivedActivity
                 ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar."
-                : "Não foi possível confirmar o resultado da mensagem. Confira a conversa antes de reenviar.")
+                : "Não foi possível confirmar o resultado da mensagem. Confira a conversa antes de reenviar."))
         }
         diagnostics.failure = reason
+        diagnostics.failureSummary = interruption
         recordEvent(reason)
         Self.logger.notice("Conversa interrompida \(self.diagnostics.attempt?.uuidString ?? "", privacy: .public): \(reason, privacy: .public)")
-        stopConnection()
+        stopConnection(recordingClose: false)
         saveHistoryIfNeeded()
         detail = if interrupted {
-            receivedActivity ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar." :
-                "Envio sem confirmação. Confira a conversa antes de reenviar."
+            interruption ?? (receivedActivity ? "A resposta foi interrompida. Confira o que foi entregue antes de reenviar." :
+                "Envio sem confirmação. Confira a conversa antes de reenviar.")
         } else {
             message
         }
@@ -1449,12 +1569,14 @@ final class ConversationViewModel: ObservableObject {
         applyRecovery(.reset)
     }
 
-    private func connectionLost(_ message: String, reason: String = "conexão encerrada") {
+    private func connectionLost(_ message: String, reason: String = "conexão encerrada", interruption: String? = nil) {
         guard let attempt = connection?.attempt else { return }
         let wasOpening = status == .opening
         let now = recoveryClock()
-        fail(message, reason: reason)
+        recoveringInterruptedTurn = recoveringInterruptedTurn || transcript.hasActiveTurn
+        fail(message, reason: reason, interruption: interruption)
         applyRecovery(.disconnected(attempt: attempt, at: now, wasOpening: wasOpening, access: recoveryAccess))
+        recordDiagnostic(recovery.pendingAttempt == nil ? .recoveryUnavailable : .recoveryScheduled)
     }
 
     private func applyRecovery(_ action: ConversationRecovery.Action) {

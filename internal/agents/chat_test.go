@@ -24,7 +24,7 @@ func TestIdleACPReportsDisconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	command, ok := commands.next(ctx, &acpConnection{inbox: inbox}, nil)
-	if !ok || command.err != ErrAgentDisconnected {
+	if !ok || !errors.Is(command.err, ErrAgentDisconnected) {
 		t.Fatalf("expected idle disconnect, got %#v (available: %t)", command, ok)
 	}
 }
@@ -109,9 +109,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 		t.Fatal(err)
 	}
 	decoder := json.NewDecoder(&output)
-	var ready, done ChatEvent
+	var ready, written, done ChatEvent
 	if err := decoder.Decode(&ready); err != nil || ready.Provider != "claude" || ready.ProfileRevision != profile.Revision || ready.ResumeID != "portable" {
 		t.Fatalf("unexpected portable ready event: %+v, %v", ready, err)
+	}
+	if err := decoder.Decode(&written); err != nil || written.Kind != "diagnostic" || written.Detail != "agent_request_written" ||
+		written.Diagnostic == nil || written.Diagnostic.Phase != "session/prompt" {
+		t.Fatalf("agent request diagnostic: %+v, %v", written, err)
 	}
 	if err := decoder.Decode(&done); err != nil || done.Kind != "done" {
 		t.Fatalf("agent did not confirm the workflow turn: %+v, %v", done, err)
@@ -278,6 +282,7 @@ done
 		{Kind: "modelResult", Request: "refused", Text: "Opção recusada (ACP -32602)", ModelName: "Alternativo", ModelValue: "other", Models: choices},
 	}
 	for index := range 2 {
+		want = append(want, ChatEvent{Kind: "diagnostic", Detail: "agent_request_written", Diagnostic: &ChatDiagnostic{Phase: "session/prompt"}})
 		want = append(want, ChatEvent{Kind: "notice", Text: "Pedido de permissão cancelado nesta conversa."})
 		if index == 0 {
 			want = append(want, ChatEvent{Kind: "contextUsage", ContextUsage: &chatContextUsage{
@@ -364,6 +369,7 @@ IFS= read -r request || :
 
 	next("ready")
 	send(chatCommand{Text: "one"})
+	next("diagnostic")
 	if tool := next("tool").Tool; tool == nil || tool.ID != "read" || tool.Status != "in_progress" {
 		t.Fatalf("unexpected tool: %+v", tool)
 	}
@@ -388,6 +394,7 @@ IFS= read -r request || :
 	next("done")
 
 	send(chatCommand{Text: "two"})
+	next("diagnostic")
 	next("permission")
 	send(chatCommand{Cancel: true})
 	next("permissionResolved")
@@ -396,6 +403,7 @@ IFS= read -r request || :
 	}
 
 	send(chatCommand{Text: "three"})
+	next("diagnostic")
 	next("done")
 	_ = commands.Close()
 	if err := <-done; err != nil {
@@ -447,6 +455,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 	}
 	want := []ChatEvent{
 		{Kind: "ready", Provider: "claude", Transport: "acp", ResumeID: "saved", SessionID: "saved"},
+		{Kind: "diagnostic", Detail: "agent_request_written", Diagnostic: &ChatDiagnostic{Phase: "session/prompt"}},
 		{Kind: "commands", Commands: []slashCommand{{Name: "help", Description: "Help"}}},
 		{Kind: "text", Text: "new answer"},
 		{Kind: "done", Text: "end_turn"},

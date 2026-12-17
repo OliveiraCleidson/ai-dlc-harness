@@ -119,7 +119,7 @@ RULES = (
     ((APP + "Artifacts/ChatProjectArtifact.swift",), checks("presentation-gui", "rendering:artifact") +
      checks("swift", "documents")),
     ((APP + "Conversations/ConversationViewModel.swift", APP + "Conversations/ConversationRecovery.swift",
-      APP + "Conversations/ConversationTransport.swift"), checks("presentation", "replay")),
+      APP + "Conversations/ConversationTransport.swift", APP + "Conversations/ConversationDiagnostics.swift"), checks("presentation", "replay")),
     ((APP + "Conversations/ChatTranscript.swift",), checks("presentation", "performance")),
     ((MAC_TESTS + "Presentation/PresentationScenarios.swift",),
      checks("swift", "presentation-core") + checks("presentation-gui", "rendering", "interaction")),
@@ -140,6 +140,7 @@ RULES = (
      checks("gui", "workspace-restore", "import-project")),
     ((APP + "Conversations/ConversationIdentity.swift", APP + "Conversations/ConversationMetadata.swift",
       APP + "Conversations/ConversationTransport.swift", APP + "Conversations/ConversationViewModel.swift",
+      APP + "Conversations/ConversationDiagnostics.swift",
       APP + "Onboarding/JourneyState.swift", APP + "Onboarding/AgentSetupService.swift"),
      checks("swift", "conversation")),
     ((APP + "Conversations/ConversationIdentity.swift", APP + "Conversations/ConversationTransport.swift",

@@ -354,11 +354,12 @@ type codexTurn struct {
 	questionRPCs        map[string]struct{}
 }
 
-func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) error {
+func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text string, commands *chatCommands) (failure error) {
+	defer func() { failure = diagnosticPhase(failure, "turn/start", turn.connection) }()
 	if turn.contextUsage != nil {
 		turn.contextUsage.begin(settings.model.Current)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, chatTurnLimit)
 	defer cancel()
 	cancelWrite := context.AfterFunc(ctx, func() { _ = turn.connection.stdin.Close() })
 	defer cancelWrite()
@@ -389,6 +390,10 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 	}
 	id, err := turn.connection.request("turn/start", params)
 	if err != nil {
+		return err
+	}
+	if err := turn.output.Encode(ChatEvent{Kind: "diagnostic", Detail: "agent_request_written",
+		Diagnostic: &ChatDiagnostic{Phase: "turn/start"}}); err != nil {
 		return err
 	}
 	var interruptDeadline <-chan time.Time
@@ -443,7 +448,9 @@ func (turn *codexTurn) run(ctx context.Context, settings chatSettings, text stri
 				if string(msg.ID) == string(id) {
 					if msg.Error != nil {
 						detail := fmt.Sprintf("O Codex recusou o início do turno (código %d).", msg.Error.Code)
-						return turn.output.Encode(composerRejected(errors.New(detail)))
+						event := composerRejected(errors.New(detail))
+						event.Diagnostic = DescribeChatFailure(diagnosticPhase(msg.Error, "turn/start", turn.connection))
+						return turn.output.Encode(event)
 					}
 					var started struct {
 						Turn struct {
@@ -727,7 +734,11 @@ func (turn *codexTurn) notification(msg rpcMessage) (bool, error) {
 		if err := turn.closeQuestion("withdrawn", false); err != nil {
 			return true, err
 		}
-		return true, turn.output.Encode(ChatEvent{Kind: "done", Text: status, Detail: detail})
+		done := ChatEvent{Kind: "done", Text: status, Detail: detail}
+		if status == "failed" {
+			done.Diagnostic = &ChatDiagnostic{Phase: "turn/completed", Cause: "agent_turn_failed"}
+		}
+		return true, turn.output.Encode(done)
 	case "item/agentMessage/delta":
 		if phase, ok := turn.phases[event.ItemID]; ok {
 			return false, turn.text(event.ItemID, phase, event.Delta, false)

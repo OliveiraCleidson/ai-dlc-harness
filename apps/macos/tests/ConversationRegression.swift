@@ -26,6 +26,7 @@ struct ConversationRegression {
         try verifyContextHistory()
         try verifyProjectFocusAndResume()
         try await verifyConnectionRecovery()
+        try await verifyConversationDiagnostics()
         try await verifyMetadata()
         try await verifyLateMetadata()
     }
@@ -384,6 +385,64 @@ struct ConversationRegression {
             precondition(stableFixture.arguments.count == attempt + 2)
         }
         print("Sessão: recupera em repouso e durante o turno, limita tentativas, preserva a fila e oferece nova sessão após expiração.")
+    }
+
+    @MainActor
+    static func verifyConversationDiagnostics() async throws {
+        let fixture = TransportFixture()
+        var time = Date(timeIntervalSince1970: 1_800_000_000)
+        let model = ConversationViewModel(transport: fixture, recoveryDelays: [.zero], recoveryClock: { time })
+        let ready = #"{"kind":"ready","provider":"claude","transport":"acp","resumeId":"SESSION_SECRET","workspace":"/PRIVATE_PATH"}"#
+        func events() throws -> [[String: Any]] {
+            try model.diagnosticReport.split(separator: "\n").map {
+                try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] ?? [:]
+            }
+        }
+        model.activate(.free(.claude))
+        fixture.emit(ready, from: 0)
+        let turn = model.send("PROMPT_SECRET", userInitiated: true)
+        precondition(turn != nil)
+        fixture.emit(#"{"kind":"diagnostic","detail":"agent_request_written","diagnostic":{"phase":"session/prompt"}}"#, from: 0)
+        fixture.emit(#"{"kind":"accepted","turnId":"AGENT_TURN_SECRET"}"#, from: 0)
+        time.addTimeInterval(2)
+        fixture.emit(#"{"kind":"text","text":"RESPONSE_SECRET"}"#, from: 0)
+        fixture.emit(#"{"kind":"tool","tool":{"toolCallId":"TOOL_SECRET","status":"in_progress"}}"#, from: 0)
+        fixture.emit(#"{"kind":"tool","tool":{"toolCallId":"TOOL_SECRET","status":"completed"}}"#, from: 0)
+        time.addTimeInterval(8)
+        fixture.emit(#"{"kind":"permission","permission":{"request":"PERMISSION_SECRET","toolCall":{"toolCallId":"private"},"options":[]}}"#, from: 0)
+        time.addTimeInterval(290)
+        fixture.emit(#"{"kind":"error","detail":"turn_timeout","text":"TIMEOUT_SECRET","diagnostic":{"phase":"session/prompt","cause":"turn_timeout","deadlineMs":300000,"stderrHints":["network","STDERR_SECRET"]}}"#, from: 0)
+        let timedOut = try events()
+        precondition(!model.diagnosticReport.contains("SECRET") && !model.diagnosticReport.contains("PRIVATE_PATH"))
+        let failure = timedOut.first { $0["kind"] as? String == "agentFailure" }
+        let failureEvidence = failure?["evidence"] as? [String: Any]
+        precondition(failure?["turn"] as? String == turn?.uuidString && failure?["elapsedMs"] as? Int == 300_000 &&
+                     failure?["idleMs"] as? Int == 290_000 && failure?["awaitingPermission"] as? Bool == true)
+        precondition(failureEvidence?["deadlineMs"] as? Int == 300_000 && failureEvidence?["stderrHints"] as? [String] == ["network"])
+        precondition(timedOut.compactMap { $0["kind"] as? String }.contains("permissionRequested"))
+        precondition(timedOut.first { $0["kind"] as? String == "agentRequestWritten" }?["turn"] as? String == turn?.uuidString)
+        precondition(model.transcript.messages.contains { $0.text == "A resposta atingiu o limite de 5 minutos." })
+        for _ in 0..<200 where fixture.arguments.count < 2 { await Task.yield() }
+        precondition(fixture.arguments.count == 2)
+        fixture.emit(ready, from: 1)
+        let resumed = try events().last
+        precondition(resumed?["kind"] as? String == "resumed" && resumed?["attempt"] as? String != failure?["attempt"] as? String)
+        precondition(fixture.sent.count == 1 && model.status == .ready)
+        precondition(model.transcript.messages.contains { $0.text.hasPrefix("A conversa foi retomada.") })
+
+        precondition(model.send("SECOND_SECRET", userInitiated: true) != nil)
+        fixture.emit(#"{"kind":"error","text":"RPC_SECRET","diagnostic":{"phase":"session/prompt","cause":"rpc_error","rpcCode":-32041}}"#, from: 1)
+        let rpc = try events().last?["evidence"] as? [String: Any]
+        precondition(rpc?["rpcCode"] as? Int == -32041 && rpc?["cause"] as? String == "rpc_error")
+        precondition(!model.diagnosticReport.contains("RPC_SECRET"))
+        model.newConversation()
+        fixture.end(.init(code: 42), from: 2)
+        let exits = try events()
+        let exit = exits.first { $0["kind"] as? String == "helperEnded" }?["evidence"] as? [String: Any]
+        precondition(exit?["helperExit"] as? Int == 42)
+        precondition(!model.diagnosticReport.contains("rpcCode"))
+        print("Diagnóstico: causa, prazo, espera humana, saída do processo e retomada correlacionados.")
+        model.close()
     }
 
     @MainActor

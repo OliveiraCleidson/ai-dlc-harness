@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -63,6 +64,10 @@ type acpConnection struct {
 	native            bool
 	nativeForms       bool
 	readErr           error // read after inbox has closed
+	invalidFrames     int   // read after inbox has closed
+	stderr            *agentStderr
+	waitOnce          sync.Once
+	exited            chan struct{}
 	artifactDir       string
 	artifactWorkspace string
 }
@@ -81,6 +86,9 @@ func startAgentRPC(parent context.Context, env []string, dir, executable string,
 	command := exec.CommandContext(ctx, executable, arguments...)
 	command.Dir = dir
 	command.Env = env
+	command.WaitDelay = 350 * time.Millisecond
+	stderr := &agentStderr{}
+	command.Stderr = stderr
 
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -97,10 +105,11 @@ func startAgentRPC(parent context.Context, env []string, dir, executable string,
 		stdin.Close()
 		stdout.Close()
 		cancel()
-		return nil, err
+		return nil, &chatDiagnosticError{err, ChatDiagnostic{Cause: "agent_start_failed"}}
 	}
 
-	connection := &acpConnection{command: command, stdin: stdin, cancel: cancel, inbox: make(chan rpcMessage, 4), native: native}
+	connection := &acpConnection{command: command, stdin: stdin, cancel: cancel, inbox: make(chan rpcMessage, 4),
+		native: native, stderr: stderr, exited: make(chan struct{})}
 	go func() {
 		defer close(connection.inbox)
 		lines := bufio.NewScanner(stdout)
@@ -108,6 +117,7 @@ func startAgentRPC(parent context.Context, env []string, dir, executable string,
 		for lines.Scan() {
 			var message rpcMessage
 			if json.Unmarshal(lines.Bytes(), &message) != nil || (!native && message.JSONRPC != "2.0") {
+				connection.invalidFrames++
 				continue
 			}
 			select {
@@ -122,27 +132,54 @@ func startAgentRPC(parent context.Context, env []string, dir, executable string,
 }
 
 func (connection *acpConnection) disconnected() error {
+	cause, failure := "agent_output_closed", ErrAgentDisconnected
 	if errors.Is(connection.readErr, bufio.ErrTooLong) {
-		return fmt.Errorf("o evento do agente excedeu o limite de %d MiB do transporte", maxAgentFrame/(1024*1024))
+		cause = "agent_frame_too_large"
+		failure = fmt.Errorf("o evento do agente excedeu o limite de %d MiB do transporte", maxAgentFrame/(1024*1024))
+	} else if connection.readErr != nil {
+		cause = "agent_read_failed"
+		failure = fmt.Errorf("%w ao ler eventos: %w", ErrAgentDisconnected, connection.readErr)
 	}
-	if connection.readErr != nil {
-		return fmt.Errorf("%w ao ler eventos: %w", ErrAgentDisconnected, connection.readErr)
+	diagnostic := ChatDiagnostic{Cause: cause, InvalidAgentFrames: connection.invalidFrames}
+	if connection.command != nil && connection.readErr == nil {
+		connection.startWait()
+		select {
+		case <-connection.exited:
+			if state := connection.command.ProcessState; state != nil {
+				if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+					signal := int(status.Signal())
+					diagnostic.ProcessSignal = &signal
+				} else {
+					code := state.ExitCode()
+					diagnostic.ProcessExit = &code
+				}
+			}
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
-	return ErrAgentDisconnected
+	if connection.stderr != nil {
+		diagnostic.StderrHints = connection.stderr.hints()
+	}
+	return &chatDiagnosticError{failure, diagnostic}
+}
+
+func (connection *acpConnection) startWait() {
+	connection.waitOnce.Do(func() {
+		go func() {
+			_ = connection.command.Wait()
+			close(connection.exited)
+		}()
+	})
 }
 
 func (connection *acpConnection) close() {
 	_ = connection.stdin.Close()
-	exited := make(chan struct{})
-	go func() {
-		_ = connection.command.Wait()
-		close(exited)
-	}()
+	connection.startWait()
 	select {
-	case <-exited:
+	case <-connection.exited:
 	case <-time.After(350 * time.Millisecond):
 		connection.cancel()
-		<-exited
+		<-connection.exited
 	}
 	connection.cancel()
 }
@@ -190,7 +227,8 @@ func (connection *acpConnection) call(ctx context.Context, method string, params
 	return connection.exchange(ctx, method, params, result, notify)
 }
 
-func (connection *acpConnection) exchange(ctx context.Context, method string, params any, result any, notify func(rpcMessage) error) error {
+func (connection *acpConnection) exchange(ctx context.Context, method string, params any, result any, notify func(rpcMessage) error) (failure error) {
+	defer func() { failure = diagnosticPhase(failure, method, connection) }()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
