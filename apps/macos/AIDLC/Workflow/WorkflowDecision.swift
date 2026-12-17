@@ -142,7 +142,7 @@ final class WorkflowDecision: ObservableObject {
     @Published private(set) var loading = true
     @Published private(set) var sentReview = false
     @Published private(set) var questionNavigation = QuestionNavigation()
-    @Published private var openedReviewDocuments: [String: String] = [:]
+    @Published private(set) var openedReviewDocuments: [String: String] = [:]
     private var loaded = false
     private var questionLoad: UUID?
     private var savedDraftPayload: String?

@@ -1,0 +1,99 @@
+import SwiftUI
+
+/// The Revisar mode: the documents of the stop, the selected one in the
+/// center, review aids below it, and the decision bar at the bottom. The
+/// workspace supplies the reader, notes, and aids, so this view holds no
+/// project or conversation state.
+struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
+    let title: String
+    let detail: String
+    let documents: [ProcessReviewDocument]
+    @Binding var selection: String?
+    let actions: [ProcessAction]
+    @Binding var changes: String
+    let perform: (ProcessAction.ID) -> Void
+    let sendChanges: () async -> Bool
+    let openInTab: (String) -> Void
+    @ViewBuilder var notes: () -> Notes
+    @ViewBuilder var reader: (ProcessReviewDocument) -> Reader
+    @ViewBuilder var aids: () -> Aids
+
+    private var selected: ProcessReviewDocument? {
+        let path = ProcessReview.selection(documents, current: selection)
+        return documents.first { $0.path == path }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(AppTypography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(AppTypography.metadata)
+                    .foregroundStyle(.secondary)
+                notes()
+                    .font(AppTypography.detail)
+                if !documents.isEmpty { documentList }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Divider()
+            if let selected {
+                reader(selected)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(selected.path)
+            } else {
+                Text("Esta revisão ainda não tem um documento legível.")
+                    .font(AppTypography.body)
+                    .foregroundStyle(AppTypography.secondaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            aids()
+            DecisionBar(actions: actions, changes: $changes, perform: perform, sendChanges: sendChanges)
+        }
+        .onAppear(perform: pinSelection)
+        .onChange(of: selection) { _ in pinSelection() }
+        .onChange(of: documents.map(\.path)) { _ in pinSelection() }
+    }
+
+    /// Keeps the document on screen until the person picks another. Without
+    /// this, presenting one document would move the center to the next one and
+    /// mark every document presented in turn.
+    private func pinSelection() {
+        let path = ProcessReview.selection(documents, current: selection)
+        if path != selection { selection = path }
+    }
+
+    private var documentList: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(documents) { document in
+                        let isSelected = document.path == selected?.path
+                        Button { selection = document.path } label: {
+                            Label(document.title, systemImage: document.presented ? "checkmark.circle.fill" : "doc.text")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(WorkspaceButtonStyle(selected: isSelected))
+                        .help(document.path)
+                        .accessibilityLabel(document.title)
+                        .accessibilityValue(document.presented ? "Aberto nesta revisão" : "Ainda não aberto")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("process-review-document-\(document.path)")
+                    }
+                }
+            }
+            if let selected {
+                Button("Abrir em aba", systemImage: "rectangle.on.rectangle") { openInTab(selected.path) }
+                    .buttonStyle(.borderless)
+                    .help("Abrir \(selected.path) em uma aba")
+                    .accessibilityIdentifier("process-review-open-tab")
+            }
+        }
+        .font(AppTypography.detail)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Documentos desta revisão")
+    }
+}

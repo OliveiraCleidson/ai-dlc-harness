@@ -6,17 +6,27 @@ struct ProcessRegression {
     static func main() async {
         verifyPolicyTable()
         verifyRefusedActions()
+        verifyDecisionBar()
+        verifyReviewDocuments()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
 
-    private static func approval(_ kind: String = "review", stories: Bool = false, session: Bool = false) -> Situation.Stop {
-        .approval(kind: kind, offersStories: stories, needsConstructionSession: session)
+    private static func approval(_ kind: String = "review", stories: Bool = false, session: Bool = false,
+                                 visual: Bool = false, known: Bool = true) -> Situation.Stop {
+        .approval(kind: kind, offersStories: stories, needsConstructionSession: session, visual: visual, known: known)
+    }
+
+    private static func action(_ situation: Situation, _ id: ProcessAction.ID) -> ProcessAction {
+        guard let found = ProcessModePolicy.decide(situation).actions.first(where: { $0.id == id }) else {
+            preconditionFailure("missing \(id)")
+        }
+        return found
     }
 
     /// Each row of Reference 3, plus the cases where an earlier row wins.
@@ -67,14 +77,8 @@ struct ProcessRegression {
 
     /// Actions the bar shows but refuses, each with the reason it gives.
     private static func verifyRefusedActions() {
-        func action(_ situation: Situation, _ id: ProcessAction.ID) -> ProcessAction {
-            guard let found = ProcessModePolicy.decide(situation).actions.first(where: { $0.id == id }) else {
-                preconditionFailure("missing \(id)")
-            }
-            return found
-        }
         let unpresented = action(Situation(phase: .inception, stop: approval()), .approve)
-        precondition(!unpresented.available && unpresented.reason?.contains("Abra o documento") == true, "approval before presenting")
+        precondition(!unpresented.available && unpresented.reason?.contains("Abra os documentos") == true, "approval before presenting")
         let presented = action(Situation(phase: .inception, stop: approval(), documentPresented: true), .approve)
         precondition(presented.available && presented.reason == nil, "approval after presenting")
         let missing = action(Situation(phase: .inception, stop: approval("stories"), documentReady: false, documentPresented: true), .approve)
@@ -96,6 +100,73 @@ struct ProcessRegression {
             precondition(!ProcessModePolicy.decide(situation).actions.contains { $0.id == .approve },
                          "no approval outside a stop: \(situation)")
         }
+    }
+
+    /// The approval stays blocked while anything else holds the project turn,
+    /// and a sent approval offers only its confirmation.
+    private static func verifyDecisionBar() {
+        let ready = Situation(phase: .inception, stop: approval(stories: true), documentPresented: true)
+        for (name, block, expected) in [
+            ("consultation", { (situation: inout Situation) in situation.consultationRunning = true }, "consulta"),
+            ("sending", { (situation: inout Situation) in situation.sending = true }, "Enviando"),
+            ("session", { (situation: inout Situation) in situation.sessionReady = false }, "sessão do agente"),
+        ] as [(String, (inout Situation) -> Void, String)] {
+            var situation = ready
+            block(&situation)
+            for id in [ProcessAction.ID.approve, .requestAdjustments, .includeStories] {
+                let refused = action(situation, id)
+                precondition(!refused.available && refused.reason?.contains(expected) == true, "\(name) blocks \(id)")
+            }
+        }
+        let titles = [("review", false, "Aprovar e continuar"), ("design", false, "Aprovar e continuar"),
+                      ("design", true, "Aprovar design"), ("construction-plan", false, "Aprovar plano e continuar")]
+        for (kind, visual, title) in titles {
+            let approve = action(Situation(phase: .inception, stop: approval(kind, visual: visual), documentPresented: true), .approve)
+            precondition(approve.title == title, "\(kind) approval title \(approve.title)")
+        }
+        let plan = ProcessModePolicy.decide(Situation(phase: .construction, stop: approval("construction-plan"), documentPresented: true))
+        precondition(!plan.actions.contains { $0.id == .requestAdjustments }, "a code plan is adjusted with the reviewer")
+        var pending = Situation(phase: .construction, stop: approval("construction-plan"), documentPresented: true)
+        pending.planReviewPending = true
+        precondition(!action(pending, .approve).available, "approval waits for the reviewer proposal")
+        let boundary = ProcessModePolicy.decide(Situation(phase: .construction, inceptionReady: true,
+                                                          stop: approval("construction-plan", session: true)))
+        precondition(boundary.actions.map(\.id) == [.authorizeSession, .approve, .exitWithArtifacts], "plan at the boundary")
+        precondition(boundary.primary?.title == "Autorizar sessão de Construction", "authorization title")
+        let unknown = ProcessModePolicy.decide(Situation(phase: .inception, stop: approval("future", known: false), documentPresented: true))
+        precondition(unknown.actions.first?.available == false && unknown.actions.contains { $0.id == .requestAdjustments && $0.available },
+                     "an unknown stop accepts only adjustments")
+
+        var sent = ready
+        sent.approvalDelivery = .unconfirmed
+        precondition(ProcessModePolicy.decide(sent).actions.map(\.id) == [.confirmDelivery], "an unconfirmed approval is confirmed, not resent")
+        sent.sessionReady = false
+        precondition(ProcessModePolicy.decide(sent).primary?.available == false, "confirmation waits for the session")
+        sent.sessionReady = true
+        for delivery in [Situation.ApprovalDelivery.started, .recorded] {
+            sent.approvalDelivery = delivery
+            let actions = ProcessModePolicy.decide(sent).actions
+            precondition(actions.count == 1 && actions[0].id == .approve && !actions[0].available && actions[0].reason != nil,
+                         "\(delivery) approval offers no second send")
+        }
+    }
+
+    private static func verifyReviewDocuments() {
+        let items: [(path: String, title: String, digest: String?)] = [("a.md", "A", "1"), ("b.md", "B", "2"), ("a.md", "A", "1")]
+        let fresh = ProcessReview.documents(items, revision: "r1", viewed: [:])
+        precondition(fresh.map(\.path) == ["a.md", "b.md"] && !ProcessReview.allPresented(fresh), "documents start unpresented, once each")
+        precondition(ProcessReview.selection(fresh, current: nil) == "a.md", "the center opens the first document")
+        let partial = ProcessReview.documents(items, revision: "r1", viewed: ["a.md": "r1"])
+        precondition(ProcessReview.selection(partial, current: nil) == "b.md", "the center opens the first document not presented")
+        precondition(ProcessReview.selection(partial, current: "a.md") == "a.md", "a choice is kept")
+        precondition(ProcessReview.selection(partial, current: "gone.md") == "b.md", "a missing choice falls back")
+        let all = ProcessReview.documents(items, revision: "r1", viewed: ["a.md": "r1", "b.md": "r1"])
+        precondition(ProcessReview.allPresented(all), "all documents presented")
+        let changed = ProcessReview.documents(items, revision: "r2", viewed: ["a.md": "r1", "b.md": "r1"])
+        precondition(!ProcessReview.allPresented(changed) && changed.allSatisfy { !$0.presented }, "a changed document needs presenting again")
+        precondition(!ProcessReview.allPresented([]), "a stop without documents is never presented")
+        precondition(ProcessReview.documents(items, revision: nil, viewed: ["a.md": "r1"]).allSatisfy { !$0.presented },
+                     "no revision, nothing presented")
     }
 
     private static func verifyPresentation() {

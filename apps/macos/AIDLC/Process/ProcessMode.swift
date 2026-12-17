@@ -37,7 +37,19 @@ struct ProcessSituation: Sendable, Equatable {
 
     enum Stop: Sendable, Equatable {
         case questions(answered: Int, total: Int, reviewing: Bool)
-        case approval(kind: String, offersStories: Bool, needsConstructionSession: Bool)
+        /// `visual` marks a design stop with its own visual package; `known`
+        /// is false for a kind this app cannot approve.
+        case approval(kind: String, offersStories: Bool, needsConstructionSession: Bool, visual: Bool = false, known: Bool = true)
+    }
+
+    /// What happened to an approval the person already sent at this stop.
+    enum ApprovalDelivery: Sendable, Equatable {
+        /// Stored locally, but the agent never confirmed it.
+        case unconfirmed
+        /// The Harness saw the approval begin; only the audit can settle it.
+        case started
+        /// Recorded; the next state of the method is pending.
+        case recorded
     }
 
     var phase: Phase
@@ -57,6 +69,15 @@ struct ProcessSituation: Sendable, Equatable {
     var turnRunning = false
     var vision = false
     var environment = false
+    /// The side panel consultation holds the project turn.
+    var consultationRunning = false
+    /// The workflow session can receive a decision.
+    var sessionReady = true
+    /// A decision of this stop is being verified or sent.
+    var sending = false
+    /// A code plan adjustment from the reviewer is pending or being applied.
+    var planReviewPending = false
+    var approvalDelivery: ApprovalDelivery?
 }
 
 struct ProcessAction: Sendable, Equatable, Identifiable {
@@ -80,6 +101,7 @@ struct ProcessAction: Sendable, Equatable, Identifiable {
         case resumeConstruction = "resume-construction"
         case confirmPreparation = "confirm-preparation"
         case resumeStage = "resume-stage"
+        case confirmDelivery = "confirm-delivery"
     }
 
     let id: ID
@@ -118,6 +140,42 @@ struct ProcessPresentation: Sendable, Equatable {
     let pendingDecisionNotice: Bool
 }
 
+/// A document the current stop covers.
+struct ProcessReviewDocument: Sendable, Equatable, Identifiable {
+    let path: String
+    let title: String
+    /// The digest of the reviewed bytes, when the Harness supplied one.
+    let digest: String?
+    /// Whether the document was presented at the revision under review.
+    var presented = false
+    var id: String { path }
+}
+
+enum ProcessReview {
+    /// The documents of a stop, each marked presented only at the revision it
+    /// was shown. A new revision starts unpresented.
+    static func documents(_ items: [(path: String, title: String, digest: String?)], revision: String?,
+                          viewed: [String: String]) -> [ProcessReviewDocument] {
+        var seen: Set<String> = []
+        return items.compactMap { item in
+            guard seen.insert(item.path).inserted else { return nil }
+            return ProcessReviewDocument(path: item.path, title: item.title, digest: item.digest,
+                                         presented: revision != nil && viewed[item.path] == revision)
+        }
+    }
+
+    /// Approval needs every document presented. A stop without documents never is.
+    static func allPresented(_ documents: [ProcessReviewDocument]) -> Bool {
+        !documents.isEmpty && documents.allSatisfy(\.presented)
+    }
+
+    /// The document the center shows: the kept choice, or the first not yet presented.
+    static func selection(_ documents: [ProcessReviewDocument], current: String?) -> String? {
+        if let current, documents.contains(where: { $0.path == current }) { return current }
+        return (documents.first { !$0.presented } ?? documents.first)?.path
+    }
+}
+
 enum ProcessModePolicy {
     /// Picks the mode from the first row of the policy table that applies.
     static func decide(_ situation: ProcessSituation) -> ProcessModeDecision {
@@ -142,10 +200,10 @@ enum ProcessModePolicy {
             case let .questions(answered, total, reviewing):
                 return ProcessModeDecision(mode: .answer, reason: "O agente fez perguntas que precisam da sua resposta.",
                                            side: .consultation, actions: answerActions(situation, answered, total, reviewing))
-            case let .approval(_, offersStories, needsSession):
+            case let .approval(kind, offersStories, needsSession, visual, known):
+                let stop = ReviewStop(kind: kind, offersStories: offersStories, needsSession: needsSession, visual: visual, known: known)
                 return ProcessModeDecision(mode: .review, reason: "Há um documento esperando a sua aprovação.",
-                                           side: .consultation,
-                                           actions: reviewActions(situation, offersStories: offersStories, needsSession: needsSession))
+                                           side: .consultation, actions: reviewActions(situation, stop))
             }
         }
         if situation.inceptionReady {
@@ -203,24 +261,73 @@ enum ProcessModePolicy {
         return [action(.submitAnswers, "Enviar respostas")]
     }
 
-    private static func reviewActions(_ situation: ProcessSituation, offersStories: Bool,
-                                      needsSession: Bool) -> [ProcessAction] {
+    private struct ReviewStop {
+        let kind: String
+        let offersStories: Bool
+        let needsSession: Bool
+        let visual: Bool
+        let known: Bool
+
+        var approveTitle: String {
+            if kind == "construction-plan" { return "Aprovar plano e continuar" }
+            return kind == "design" && visual ? "Aprovar design" : "Aprovar e continuar"
+        }
+    }
+
+    private static func reviewActions(_ situation: ProcessSituation, _ stop: ReviewStop) -> [ProcessAction] {
+        let approve = stop.approveTitle
+        // Every send holds the project turn, so these reasons block all of them.
+        let wait = if !situation.sessionReady {
+            "A sessão do agente ainda não está pronta para receber a decisão."
+        } else if situation.consultationRunning {
+            "A consulta ao agente está respondendo. Aguarde o fim da resposta."
+        } else if situation.sending {
+            "Enviando a decisão."
+        } else {
+            nil as String?
+        }
+        switch situation.approvalDelivery {
+        case .unconfirmed:
+            let confirm = "Confirmar envio da aprovação"
+            return [wait.map { unavailable(.confirmDelivery, confirm, $0) } ?? action(.confirmDelivery, confirm)]
+        case .started:
+            return [unavailable(.approve, approve, "O envio da aprovação foi iniciado. Confira a auditoria e atualize o andamento.")]
+        case .recorded:
+            return [unavailable(.approve, approve, "Decisão enviada. Aguardando o próximo estado do AI-DLC.")]
+        case nil:
+            break
+        }
         guard situation.documentReady else {
-            return [action(.prepareDocument, "Pedir ao agente para preparar o documento"),
-                    unavailable(.approve, "Aprovar", "O documento desta etapa ainda não está disponível.")]
+            return [wait.map { unavailable(.prepareDocument, "Pedir ao agente para preparar o documento", $0) }
+                        ?? action(.prepareDocument, "Pedir ao agente para preparar o documento"),
+                    unavailable(.approve, approve, "O documento desta etapa ainda não está disponível.")]
         }
         var actions: [ProcessAction] = []
-        if needsSession {
-            actions.append(action(.authorizeSession, "Autorizar sessão"))
-            actions.append(unavailable(.approve, "Aprovar", "Autorize a sessão de Construction para aprovar o plano."))
+        if stop.needsSession {
+            actions.append(action(.authorizeSession, "Autorizar sessão de Construction"))
+            actions.append(unavailable(.approve, approve, "Autorize a sessão de Construction para aprovar."))
+        } else if !stop.known {
+            actions.append(unavailable(.approve, approve, "Esta versão do app não conhece esta etapa. Use a consulta para orientar o agente."))
         } else if !situation.documentPresented {
-            actions.append(unavailable(.approve, "Aprovar", "Abra o documento desta revisão antes de aprovar."))
+            actions.append(unavailable(.approve, approve, "Abra os documentos desta revisão antes de aprovar."))
+        } else if situation.planReviewPending {
+            actions.append(unavailable(.approve, approve, "Aplique ou descarte a proposta do revisor antes de aprovar."))
+        } else if let wait {
+            actions.append(unavailable(.approve, approve, wait))
         } else {
-            actions.append(action(.approve, "Aprovar"))
+            actions.append(action(.approve, approve))
         }
-        actions.append(action(.requestAdjustments, "Pedir ajustes"))
-        if offersStories {
-            actions.append(action(.includeStories, "Incluir histórias"))
+        // A code plan is adjusted with the reviewer or in the file, never by the agent that may write code.
+        if stop.kind != "construction-plan" {
+            actions.append(wait.map { unavailable(.requestAdjustments, "Pedir ajustes", $0) } ?? action(.requestAdjustments, "Pedir ajustes"))
+        }
+        if stop.offersStories && stop.known {
+            actions.append(stop.needsSession || !situation.documentPresented
+                           ? unavailable(.includeStories, "Incluir histórias", "Abra os documentos desta revisão antes de decidir.")
+                           : wait.map { unavailable(.includeStories, "Incluir histórias", $0) } ?? action(.includeStories, "Incluir histórias"))
+        }
+        if stop.needsSession && situation.inceptionReady {
+            actions.append(action(.exitWithArtifacts, "Encerrar com artefatos"))
         }
         return actions
     }

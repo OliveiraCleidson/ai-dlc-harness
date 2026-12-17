@@ -10,9 +10,9 @@
     },
     {
       "origin": "Workflow/ConstructionPlanReview.swift",
-      "symbols": ["ChatHistoryStore", "ChatTranscript", "ConversationTarget", "ConversationViewModel"],
-      "reason": "The plan review card uses the existing conversation and project model while reviewing a unit.",
-      "removeWhen": "Review actions and the project identifier are passed through the workspace composition boundary."
+      "symbols": ["ChatHistoryStore"],
+      "reason": "The plan review model receives the persisted project model while reviewing a unit.",
+      "removeWhen": "The plan review model accepts the project identifier and workspace path as values."
     },
     {
       "origin": "Artifacts/ProjectDocuments.swift",

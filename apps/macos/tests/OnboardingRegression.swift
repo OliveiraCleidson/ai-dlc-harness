@@ -25,6 +25,12 @@ func find(_ label: String, in node: AXUIElement) -> AXUIElement? {
     return nil
 }
 
+/// Documents listed by the Revisar mode, identified by their project path.
+let requirementsReview = "process-review-document-aidlc-docs/inception/requirements/requirements.md"
+let unitPlanReview = "process-review-document-aidlc-docs/construction/plans/u3-pedidos-code-generation-plan.md"
+let prototypeReview = "process-review-document-aidlc-docs/inception/application-design/prototype/index.html"
+let diagramReview = "process-review-document-aidlc-docs/inception/application-design/diagrams/fluxo.excalidraw"
+
 struct RegressionFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -328,18 +334,19 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
         try press("project-upgrade-apply", didAct: { FileManager.default.fileExists(atPath: manifest.path) })
-        _ = try wait("revisão histórica após atualizar") { locate("Abrir requisitos") }
+        _ = try wait("revisão histórica após atualizar") { locate(requirementsReview) }
         let previous = app.processIdentifier
         app.forceTerminate()
         app = try launch(onboarding: false, excluding: existing.union([previous]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("revisão histórica após relançar") { locate("Abrir requisitos") }
+        _ = try wait("revisão histórica após relançar") { locate(requirementsReview) }
         guard try Data(contentsOf: answers) == originalAnswers,
               try sqlite("SELECT id FROM chats WHERE agent='project:\(project):journey';") == previousChat,
               try sqlite("SELECT CAST(draft AS TEXT) FROM conversation_drafts WHERE id='\(previousChat)';") == earlierDraft else {
             throw RegressionFailure(message: "A atualização alterou as respostas, o identificador da conversa ou o rascunho.")
         }
+        try press("Ver conversa do AI-DLC")
         _ = try wait("conversa anterior restaurada") { locate(earlierAnswer) }
         print("Versionamento: prévia cancelável, migração, respostas preservadas e revisão reaberta.")
         return
@@ -428,7 +435,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         try press("Importar e adaptar")
         try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
-        try press("project-upgrade-apply", didAct: { locate("Abrir plano da unidade") != nil })
+        try press("project-upgrade-apply", didAct: { locate(unitPlanReview) != nil })
         _ = try wait("projeto adotado na etapa histórica") {
             locate("project-import-folder") == nil ? locate(historicalStage) : nil
         }
@@ -463,7 +470,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         let codeFixture = folder.appendingPathComponent("fonte-preservada.txt")
         try "Código preservado".write(to: codeFixture, atomically: true, encoding: .utf8)
         try enter("O que cobre esta unidade?", into: "plan-review-composer")
-        try press("Abrir plano da unidade")
+        try press("process-review-open-tab")
         _ = try wait("plano original antes da autorização") { locate("Plano original da U3") }
         pressKey(18, modifiers: .maskCommand)
         _ = try wait("rascunho preservado ao abrir o plano") {
@@ -523,18 +530,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Atualizar andamento")
         _ = try wait("revisão aparece quando o estado identifica o plano") { locate("Revisar plano de geração de código") }
         try press("Autorizar sessão de Construction", didAct: { locate("Autorizar sessão de Construction") == nil })
-        guard let approve = locate("Aprovar plano e continuar"),
-              attribute(approve, kAXEnabledAttribute) as? Bool == false else {
-            throw RegressionFailure(message: "A aprovação da unidade ficou disponível antes de abrir o plano.")
+        _ = try wait("plano apresentado no centro da revisão") { locate("Plano revisado no chat da U3") }
+        _ = try wait("aprovação liberada pelo plano apresentado") {
+            locate("Aprovar plano e continuar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
         }
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         try press("project-document-vision.md")
         _ = try wait("visão aberta no shell") { locate("Visão original") }
         pressKey(18, modifiers: .maskCommand)
-        let unrelatedApproval = try wait("aprovação volta ao formulário de revisão") { locate("Aprovar plano e continuar") }
-        guard attribute(unrelatedApproval, kAXEnabledAttribute) as? Bool == false else {
-            throw RegressionFailure(message: "Um documento fora do plano habilitou a aprovação da unidade.")
-        }
+        _ = try wait("aprovação volta à revisão") { locate("Aprovar plano e continuar") }
         if locate("artifact-filter") != nil {
             pressKey(19, modifiers: [.maskAlternate, .maskCommand])
             _ = try wait("painel fechado antes da busca") { locate("artifact-filter") == nil ? true : nil }
@@ -634,12 +638,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try "# Plano ajustado da U3\n".write(to: plans.appendingPathComponent("u3-pedidos-code-generation-plan.md"),
                                              atomically: true, encoding: .utf8)
         try press("Atualizar andamento")
-        _ = try wait("nova revisão requer abrir o plano") {
-            locate("Aprovar plano e continuar").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == false ? $0 : nil }
-        }
-        try press("Abrir plano da unidade")
-        _ = try wait("plano revisado abre na mesma aba do shell") { locate("Plano ajustado da U3") }
-        try press("workspace-tab-main")
+        _ = try wait("nova revisão apresentada no centro") { locate("Plano ajustado da U3") }
         try press("Aprovar plano e continuar")
         _ = try wait("nova revisão aprovada") { locate("Plano ajustado aprovado.") }
         _ = try wait("andamento da implementação atualizado") { locate("Construction · Build and Test · Ready to proceed") }
@@ -1049,8 +1048,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Revisar respostas")
         try press("Enviar respostas")
         try press("Aprovar e continuar")
-        try press("Retomar etapa", didAct: { locate("Abrir protótipo") != nil || locate("Trabalhando") != nil })
-        _ = try wait("revisão visual do design") { locate("Abrir protótipo") }
+        try press("Retomar etapa", didAct: { locate(prototypeReview) != nil || locate("Trabalhando") != nil })
+        _ = try wait("revisão visual do design") { locate(prototypeReview) }
         try press("Conferência dos artefatos")
         try press("Conferir artefatos")
         _ = try wait("relatório da conferência isolada") { locate("Conferência concluída. O protótipo cobre RF-01.") }
@@ -1064,10 +1063,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("ajuste sem avançar a fase") { locate("Ajuste registrado, design ainda em revisão.") }
 
         let diagram = "aidlc-docs/inception/application-design/diagrams/fluxo.excalidraw"
-        let prototype = "aidlc-docs/inception/application-design/prototype/index.html"
         func openVisualReview(navigate: Bool) throws {
-            try press("Abrir diagrama · fluxo.excalidraw")
-            _ = try wait("aba do diagrama com PNG") { locate("Ampliar diagrama") }
+            try press(diagramReview)
+            _ = try wait("diagrama com PNG no centro da revisão") { locate("Ampliar diagrama") }
             if navigate {
                 try press("Ampliar diagrama")
                 _ = try wait("ampliação do diagrama") { locate("Diagrama ampliado") }
@@ -1076,10 +1074,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 _ = try wait("cena editável visível") { locate("project-document-preview") }
                 try press("Ler documento")
             }
+            try press("process-review-open-tab")
             _ = try wait("aba de arquivo") { locate("workspace-tab-file-\(diagram)") }
-            try press("workspace-pending-decision", didAct: { locate("Abrir protótipo") != nil })
-            try press("Abrir protótipo")
-            _ = try wait("aba de protótipo") { locate("workspace-tab-report-\(prototype)") }
+            try press("workspace-pending-decision", didAct: { locate(prototypeReview) != nil })
+            try press(prototypeReview)
             _ = try wait("tela inicial do protótipo") { locate("Solicitações") }
             if navigate {
                 let listLink = try wait("link até o detalhe") { locate("Ver solicitação") }
@@ -1097,7 +1095,6 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
                 _ = AXUIElementPerformAction(back, kAXPressAction as CFString)
                 _ = try wait("volta à lista do protótipo") { locate("Solicitações") }
             }
-            try press("workspace-pending-decision", didAct: { locate("Aprovar design") != nil })
             _ = try wait("ações da revisão visual após navegar no shell") {
                 locate("Aprovar design").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
             }
@@ -1359,7 +1356,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("workflow-option-A")
         try press("Revisar respostas")
         try press("Enviar respostas")
-        _ = try wait("revisão aberta pelo Codex") { locate("Abrir requisitos") }
+        _ = try wait("revisão aberta pelo Codex") { locate(requirementsReview) }
         let pendingPID = app.processIdentifier
         let promptsFile = probe.appendingPathComponent("codex-workflow-turns")
         let submittedBeforeReopening = try Data(contentsOf: promptsFile)
@@ -1368,7 +1365,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
         _ = try wait("aprovação pendente preservada após relançar") {
-            locate("Abrir requisitos") != nil && locate("Aprovar e continuar") != nil ? true : nil
+            locate(requirementsReview) != nil && locate("Aprovar e continuar") != nil ? true : nil
         }
         guard try Data(contentsOf: promptsFile) == submittedBeforeReopening else {
             throw RegressionFailure(message: "O relançamento enviou comandos durante a revisão pendente.")
@@ -1440,8 +1437,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         try press("Revisar respostas")
         try press("Enviar respostas")
-        try expectKiro("a revisão de requisitos") { locate("Abrir requisitos") != nil }
-        try press("Abrir requisitos")
+        try expectKiro("a revisão de requisitos") { locate(requirementsReview) != nil }
+        try press("process-review-open-tab")
         _ = try wait("requisitos em prévia") { locate("Ver fonte") }
         try press("workspace-tab-main")
         try press("Aprovar e continuar")
@@ -1452,7 +1449,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try expectKiro("o registro de aprovação e a abertura da próxima etapa") {
             workspaceFile("aidlc-docs/audit.md")?.contains("Aprovo explicitamente os requisitos") == true
                 && nextPlans.contains { workspaceFile($0) != nil }
-                && locate("Abrir requisitos") == nil
+                && locate(requirementsReview) == nil
         }
         print("Kiro real no app registrou a aprovação e produziu o plano da próxima etapa.")
         return
@@ -1747,14 +1744,14 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             return confirm
         }
         try press("Retomar com respostas salvas")
-        _ = try wait("revisão formal") { locate("Abrir requisitos") }
+        _ = try wait("revisão formal") { locate(requirementsReview) }
         let saved = try String(contentsOf: questions, encoding: .utf8)
         guard saved == String(decoding: before, as: UTF8.self)
             .replacingOccurrences(of: "[Answer]:\n\n", with: "[Answer]: A\n\n")
             .replacingOccurrences(of: "[Answer]:\n", with: "[Answer]: X - CSV diário\n") else {
             throw RegressionFailure(message: "A gravação modificou mais do que os campos de resposta.")
         }
-        try press("Abrir requisitos")
+        try press("process-review-open-tab")
         _ = try wait("prévia Markdown de requisitos") { locate("Ver fonte") }
         try press("Fixar prévia")
         try press("workspace-tab-main")

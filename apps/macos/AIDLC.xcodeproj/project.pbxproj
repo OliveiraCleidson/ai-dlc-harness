@@ -33,6 +33,8 @@
 		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
+		BFDEC91EBAD586CCE31B3428 /* DecisionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */; };
+		71E74B38C66A797A30859F31 /* ReviewSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */; };
 		70DC823C2D699DF52667CB0D /* StageRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956268A90E80D0A67B2D0E42 /* StageRail.swift */; };
 		31E86A076D10FD1FE9A6572D /* ProcessOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8082198DE24430AD7D58D199 /* ProcessOverview.swift */; };
 		F379B124CFFB3F405719699F /* WorkflowGateCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51C46A22DB50C418210310F /* WorkflowGateCatalog.swift */; };
@@ -47,6 +49,7 @@
 		B61D1C000000000000000024 /* AIDLCHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000014 /* AIDLCHelper.swift */; };
 		B61D1C000000000000000025 /* JourneyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000015 /* JourneyState.swift */; };
 		C71D1C000000000000000020 /* ProjectCreation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000010 /* ProjectCreation.swift */; };
+		DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */; };
 		39D6D54B4A638CACD43B1EFE /* WorkspaceInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF8A396DC10D8DC87817A849 /* WorkspaceInspector.swift */; };
 		C71D1C000000000000000021 /* WorkspaceTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000011 /* WorkspaceTabs.swift */; };
 		C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000012 /* WorkspaceBrowser.swift */; };
@@ -120,6 +123,8 @@
 		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
+		BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionBar.swift; sourceTree = "<group>"; };
+		FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSurface.swift; sourceTree = "<group>"; };
 		956268A90E80D0A67B2D0E42 /* StageRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageRail.swift; sourceTree = "<group>"; };
 		8082198DE24430AD7D58D199 /* ProcessOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverview.swift; sourceTree = "<group>"; };
 		B51C46A22DB50C418210310F /* WorkflowGateCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGateCatalog.swift; sourceTree = "<group>"; };
@@ -135,6 +140,7 @@
 		B61D1C000000000000000014 /* AIDLCHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLCHelper.swift; sourceTree = "<group>"; };
 		B61D1C000000000000000015 /* JourneyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyState.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000010 /* ProjectCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreation.swift; sourceTree = "<group>"; };
+		655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectReviewStage.swift; sourceTree = "<group>"; };
 		CF8A396DC10D8DC87817A849 /* WorkspaceInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceInspector.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000011 /* WorkspaceTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000012 /* WorkspaceBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowser.swift; sourceTree = "<group>"; };
@@ -271,6 +277,8 @@
 			children = (
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
+				BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */,
+				FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */,
 				956268A90E80D0A67B2D0E42 /* StageRail.swift */,
 				8082198DE24430AD7D58D199 /* ProcessOverview.swift */,
 			);
@@ -297,6 +305,7 @@
 				C71D1C000000000000000015 /* WorkspaceButtonStyle.swift */,
 				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
 				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
+				655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */,
 				CF8A396DC10D8DC87817A849 /* WorkspaceInspector.swift */,
 				C71D1C000000000000000011 /* WorkspaceTabs.swift */,
 			);
@@ -413,6 +422,7 @@
 				C71D1C000000000000000025 /* WorkspaceButtonStyle.swift in Sources */,
 				C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */,
 				C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */,
+				DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */,
 				39D6D54B4A638CACD43B1EFE /* WorkspaceInspector.swift in Sources */,
 				C71D1C000000000000000021 /* WorkspaceTabs.swift in Sources */,
 				C71D1C000000000000000020 /* ProjectCreation.swift in Sources */,
@@ -453,6 +463,8 @@
 				A1D1C0000000000000000048 /* AppTypography.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,
+				BFDEC91EBAD586CCE31B3428 /* DecisionBar.swift in Sources */,
+				71E74B38C66A797A30859F31 /* ReviewSurface.swift in Sources */,
 				70DC823C2D699DF52667CB0D /* StageRail.swift in Sources */,
 				31E86A076D10FD1FE9A6572D /* ProcessOverview.swift in Sources */,
 				F379B124CFFB3F405719699F /* WorkflowGateCatalog.swift in Sources */,

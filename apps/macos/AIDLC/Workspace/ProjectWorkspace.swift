@@ -667,8 +667,9 @@ struct ProjectWorkspace: View {
            let profile = ProjectProfile(rawValue: selectedProfile),
            profile != .execution || item.journey != nil || (item.vision && item.environment) {
             let coordinator = legacyEntry || conversation === session
-            if coordinator, !legacyEntry, let scope = item.planReviewScope, let decision = model.decision, let gate = item.decision {
-                constructionPlanStage(project, item: item, gate: gate, scope: scope, decision: decision)
+            if coordinator, !legacyEntry, profile == .execution, item.journey?.issue == nil, session.status != .waiting,
+               let decision = model.decision, let gate = item.decision, gate.kind != WorkflowGateCatalog.questions {
+                reviewStage(project, item: item, gate: gate, decision: decision)
             } else if coordinator, !legacyEntry, item.boundary?.mode == .ready {
                 VStack(spacing: 0) {
                     lifecyclePanel(project, item: item, compact: true)
@@ -756,30 +757,22 @@ struct ProjectWorkspace: View {
         return { if !model.continueInNewConversation(conversation) { onConfigure() } }
     }
 
-    private func constructionPlanStage(_ project: ChatHistoryStore.Project, item: ProjectProgress, gate: WorkflowDecision.Gate,
-                                       scope: ConstructionPlanReviewModel.Scope, decision: WorkflowDecision) -> some View {
+    /// The Revisar mode for an approval stop while the workflow session is idle.
+    private func reviewStage(_ project: ChatHistoryStore.Project, item: ProjectProgress, gate: WorkflowDecision.Gate,
+                             decision: WorkflowDecision) -> some View {
         let codex = availability[.codex]
-        return ConstructionPlanStage(
-            scope: scope, gate: gate, decision: decision, planReview: decision.planReview, session: session,
+        return ProjectReviewStage(
+            project: project, item: item, gate: gate, decision: decision, planReview: decision.planReview, session: session,
+            consultation: model.consultationConversation,
+            documentRevision: model.state.documentRevisions[project.id, default: 0],
             reviewerReady: codex?.state == .ready && codex?.transport == "app-server",
-            readReplies: readReplies, voice: voice, waitingForAgents: waitingForAgents,
-            onConfigure: onConfigure, openArtifact: { path in tabs.openFile(path, in: .project(project.id)) },
-            openDocumentLink: { tabs.openLinkedFile($0, in: .project(project.id)) },
+            lifecycleBusy: loading.contains(project.id), tabs: tabs, readReplies: readReplies, voice: voice,
+            waitingForAgents: waitingForAgents, onConfigure: onConfigure,
             continueInNewConversation: replaceConversationAction(for: session),
-            onApplied: { await model.refresh(project, repeatIfLoading: true) }
+            decide: { action in Task { await model.decideLifecycle(action, project: project) } },
+            refresh: { await model.refresh(project, repeatIfLoading: true) }
         ) {
-            if item.boundary?.mode == .ready {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Abra o plano desta unidade para revisar. A autorização abre a sessão do agente. A implementação depende da sua aprovação do plano.")
-                        .font(AppTypography.detail).foregroundStyle(.secondary)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { lifecycleActions(project, closed: false, item: item) }
-                        VStack(alignment: .leading) { lifecycleActions(project, closed: false, item: item) }
-                    }
-                    .disabled(loading.contains(project.id) || session.status == .waiting || decision.planReview.applying)
-                }
-                .padding(8)
-            }
+            reviewPanel(project, item: item)
         }
     }
 
@@ -1232,7 +1225,8 @@ private struct ProjectWorkflowChat: View {
             }
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,
-                                  gate: legacy || !coordinator || profile != .execution ? nil : item.decision,
+                                  gate: legacy || !coordinator || profile != .execution
+                                      || item.decision?.kind != WorkflowGateCatalog.questions ? nil : item.decision,
                                   openArtifact: openArtifact, openDocumentLink: openDocumentLink,
                                   showsNewConversation: legacy, continueInNewConversation: continueInNewConversation,
                                   openConsultation: openConsultation,
