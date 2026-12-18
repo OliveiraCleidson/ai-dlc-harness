@@ -431,7 +431,7 @@ struct ProjectWorkspace: View {
                                        consultation: model.consultationConversation,
                                        requested: model.consultationRequested, readReplies: readReplies, voice: voice,
                                        waitingForAgents: waitingForAgents, ask: model.askConsultation,
-                                       onConfigure: onConfigure) {
+                                       onConfigure: onConfigure, preparing: preparing(selected)) {
                         ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
                                              revision: model.state.documentRevisions[selected.id, default: 0],
                                              activeDocumentPath: active.documentPath,
@@ -442,6 +442,15 @@ struct ProjectWorkspace: View {
                             tabs.openReport(path, in: .project(selected.id))
                             if compact { documentsVisible = false }
                         }, close: { documentsVisible = false })
+                        .id(selected.id)
+                    } preparation: {
+                        let item = progress[selected.id]
+                        ProjectPreparationPanel(project: selected, vision: item?.vision == true,
+                                                environment: item?.environment == true,
+                                                refresh: "\(String(describing: session.completedTurn?.id))|\(model.state.documentRevisions[selected.id, default: 0])") { path in
+                            tabs.openFile(path, in: .project(selected.id))
+                            if compact { documentsVisible = false }
+                        }
                         .id(selected.id)
                     }
                     .frame(width: compact ? nil : panelWidth)
@@ -466,6 +475,13 @@ struct ProjectWorkspace: View {
                 announceProjectActivity("Permissão solicitada: \(request.toolCall.title ?? "ação do agente")", priority: .high)
             }
         }
+    }
+
+    /// Conversar during Preparação: the agent works in the center, so the
+    /// side panel shows the documents it prepares.
+    private func preparing(_ project: ChatHistoryStore.Project) -> Bool {
+        guard !legacyEntry, let journey = progress[project.id]?.journey else { return false }
+        return journey.issue == nil && journey.step == "preparation"
     }
 
     private func workspaceMenu(compact: Bool) -> WorkspaceMenuActions? {
@@ -1207,22 +1223,8 @@ private struct ProjectWorkflowChat: View {
                     }
                 }
                 .padding(8)
-            } else if coordinator, item.journey?.step == "preparation" {
-                HStack {
-                    preparationArtifact("Visão", path: "vision.md", exists: item.vision)
-                    preparationArtifact("Ambiente técnico", path: "tech-env.md", exists: item.environment)
-                    Spacer()
-                    if let revision = item.journey?.preparationRevision {
-                        Button("Revisar e iniciar Inception") { preparationReview = PreparationReview(revision: revision) }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("Preparar projeto", action: start)
-                            .buttonStyle(.bordered)
-                            .disabled(conversation.status != .ready)
-                    }
-                }
-                .padding(8)
-                .disabled(refreshing || hasError || conversation.status == .waiting)
+            } else if coordinator, !legacy, item.journey?.step == "preparation" {
+                EmptyView()
             } else if let actionTitle {
                 Button(actionTitle, action: start)
                     .buttonStyle(.borderedProminent).padding(8)
@@ -1244,6 +1246,11 @@ private struct ProjectWorkflowChat: View {
                                   openConsultation: openConsultation,
                                   onConfigure: onConfigure)
                 .id(conversation.target)
+            if let converse {
+                Divider()
+                DecisionBar(actions: converse.actions, changes: .constant(""), perform: perform, sendChanges: { false })
+                    .disabled(refreshing || hasError || (conversation.status != .ready && conversation.status != .waiting))
+            }
         }
         .sheet(item: $progressReview) { review in
             VStack(alignment: .leading, spacing: 14) {
@@ -1307,13 +1314,34 @@ private struct ProjectWorkflowChat: View {
         }
     }
 
-    private func preparationArtifact(_ title: String, path: String, exists: Bool) -> some View {
-        Button { openArtifact(path) } label: {
-            Label(exists ? title : "\(title) em elaboração", systemImage: exists ? "doc.text" : "pencil")
+    /// Conversar: the conversation stays in the center with the actions of
+    /// the mode policy below it, during Preparação and Inception turns.
+    private var converse: ProcessModeDecision? {
+        guard coordinator, !legacy, item.journey?.issue == nil else { return nil }
+        let running = conversation.status == .waiting
+        var situation: ProcessSituation
+        if item.journey?.step == "preparation" {
+            situation = ProcessSituation(phase: .preparation)
+            situation.vision = item.vision
+            situation.environment = item.environment
+        } else if item.phase == "inception", running {
+            situation = ProcessSituation(phase: .inception)
+        } else {
+            return nil
         }
-        .buttonStyle(.borderless)
-        .disabled(!exists)
-        .help(exists ? "Abrir \(path)" : "Continue construindo este documento no chat")
+        situation.turnRunning = running
+        let decision = ProcessModePolicy.decide(situation)
+        return decision.mode == .converse ? decision : nil
+    }
+
+    private func perform(_ id: ProcessAction.ID) {
+        switch id {
+        case .startPreparation: start()
+        case .confirmPreparation:
+            if let revision = item.journey?.preparationRevision { preparationReview = PreparationReview(revision: revision) }
+        case .stopTurn: conversation.cancelTurn()
+        default: break
+        }
     }
 }
 

@@ -4,7 +4,9 @@ enum WorkspaceInspectorTab: String { case agent, artifacts }
 
 /// The side panel of a project: a read-only consultation with the agent, or
 /// the project artifacts. The consultation connects on the first message.
-struct WorkspaceInspector<Artifacts: View>: View {
+/// While the agent prepares the project in the center, the first tab shows
+/// the preparation documents instead.
+struct WorkspaceInspector<Artifacts: View, Preparation: View>: View {
     @Binding var tab: WorkspaceInspectorTab
     let consultation: ConversationViewModel?
     let requested: Bool
@@ -13,12 +15,14 @@ struct WorkspaceInspector<Artifacts: View>: View {
     let waitingForAgents: Bool
     let ask: (String) -> Void
     let onConfigure: () -> Void
+    var preparing = false
     @ViewBuilder let artifacts: () -> Artifacts
+    @ViewBuilder let preparation: () -> Preparation
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("Lateral", selection: $tab) {
-                Text("Agente").tag(WorkspaceInspectorTab.agent)
+                Text(preparing ? "Preparação" : "Agente").tag(WorkspaceInspectorTab.agent)
                 Text("Artefatos").tag(WorkspaceInspectorTab.artifacts)
             }
             .pickerStyle(.segmented)
@@ -29,6 +33,8 @@ struct WorkspaceInspector<Artifacts: View>: View {
             switch tab {
             case .artifacts:
                 artifacts()
+            case .agent where preparing:
+                preparation()
             case .agent:
                 if let consultation, requested {
                     ConversationWorkspace(readReplies: readReplies, session: consultation, voice: voice,

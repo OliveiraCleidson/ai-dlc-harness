@@ -9,11 +9,12 @@ struct ProcessRegression {
         verifyDecisionBar()
         verifyAnswerBar()
         verifyReviewDocuments()
+        verifyPreparation()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -208,6 +209,63 @@ struct ProcessRegression {
         precondition(!ProcessReview.allPresented([]), "a stop without documents is never presented")
         precondition(ProcessReview.documents(items, revision: nil, viewed: ["a.md": "r1"]).allSatisfy { !$0.presented },
                      "no revision, nothing presented")
+    }
+
+    private static func verifyPreparation() {
+        let ids = { (situation: Situation) in ProcessModePolicy.decide(situation).actions.map(\.id) }
+        precondition(ids(Situation(phase: .preparation)) == [.startPreparation, .confirmPreparation], "prepare before starting Inception")
+        precondition(ids(Situation(phase: .preparation, vision: true, environment: true)) == [.confirmPreparation],
+                     "no preparation prompt once both documents exist")
+        for situation in [Situation(phase: .preparation, turnRunning: true),
+                          Situation(phase: .preparation, turnRunning: true, vision: true, environment: true)] {
+            let actions = ProcessModePolicy.decide(situation).actions
+            precondition(actions.allSatisfy { !$0.available }, "nothing is sent while the agent answers")
+            precondition(actions.first?.reason == "O agente está respondendo. Aguarde o fim do turno.", "turn reason")
+        }
+        let inception = ProcessModePolicy.decide(Situation(phase: .inception, turnRunning: true))
+        precondition(inception.mode == .converse && inception.actions.map(\.id) == [.stopTurn], "an Inception turn can be stopped")
+
+        precondition(PreparationOutline.paths == ["vision.md", "tech-env.md"], "preparation documents")
+        precondition(PreparationOutline.outline(path: "README.md", text: "# R") == nil, "only preparation documents")
+        let absent = PreparationOutline.outline(path: "vision.md", text: nil)!
+        precondition(absent.status == .absent && absent.missing == 6 && absent.summary == "Ainda não criado.", "absent vision")
+        let failed = PreparationOutline.outline(path: "tech-env.md", text: nil, failure: "sem permissão")!
+        precondition(failed.status == .unreadable("sem permissão") && failed.summary == "Não foi possível ler: sem permissão",
+                     "unreadable document")
+        let partial = PreparationOutline.outline(path: "vision.md", text: """
+        # Visão do produto
+        ## Público-alvo
+        ## O PROBLEMA
+        ```
+        ## Escopo inicial
+        ```
+        ##Medidas de sucesso
+        Texto sobre escopo e sucesso fora de títulos.
+        """)!
+        precondition(partial.sections.filter(\.found).map(\.title) == ["Público", "Problema"],
+                     "headings count, code fences and body text do not: \(partial.sections)")
+        precondition(partial.summary == "Faltam 4 de 6 seções.", "partial summary")
+        let complete = PreparationOutline.outline(path: "tech-env.md", text: """
+        # Ambiente técnico
+        ## Stack e versões
+        ## Runtime
+        ## Dependências externas
+        ## Restrições
+        ## Como verificar
+        ## Decisões pendentes
+        """)!
+        precondition(complete.missing == 0 && complete.summary == "Todas as seções esperadas foram encontradas.", "complete tech-env")
+        let titleOnly = PreparationOutline.outline(path: "tech-env.md", text: "# Ambiente de execução\n\nGo 1.25")!
+        precondition(titleOnly.sections.first { $0.title == "Ambiente de execução" }?.found == true &&
+                     titleOnly.summary == "Faltam 5 de 6 seções.", "a document without subsections uses its title")
+        let one = PreparationOutline.outline(path: "vision.md", text: """
+        ## Público
+        ## Problema
+        ## Experiência proposta
+        ## Escopo
+        ## Métricas
+        """)!
+        precondition(one.summary == "Falta 1 de 6 seções.", "singular summary")
     }
 
     private static func verifyPresentation() {

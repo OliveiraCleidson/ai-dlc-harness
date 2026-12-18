@@ -1326,8 +1326,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("Codex pronto para preparar o projeto") { locate("Conversa pronta") }
         try press("Preparar projeto")
         _ = try wait("primeiro artefato da preparação") { locate("Visão preparada pelo Codex.") }
-        _ = try wait("visão publicada antes do ambiente") { locate("Visão") }
-        guard locate("Revisar e iniciar Inception") == nil else {
+        _ = try wait("visão publicada antes do ambiente") { locate("Falta preparar tech-env.md.") }
+        guard locate("Revisar e iniciar Inception").flatMap({ attribute($0, kAXEnabledAttribute) as? Bool }) == false else {
             throw RegressionFailure(message: "A interface ofereceu confirmação antes de preparar os dois artefatos.")
         }
         let originalJourney = try sqlite("SELECT id FROM chats WHERE agent LIKE 'project:%:journey';")
@@ -1457,8 +1457,25 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
     if workflow {
         try createFirstProject()
+        let summary = { (path: String) in
+            locate("preparation-summary-\(path)").flatMap { attribute($0, kAXValueAttribute) as? String }
+        }
+        _ = try wait("início da preparação indisponível sem os documentos") {
+            locate("Revisar e iniciar Inception").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == false ? $0 : nil }
+        }
+        _ = try wait("motivo na barra do Conversar") { locate("Falta preparar vision.md e tech-env.md.") }
+        pressKey(20, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("documentos ausentes na lateral") {
+            summary("vision.md") == "Ainda não criado." && summary("tech-env.md") == "Ainda não criado." ? true : nil
+        }
         try press("Preparar projeto")
         _ = try wait("preparação concluída") { locate("Entradas criadas em meu-primeiro-projeto.") }
+        _ = try wait("seções esperadas depois do turno") {
+            [summary("vision.md"), summary("tech-env.md")].allSatisfy { $0?.hasPrefix("Falta") == true } ? true : nil
+        }
+        pressKey(20, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("lateral da preparação recolhida") { locate("preparation-panel") == nil ? true : nil }
+        print("Conversar: barra com o motivo e documentos da preparação na lateral, ausentes e depois parciais.")
         if codexMode == "workflow-fixture" {
             try enter("Mostre um resumo detalhado da preparação.", into: "chat-composer")
             try press("Enviar")

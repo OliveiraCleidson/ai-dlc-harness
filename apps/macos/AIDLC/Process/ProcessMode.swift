@@ -119,6 +119,7 @@ struct ProcessAction: Sendable, Equatable, Identifiable {
         case stopTurn = "stop-turn"
         case resumeConstruction = "resume-construction"
         case confirmPreparation = "confirm-preparation"
+        case startPreparation = "start-preparation"
         case resumeStage = "resume-stage"
         case confirmDelivery = "confirm-delivery"
         case reloadDocument = "reload-document"
@@ -238,7 +239,7 @@ enum ProcessModePolicy {
                                        side: .execution, actions: [primary])
         case .preparation:
             return ProcessModeDecision(mode: .converse, reason: "A preparação acontece na conversa com o agente.",
-                                       side: .consultation, actions: [preparationAction(situation)])
+                                       side: .consultation, actions: preparationActions(situation))
         case .inception where situation.turnRunning:
             return ProcessModeDecision(mode: .converse, reason: "O agente trabalha na etapa atual.",
                                        side: .consultation, actions: [action(.stopTurn, "Interromper")])
@@ -379,13 +380,17 @@ enum ProcessModePolicy {
         return actions
     }
 
-    private static func preparationAction(_ situation: ProcessSituation) -> ProcessAction {
+    /// Preparing comes first while a document is missing; starting Inception
+    /// needs both. Nothing is sent while the agent is answering.
+    private static func preparationActions(_ situation: ProcessSituation) -> [ProcessAction] {
+        let wait = situation.turnRunning ? "O agente está respondendo. Aguarde o fim do turno." : nil
         let missing = [situation.vision ? nil : "vision.md", situation.environment ? nil : "tech-env.md"].compactMap { $0 }
         guard missing.isEmpty else {
-            return unavailable(.confirmPreparation, "Revisar e iniciar Inception",
-                               "Falta preparar " + missing.joined(separator: " e ") + ".")
+            return [gated(.startPreparation, "Preparar projeto", wait),
+                    unavailable(.confirmPreparation, "Revisar e iniciar Inception",
+                                "Falta preparar " + missing.joined(separator: " e ") + ".")]
         }
-        return action(.confirmPreparation, "Revisar e iniciar Inception")
+        return [gated(.confirmPreparation, "Revisar e iniciar Inception", wait)]
     }
 
     private static func orient(_ orientation: ProcessOrientation, _ reason: String,

@@ -185,7 +185,7 @@ RULES = (
     ((MAC_TESTS + "ArchitectureCoreRegression.swift", MAC_TESTS + "WorkflowGateRegression.swift",
       APP + "Workflow/WorkflowGateCatalog.swift"), checks("swift", "policies")),
     ((MAC_TESTS + "ProcessRegression.swift", APP + "Process/ProcessMode.swift", APP + "Process/ProcessOverview.swift",
-      APP + "Process/ProcessOverviewModel.swift"),
+      APP + "Process/ProcessOverviewModel.swift", APP + "Process/PreparationOutline.swift"),
      checks("swift", "process")),
     ((MAC_TESTS + "ChatTranscriptRegression.swift",), checks("swift", "transcript", "storage", "documents")),
     ((MAC_TESTS + "ConversationRegression.swift",), checks("swift", "conversation")),
