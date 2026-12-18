@@ -10,7 +10,7 @@
 | [OpenUI](https://github.com/thesysdev/openui) | Evaluated as a reference for rendering structured agent questions and forms. The current shell presents decisions in native controls. |
 | [Penpot](https://github.com/penpot/penpot) | Evaluated for embeddable low-fidelity mockups. The app uses local HTML prototypes in its own preview shell. |
 | [Working Backwards and Tech Env](https://github.com/mavimariasme/working-backwards-skill/tree/9c6d98b7edab7a772d01c6ecd90316f7aae25811) | Informed the sequence of the two original project preparation skills, which produce the vision and technical environment documents. |
-| [Mermaid](https://github.com/mermaid-js/mermaid) | Provides the text diagram format referenced by the workflow, which keeps diagrams reviewable alongside their source. |
+| [Mermaid](https://github.com/mermaid-js/mermaid) | Provides the text diagram format referenced by the workflow, which keeps diagrams reviewable alongside their source. Version 11.17.2 is bundled, pinned by digest, and rendered offline in an isolated viewer. [Bundled copy](../apps/macos/AIDLC/Resources/Mermaid/README.md) |
 | [Excalidraw](https://github.com/excalidraw/excalidraw) | Provides the editable scene format used for visual design artifacts. The [CLI](https://github.com/excalidraw/cli) is an optional local renderer. |
 | [Lefthook](https://github.com/evilmartians/lefthook) | Considered for future local hooks that call the repository's affected-check selector. |
 | [AWS AI-DLC Workflows](https://github.com/awslabs/aidlc-workflows) | Source of the bundled methodology rules. The [provenance manifest](../internal/workflow/assets/aws-source.json) records the exact revision and checksums. The rules retain their [MIT-0 license](../internal/workflow/assets/aws/LICENSE). |

@@ -10,11 +10,17 @@
 - Revision-bound confirmation of the project vision and technical environment before Inception begins.
 - A recoverable project journal for publishing workflow artifacts and handoff documents, with receipts for saved answers and human decisions.
 - Go and Swift contract checks for helper routes, historical data, and native agent interactions, plus architectural checks selected by change scope.
+- A process surface whose center follows the work: a stage map and timeline, the conversation, one question batch at a time, reviews on their best lens, and Construction by unit on a read-only board with a matrix, dependencies, and the code plan.
+- Human stops for every AI-DLC v1 approval, including the Construction design stages, Code Generation, and Build and Test, each with a way out.
+- Review comments anchored to headings, paragraphs, list items, and table rows, sent in a single adjustment request.
+- Offline Mermaid rendering from a bundled copy pinned by digest, and a read-only `project overview` helper route.
 
 ### Changed
 
 - Open requirements questions as cards after preparation is approved. Resume from saved answers after a connection interruption.
 - Restore project chat history across profile changes and preserve explicit Construction authorization.
+- Present decisions in the decision bar of each mode instead of a card in the composer.
+- A pending `units` approval now covers the units, their dependencies, and the story map, so it is presented again after the update. A version from before this change ignores the new stops, frees the conversation, and keeps every recorded approval.
 
 ### Fixed
 

@@ -63,7 +63,7 @@ The selector reports the changed paths behind each suite. Use `--paths PATH ...`
 | --- | --- |
 | `selector` | Suite selection, dependencies, and Git path handling |
 | `go` | Affected Go packages with the race detector and `go vet` |
-| `swift` | Policies, transcript and Markdown, file links, temporary SQLite, and conversation effects with a fake transport |
+| `swift` | Policies, the process modes and their projections, the Mermaid viewer, transcript and Markdown, file links, temporary SQLite, and conversation effects with a fake transport |
 | `cli` | Lifecycle and import through the actual Go helper with simulated agents. Both can share one helper build. |
 | `contracts` | Production Go and Swift exchanging synthetic payloads for chat, projects, discovery, files, and media |
 | `architecture` | Go dependency direction, policy purity, Swift component isolation, and advisory cohesion |
@@ -77,6 +77,7 @@ Individual layers and scenarios can also run directly.
 ```sh
 apps/macos/tests/verify-headless.sh policies
 apps/macos/tests/verify-headless.sh storage conversation
+apps/macos/tests/verify-headless.sh process diagrams
 apps/macos/tests/verify-onboarding.sh --build-only
 apps/macos/tests/verify-onboarding.sh --workspace-shell --workspace-restore
 ```
