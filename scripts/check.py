@@ -18,7 +18,7 @@ MAC_TESTS = "apps/macos/tests/"
 APP = "apps/macos/AIDLC/"
 SWIFT = ("policies", "process", "diagrams", "transcript", "documents", "storage", "conversation", "presentation-core")
 GUI = ("onboarding", "codex-fixture", "workflow-fixture", "agent-context",
-       "workspace-shell", "workspace-restore", "import-project", "project-upgrade")
+       "workspace-shell", "workspace-restore", "import-project", "project-upgrade", "process-journey")
 PRESENTATION_GUI = (
     "rendering", "rendering:markdown", "rendering:question", "rendering:artifact", "rendering:composer", "rendering:toolApp",
     "interaction", "interaction:composer", "interaction:question", "interaction:toolApp", "visual", "visual:question",
@@ -161,6 +161,8 @@ RULES = (
     ((APP + "Artifacts/*",), checks("gui", "workspace-shell")),
     ((APP + "Workspace/*",), checks("gui", "workspace-shell", "workspace-restore")),
     ((APP + "Workspace/ProjectWorkspace*.swift",), checks("gui", "workflow-fixture", "agent-context", "import-project")),
+    ((APP + "Process/*", APP + "Workspace/ProjectFollowStage.swift", APP + "Workspace/ProjectReviewStage.swift",
+      APP + "Workspace/ProjectOrientStage.swift", APP + "Workspace/ProjectWorkspace*.swift"), checks("gui", "process-journey")),
     ((APP + "Projects/*",), checks("gui", "workspace-shell", "import-project")),
     ((APP + "Workflow/*",), checks("gui", "workflow-fixture", "workspace-shell", "import-project")),
     (("cmd/aidlc/*", "go.mod", "go.sum", "internal/core/*"), CLI + BUILD + GUI_ALL),
@@ -200,7 +202,7 @@ RULES = (
     ((MAC_TESTS + "codex-app-server-fixture.py",), CLI + checks("gui", "codex-fixture", "agent-context",
       "workspace-shell", "workspace-restore", "import-project")),
     ((MAC_TESTS + "kiro-fixture.py",), checks("cli", "lifecycle") + checks("gui", "onboarding",
-      "workflow-fixture", "agent-context", "workspace-shell", "workspace-restore", "import-project")),
+      "workflow-fixture", "agent-context", "workspace-shell", "workspace-restore", "import-project", "process-journey")),
     ((MAC_TESTS + "slow-acp-fixture.py",), checks("gui", "onboarding", "workflow-fixture")),
     ((MAC_TESTS + "excalidraw-fixture.py",), checks("gui", "workspace-shell", "import-project")),
 )

@@ -24,6 +24,7 @@ probe = Path(value) if (value := os.environ.get("AIDLC_TEST_DISCOVERY_DIR")) els
 workflow = os.environ.get("AIDLC_TEST_WORKFLOW") == "1"
 visual_review = os.environ.get("AIDLC_TEST_VISUAL_REVIEW") == "1"
 import_review = os.environ.get("AIDLC_TEST_IMPORT_REVIEW") == "1"
+process_journey = os.environ.get("AIDLC_TEST_PROCESS_JOURNEY") == "1"
 session_id = "fixture-voice-session"
 for line in sys.stdin:
     request = json.loads(line)
@@ -115,7 +116,53 @@ for line in sys.stdin:
                 assert (project / ".aidlc/aidlc-rules/aws-aidlc-rules/core-workflow.md").is_file()
                 (artifacts / "aidlc-docs").mkdir(exist_ok=True)
                 state = artifacts / "aidlc-docs/aidlc-state.md"
-                if import_review:
+                if process_journey:
+                    # Construction of three units: a cancelled turn, a stop with
+                    # an adjustment, an approval, and the end of Operations.
+                    prompt = request["params"]["prompt"][0]["text"]
+                    with (probe / "journey-prompts").open("a") as out:
+                        out.write(prompt.split(" ", 3)[0] + " " + prompt.split(" ", 3)[1] + "\n")
+                    progress = state.read_text().split("\n## Current Status")[0]
+                    design = state.parent / "construction/u3-entregas/functional-design/business-logic-model.md"
+                    def current(unit, stage, status, marks=progress):
+                        state.write_text(marks + "\n## Current Status\n- **Lifecycle Phase**: CONSTRUCTION\n"
+                                         f"- **Current Unit**: {unit}\n- **Current Stage**: {stage}\n- **Status**: {status}\n")
+                    resuming = prompt.startswith(("Retome a fase Construction", "Confira o andamento atual"))
+                    if resuming and not (probe / "journey-cancelled").exists():
+                        stream("Gerando o código da U2.")
+                        (probe / "journey-generating").touch()
+                        while True:
+                            control = json.loads(next(sys.stdin))
+                            with (probe / "journey-stdin").open("a") as out:
+                                out.write(f"{control.get('method')} {'id' in control}\n")
+                            if control.get("method") == "session/cancel":
+                                break
+                        (probe / "journey-cancelled").touch()
+                        send(id=request["id"], result={"stopReason": "cancelled"})
+                        continue
+                    if resuming:
+                        design.parent.mkdir(parents=True, exist_ok=True)
+                        design.write_text("# Design funcional da U3\n\n## Regras\n\nO frete depende do peso.\n")
+                        current("u3-entregas", "Functional Design", "Awaiting approval",
+                                progress.replace("- [-] Code Generation - u2-pedidos", "- [x] Code Generation - u2-pedidos")
+                                .replace("- [ ] Functional Design - u3-entregas", "- [-] Functional Design - u3-entregas"))
+                        stream("Design funcional da U3 pronto para revisão.")
+                    elif prompt.startswith("Solicito ajustes"):
+                        assert prompt.endswith("Inclua a regra de frete grátis."), prompt
+                        with (state.parent / "audit.md").open("a") as audit:
+                            audit.write(f"\n**User Response**: {prompt}\n")
+                        design.write_text(design.read_text() + "\nFrete grátis acima de R$ 200.\n")
+                        current("u3-entregas", "Functional Design", "Awaiting approval")
+                        stream("Ajuste aplicado ao design funcional da U3.")
+                    else:
+                        assert prompt.startswith("Aprovo explicitamente o design funcional da unidade u3-entregas"), prompt
+                        with (state.parent / "audit.md").open("a") as audit:
+                            audit.write(f"\n**User Response**: {prompt}\n")
+                        state.write_text(progress.replace("- [ ]", "- [x]").replace("- [-]", "- [x]") +
+                                         "\n## Current Status\n- **Lifecycle Phase**: CONSTRUCTION\n"
+                                         "- **Current Stage**: Build and Test\n- **Status**: Complete\n")
+                        stream("Unidades concluídas e Operations encerrada.")
+                elif import_review:
                     prompt = request["params"]["prompt"][0]["text"]
                     assert "AI DLC/planning/" not in str(project)
                     if prompt.startswith(("Retome a fase Construction", "Confira o andamento atual")):

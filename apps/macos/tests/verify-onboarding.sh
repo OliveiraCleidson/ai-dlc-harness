@@ -3,18 +3,19 @@ set -eu
 
 cd "$(dirname "$0")/../../.."
 if [ "$#" -eq 0 ]; then
-    set -- --onboarding --codex-fixture --workflow-fixture --agent-context --workspace-shell --workspace-restore --import-project --project-upgrade
+    set -- --onboarding --codex-fixture --workflow-fixture --agent-context --workspace-shell --workspace-restore --import-project --project-upgrade \
+        --process-journey
 fi
 if [ "$1" = "--help" ]; then
     printf '%s\n' 'Usage: verify-onboarding.sh [--build-only | SCENARIO ...]' \
         'Scenarios: --onboarding --codex-fixture --workflow-fixture --agent-context --workspace-shell' \
-        '           --workspace-restore --import-project --project-upgrade --workflow-real --codex-real'
+        '           --workspace-restore --import-project --project-upgrade --process-journey --workflow-real --codex-real'
     exit 0
 fi
 failed=
 for scenario do
     case "$scenario" in
-        --onboarding|--codex-fixture|--workflow-fixture|--agent-context|--workspace-shell|--workspace-restore|--import-project|--project-upgrade|--workflow-real|--codex-real) ;;
+        --onboarding|--codex-fixture|--workflow-fixture|--agent-context|--workspace-shell|--workspace-restore|--import-project|--project-upgrade|--process-journey|--workflow-real|--codex-real) ;;
         --build-only) [ "$#" -eq 1 ] || { echo '--build-only must be used alone.' >&2; exit 2; } ;;
         *) printf 'Unknown GUI scenario: %s\n' "$scenario" >&2; exit 2 ;;
     esac

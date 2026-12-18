@@ -54,7 +54,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     if let preferences = UserDefaults(suiteName: bundleID) {
         preferences.set(false, forKey: "setup.completed")
         preferences.removeObject(forKey: "setup.preferredAgent")
-        if ["workflow-fixture", "workflow-real", "workspace-shell", "workspace-restore", "import-project", "project-upgrade"].contains(codexMode ?? "") {
+        if ["workflow-fixture", "workflow-real", "workspace-shell", "workspace-restore", "import-project", "project-upgrade",
+            "process-journey"].contains(codexMode ?? "") {
             preferences.set("kiro", forKey: "setup.preferredAgent")
         }
         preferences.removeObject(forKey: "projects.selectedID")
@@ -79,9 +80,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     let workspaceRestore = codexMode == "workspace-restore"
     let importProject = codexMode == "import-project"
     let upgradeProject = codexMode == "project-upgrade"
+    let processJourney = codexMode == "process-journey"
     let importFixture = probe.appendingPathComponent("AI DLC existente", isDirectory: true)
     let workflow = codexMode == "workflow-fixture" || identityAudit || realWorkflow || workspaceShell || workspaceRestore ||
-        importProject || upgradeProject
+        importProject || upgradeProject || processJourney
     let unavailableProjectRoot = projectRoot
     if !workflow { try Data().write(to: unavailableProjectRoot) }
     func sqlite(_ command: String) throws -> String {
@@ -106,7 +108,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
     let slowAgentReleased = probe.appendingPathComponent("release-slow-agent")
     let codexQuestionContract = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         .appendingPathComponent("apps/macos/tests/Presentation/Contracts/codex-question-v1.json")
-    func launch(onboarding: Bool, excluding: Set<pid_t>) throws -> NSRunningApplication {
+    func launch(onboarding: Bool, excluding: Set<pid_t>, dark: Bool = false) throws -> NSRunningApplication {
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         launcher.arguments = [
@@ -119,11 +121,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             "--env", "AIDLC_NATIVE_QUESTIONS=\(codexMode == "codex-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_WORKFLOW=\(codexMode == "workflow-fixture" ? 1 : 0)",
             "--env", "AIDLC_TEST_IMPORT_REVIEW=\(importProject ? 1 : 0)",
+            "--env", "AIDLC_TEST_PROCESS_JOURNEY=\(processJourney ? 1 : 0)",
             "--env", "AIDLC_TEST_PORTABLE_WORKFLOW=\(identityAudit ? 1 : 0)",
             "--env", "AIDLC_TEST_VISUAL_REVIEW=\(workspaceShell ? 1 : 0)",
             "--env", "AIDLC_TEST_PROJECT_ROOT=\(projectRoot.path)",
-            "--env", "AIDLC_TEST_OPEN_PANEL_DIRECTORY=\(importProject ? importFixture.path : second.path)", appPath
-        ] + (onboarding ? ["--args", "-setup.completed", "NO"] : [])
+            "--env", "AIDLC_TEST_OPEN_PANEL_DIRECTORY=\(importProject || processJourney ? importFixture.path : second.path)", appPath
+        ] + (onboarding ? ["--args", "-setup.completed", "NO"] : dark ? ["--args", "-AppleInterfaceStyle", "Dark"] : [])
         try launcher.run()
         return try wait("janela do build de teste") {
             NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
@@ -350,6 +353,207 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("conversa anterior restaurada") { locate(earlierAnswer) }
         print("Versionamento: prévia cancelável, migração, respostas preservadas e revisão reaberta.")
         return
+    }
+    if processJourney {
+        do {
+            try verifyProcessJourney()
+        } catch {
+            // Set AIDLC_GUI_CAPTURE to a PNG path to keep the window at the failure.
+            if let capture = ProcessInfo.processInfo.environment["AIDLC_GUI_CAPTURE"],
+               let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
+               let id = info.first(where: { $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier })?[kCGWindowNumber as String] as? Int {
+                let shot = Process()
+                shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                shot.arguments = ["-x", "-o", "-l", String(id), capture]
+                try? shot.run()
+                shot.waitUntilExit()
+            }
+            let prompts = (try? String(contentsOf: probe.appendingPathComponent("journey-prompts"), encoding: .utf8)) ?? ""
+            let received = (try? String(contentsOf: probe.appendingPathComponent("journey-stdin"), encoding: .utf8)) ?? ""
+            throw RegressionFailure(message: "\(error.localizedDescription) Pedidos ao agente: [\(prompts)] Durante o turno: [\(received)]")
+        }
+        return
+    }
+    func verifyProcessJourney() throws {
+        let folder = importFixture
+        func write(_ text: String, _ path: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        let design = "aidlc-docs/construction/u3-entregas/functional-design/business-logic-model.md"
+        try write("""
+            # AI-DLC State Tracking
+
+            ## Stage Progress
+            ### INCEPTION PHASE
+            - [x] Workspace Detection
+            - [x] Reverse Engineering (Skipped)
+            - [x] Requirements Analysis
+            - [x] User Stories (Skipped)
+            - [x] Workflow Planning
+            - [x] Application Design
+            - [x] Units Generation
+            ### CONSTRUCTION PHASE
+            - [x] Functional Design - u1-catalogo
+            - [x] Code Generation - u1-catalogo
+            - [x] Functional Design - u2-pedidos
+            - [-] Code Generation - u2-pedidos
+            - [ ] Functional Design - u3-entregas
+            - [ ] Code Generation - u3-entregas
+            - [ ] Build and Test
+            ### OPERATIONS PHASE
+            - [ ] Operations
+
+            ## Current Status
+            - **Lifecycle Phase**: CONSTRUCTION
+            - **Current Unit**: u2-pedidos
+            - **Current Stage**: Code Generation
+            - **Status**: In progress
+
+            """, "aidlc-docs/aidlc-state.md")
+        try write("## Unit 1: Catálogo (`u1-catalogo`)\nProdutos e preços.\n\n## Unit 2: Pedidos (`u2-pedidos`)\nCarrinho e pagamento.\n\n" +
+                  "## Unit 3: Entregas (`u3-entregas`)\nFrete e rastreio.\n", "aidlc-docs/inception/application-design/unit-of-work.md")
+        try write("| Unit | Depends on |\n|---|---|\n| u2-pedidos | u1-catalogo |\n| u3-entregas | u2-pedidos |\n",
+                  "aidlc-docs/inception/application-design/unit-of-work-dependency.md")
+        try write("# Plano da U1\n## Passos\n- [x] Modelo do catálogo\n- [x] API de preços\n",
+                  "aidlc-docs/construction/plans/u1-catalogo-code-generation-plan.md")
+        try write("# Plano da U2\n## Passos\n- [x] Modelo do pedido\n- [ ] API de pagamento\n",
+                  "aidlc-docs/construction/plans/u2-pedidos-code-generation-plan.md")
+        try write("# Plano de execução\n\n- Reverse Engineering: skip\n", "aidlc-docs/inception/plans/execution-plan.md")
+        try write("# Auditoria\n", "aidlc-docs/audit.md")
+        try write("# Visão da loja", "vision.md")
+        try write("# Ambiente da loja", "tech-env.md")
+        for arguments in [["init", "-q", "-b", "principal"], ["add", "."],
+                          ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Projeto inicial"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", folder.path] + arguments
+            git.standardOutput = FileHandle.nullDevice
+            try git.run()
+            git.waitUntilExit()
+            guard git.terminationStatus == 0 else { throw RegressionFailure(message: "Git da jornada falhou.") }
+        }
+        func spoken(_ label: String) -> String {
+            guard let node = locate(label) else { return "" }
+            return [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute]
+                .compactMap { attribute(node, $0) as? String }.first { !$0.isEmpty } ?? ""
+        }
+        func card(_ unit: String, in lane: String) -> Bool {
+            locate("process-board-lane-\(lane)").flatMap { find("process-board-card-\(unit)", in: $0) } != nil
+        }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: probe.appendingPathComponent(name).path) }
+
+        try chooseExistingFolder()
+        _ = try wait("prévia da importação") { locate("project-import-branch") }
+        try press("Importar e adaptar")
+        try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
+        try press("project-upgrade-apply", didAct: { locate("project-upgrade-apply") == nil })
+        _ = try wait("Acompanhar ao abrir a Construction importada") { locate("process-follow") }
+        func visible(_ prefix: String) -> String {
+            var found: [String] = []
+            var pending = windows()
+            var seen = 0
+            while let next = pending.popLast(), seen < 4_000 {
+                seen += 1
+                if let id = attribute(next, kAXIdentifierAttribute) as? String, id.hasPrefix(prefix) { found.append(id) }
+                pending.append(contentsOf: children(next))
+            }
+            return found.sorted().joined(separator: ", ")
+        }
+        do {
+            _ = try wait("três unidades nas colunas do quadro") {
+                card("u1-catalogo", in: "code-ready") && card("u2-pedidos", in: "design") && card("u3-entregas", in: "queue") ? true : nil
+            }
+        } catch {
+            throw RegressionFailure(message: "\(error.localizedDescription) Motivos: \(spoken("process-follow-lens-reason-board")) · " +
+                                    "\(spoken("process-follow-lens-reason-dependencies")). Visíveis: \(visible("process-board"))")
+        }
+        guard spoken("process-board-card-u1-catalogo").contains("Sem registro de aprovação"),
+              spoken("process-board-lane-queue").contains("1 cartão") else {
+            throw RegressionFailure(message: "O quadro não anunciou a coluna, a falta de aprovação ou a contagem de cartões.")
+        }
+        guard locate("process-action-authorize-session") != nil, locate("process-action-resume-construction") == nil else {
+            throw RegressionFailure(message: "A Construction importada não exigiu autorizar a sessão antes de retomar.")
+        }
+        try press("process-follow-lens-matrix", didAct: { locate("process-matrix") != nil })
+        _ = try wait("matriz por unidade") { locate("process-matrix-row-u3-entregas") }
+        try press("process-follow-lens-dependencies", didAct: { locate("process-dependency-graph") != nil })
+        _ = try wait("grafo das três unidades") { locate("process-dependency-unit-u3-entregas") }
+        try press("Lista", didAct: { locate("process-dependency-row-u3-entregas") != nil })
+        _ = try wait("lista equivalente ao grafo") { locate("process-dependency-row-u3-entregas") }
+        try press("process-follow-lens-code-plan", didAct: { locate("process-code-plan") != nil })
+        _ = try wait("plano de código da unidade atual") { locate("1 de 2 passos concluídos") }
+        try press("process-follow-lens-board", didAct: { locate("process-board") != nil })
+        print("Acompanhar: três unidades no Quadro, Matriz, Dependências em grafo e lista e Plano de código.")
+
+        let window = try wait("janela da jornada") { windows().first }
+        try resize(window, to: CGSize(width: 760, height: 700))
+        _ = try wait("trilho vira menu em janela estreita") {
+            locate("process-stage-menu") != nil && locate("process-stage-rail") == nil ? true : nil
+        }
+        try resize(window, to: CGSize(width: 1400, height: 820))
+        _ = try wait("trilho volta em janela larga") { locate("process-stage-rail") }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("painel lateral pelo teclado") { locate("workspace-inspector") }
+        pressKey(19, modifiers: [.maskAlternate, .maskCommand])
+        _ = try wait("painel lateral fechado pelo teclado") { locate("workspace-inspector") == nil ? true : nil }
+        print("Janelas: trilho e menu de etapas conforme a largura; painel lateral pelo teclado.")
+
+        // Authorizing the session starts the work once the session is ready.
+        try press("process-action-authorize-session", didAct: { locate("process-action-authorize-session") == nil })
+        _ = try wait("Construction retomada pela autorização") {
+            exists("journey-generating") && locate("process-action-stop-turn") != nil ? true : nil
+        }
+        _ = try wait("dados provisórios durante o turno") { locate("process-follow-provisional") }
+        try press("process-action-stop-turn", didAct: { locate("process-action-stop-turn") == nil })
+        _ = try wait("turno cancelado") { exists("journey-cancelled") && locate("process-action-resume-construction") != nil ? true : nil }
+        guard try String(contentsOf: folder.appendingPathComponent("aidlc-docs/aidlc-state.md"), encoding: .utf8)
+            .contains("- [-] Code Generation - u2-pedidos") else {
+            throw RegressionFailure(message: "O cancelamento alterou o andamento.")
+        }
+        print("Cancelamento: o turno parou sem mudar o andamento.")
+
+        // The primary button turns into Interromper in place, so a repeated press would stop the turn.
+        try press("process-action-resume-construction", didAct: { locate("process-action-resume-construction") == nil })
+        _ = try wait("design funcional da U3 em Revisar") { locate("process-review-document-\(design)") }
+        try press("process-action-request-adjustments", didAct: { locate("workflow-review-changes") != nil })
+        try enter("Inclua a regra de frete grátis.", into: "workflow-review-changes")
+        try press("Enviar pedido de ajustes", didAct: { locate("workflow-review-changes") == nil })
+        _ = try wait("ajuste aplicado, parada mantida") {
+            (try? String(contentsOf: folder.appendingPathComponent(design), encoding: .utf8))?.contains("Frete grátis") == true
+                ? locate("process-action-approve") : nil
+        }
+        _ = try wait("aprovação da revisão ajustada") {
+            locate("process-action-approve").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+        }
+        try press("process-action-approve", didAct: { locate("process-action-approve") == nil })
+        _ = try wait("Operations concluída oferece encerrar") { locate("process-action-exit-with-artifacts") }
+        let audit = try String(contentsOf: folder.appendingPathComponent("aidlc-docs/audit.md"), encoding: .utf8)
+        guard audit.components(separatedBy: "Inclua a regra de frete grátis.").count == 2,
+              audit.contains("Aprovo explicitamente o design funcional da unidade u3-entregas") else {
+            throw RegressionFailure(message: "A auditoria não registrou um ajuste e uma aprovação.")
+        }
+        print("Revisar em Construction: ajuste único, aprovação após a nova revisão e auditoria.")
+
+        try press("process-action-exit-with-artifacts", didAct: { locate("Reabrir fluxo") != nil })
+        _ = try wait("encerramento em Situar-se") { locate("process-orient") }
+        _ = try wait("etapa pulada no mapa") { spoken("process-map-stage-reverse-engineering").contains("Pulada") ? true : nil }
+        let closedPID = app.processIdentifier
+        app.forceTerminate()
+        app = try launch(onboarding: false, excluding: existing.union([closedPID]), dark: true)
+        element = AXUIElementCreateApplication(app.processIdentifier)
+        _ = app.activate()
+        _ = try wait("projeto encerrado no tema escuro") { locate("Reabrir fluxo") }
+        try press("Reabrir fluxo", didAct: { locate("Reabrir fluxo") == nil })
+        _ = try wait("reabertura pede nova autorização") {
+            locate("process-follow") != nil ? locate("process-action-authorize-session") : nil
+        }
+        let prompts = try String(contentsOf: probe.appendingPathComponent("journey-prompts"), encoding: .utf8)
+        guard prompts.split(separator: "\n").count == 4 else {
+            throw RegressionFailure(message: "A jornada enviou \(prompts.split(separator: "\n").count) pedidos ao agente, e não 4.")
+        }
+        print("Jornada: etapa pulada, cancelamento, ajuste, aprovação, encerramento e reabertura com nova autorização.")
     }
     if importProject {
         let folder = importFixture

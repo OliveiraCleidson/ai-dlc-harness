@@ -90,6 +90,7 @@ apps/macos/tests/verify-onboarding.sh --workspace-shell --workspace-restore
 | `--agent-context` | Agent preference and context across workspace tabs |
 | `--workflow-fixture` | AI-DLC lifecycle using a simulated agent |
 | `--codex-fixture` | Codex streaming, image preview, and session resume with a simulated App Server |
+| `--process-journey` | Construction of three imported units across the modes: board, matrix, dependencies, code plan, a cancelled turn, an adjustment, an approval, closure, and reopening in the dark theme |
 
 The suite also offers `--workflow-real` and `--codex-real`. See the [agent connection catalog](docs/referencias-externas.md#agent-connections) for their authenticated providers. Use these modes to verify a live integration separately from the fixture checks.
 
