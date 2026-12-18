@@ -13,6 +13,7 @@ struct ProjectOrientStage<Notes: View>: View {
     let item: ProjectProgress?
     let decision: ProcessModeDecision
     let phases: [ProcessRailPhase]
+    @ObservedObject var overview: ProcessOverviewModel
     @ObservedObject var session: ConversationViewModel
     /// Whether the workflow session belongs to this project and can be shown.
     let conversationAvailable: Bool
@@ -31,6 +32,12 @@ struct ProjectOrientStage<Notes: View>: View {
 
     private var scope: WorkspaceTabs.Scope { .project(project.id) }
 
+    private var timeline: ProcessTimelineState {
+        guard overview.project == project.id else { return ProcessTimelineState(loading: true) }
+        return ProcessTimelineState(events: overview.snapshot?.overview.timeline, truncated: overview.snapshot?.overview.truncated ?? [],
+                                    error: overview.error, loading: overview.loading)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if conversationAvailable {
@@ -48,7 +55,7 @@ struct ProjectOrientStage<Notes: View>: View {
             } else {
                 OrientSurface(orientation: decision.orientation ?? .resume, reason: decision.reason, phases: phases,
                               actions: decision.actions, perform: handle,
-                              openSource: { tabs.openFile($0, in: scope) }) {
+                              openSource: { tabs.openFile($0, in: scope) }, timeline: timeline) {
                     notes()
                 }
             }

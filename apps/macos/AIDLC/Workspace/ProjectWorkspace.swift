@@ -25,6 +25,10 @@ struct ProjectWorkspace: View {
     @State private var artifactSearchRequest: ArtifactSearchRequest?
     @State private var phasesVisible = false
     @State private var seenProjectTurn: UUID?
+    /// Kept, not observed: only Situar-se redraws when the overview changes.
+    @State private var overview = ProcessOverviewModel(loader: { workspace in
+        try await AIDLCHelper.projectRequest(ProcessOverview.self, "overview", workspace: workspace)
+    })
 
     private var legacyEntry: Bool { model.legacyEntry }
     private var canChangeProject: Bool { model.canChangeProject }
@@ -155,6 +159,12 @@ struct ProjectWorkspace: View {
             Text(removal.message)
         }
         .onChange(of: selected?.id) { _ in artifactSearchRequest = nil }
+        .task(id: selected.map { "\($0.id)|\($0.path)|\(legacyEntry)" }) {
+            if let selected, !legacyEntry { overview.show(project: selected.id, workspace: selected.path) }
+        }
+        .onChange(of: session.completedTurn?.id) { _ in overview.reload() }
+        .onChange(of: selected.map { model.state.documentRevisions[$0.id, default: 0] }) { _ in overview.reload() }
+        .onChange(of: overviewConditions) { overview.update($0) }
         .onChange(of: documentsVisible) { visible in
             if !visible { artifactSearchRequest = nil }
         }
@@ -477,6 +487,13 @@ struct ProjectWorkspace: View {
         }
     }
 
+    /// The overview polls only while a Construction turn of the visible project runs.
+    private var overviewConditions: ProcessOverviewModel.Conditions {
+        guard let selected, !legacyEntry else { return .init() }
+        return .init(turnRunning: session.status == .waiting && session.target?.project?.project.id == selected.id,
+                     construction: progress[selected.id]?.phase == "construction", visible: true)
+    }
+
     /// The values the mode policy reads for Situar-se. A pending stop is
     /// kept so the policy never orients past it.
     private func orientSituation(_ project: ChatHistoryStore.Project, item: ProjectProgress?) -> ProcessSituation {
@@ -508,7 +525,7 @@ struct ProjectWorkspace: View {
                                           @ViewBuilder notes: @escaping () -> Notes) -> some View {
         let decision = ProcessModePolicy.decide(orientSituation(project, item: item))
         return ProjectOrientStage(
-            project: project, item: item, decision: decision, phases: railPhases, session: session,
+            project: project, item: item, decision: decision, phases: railPhases, overview: overview, session: session,
             conversationAvailable: item?.journey != nil && session.target?.project?.project.id == project.id,
             tabs: tabs, readReplies: readReplies, voice: voice, waitingForAgents: waitingForAgents, onConfigure: onConfigure,
             continueInNewConversation: replaceConversationAction(for: session),

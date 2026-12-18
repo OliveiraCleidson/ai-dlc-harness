@@ -10,8 +10,11 @@ struct OrientSurface<Notes: View>: View {
     let actions: [ProcessAction]
     let perform: (ProcessAction.ID) -> Void
     let openSource: (String) -> Void
+    var timeline = ProcessTimelineState()
     @ViewBuilder let notes: () -> Notes
     @State private var selection: String?
+    @State private var showsTimeline = false
+    @State private var onlyMine = false
 
     private var items: [ProcessRailItem] { phases.flatMap(\.items) }
     private var selected: ProcessRailItem? {
@@ -46,8 +49,20 @@ struct OrientSurface<Notes: View>: View {
                             .accessibilityIdentifier("process-orient-location")
                     }
                     notes()
-                    map
-                    if let selected { detail(selected) }
+                    Picker("Visão", selection: $showsTimeline) {
+                        Text("Mapa").tag(false)
+                        Text("Linha do tempo").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    .accessibilityIdentifier("process-orient-lens")
+                    if showsTimeline {
+                        timelineView
+                    } else {
+                        map
+                        if let selected { detail(selected) }
+                    }
                 }
                 .padding(20)
                 .frame(maxWidth: 900, alignment: .leading)
@@ -151,6 +166,91 @@ struct OrientSurface<Notes: View>: View {
         .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("process-map-detail")
+    }
+
+    @ViewBuilder private var timelineView: some View {
+        let titles = Dictionary(items.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let groups = ProcessTimeline.groups(timeline.events ?? [], stageTitles: titles, onlyMine: onlyMine,
+                                            timeZone: .current, locale: Locale(identifier: "pt_BR"))
+        let missing = ProcessTimeline.missingApprovals(phases)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Linha do tempo").font(AppTypography.itemTitle).accessibilityAddTraits(.isHeader)
+                if timeline.loading { ProgressView().controlSize(.small) }
+                Spacer()
+                Toggle("Só as minhas decisões", isOn: $onlyMine)
+                    .toggleStyle(.checkbox)
+                    .accessibilityIdentifier("process-timeline-mine")
+            }
+            if let error = timeline.error {
+                Label(error, systemImage: "exclamationmark.circle").font(AppTypography.detail)
+            }
+            if let notice = ProcessTimeline.truncationNotice(timeline.truncated) {
+                Label(notice, systemImage: "scissors").font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
+                    .accessibilityIdentifier("process-timeline-truncated")
+            }
+            if !missing.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Sem registro de aprovação", systemImage: "exclamationmark.triangle").font(AppTypography.label)
+                    ForEach(missing, id: \.self) { title in
+                        Text("\(title): a etapa terminou sem recibo nem registro na auditoria.")
+                            .font(AppTypography.detail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("process-timeline-missing")
+            }
+            if timeline.events == nil, !timeline.loading, timeline.error == nil {
+                Text("O histórico ainda não foi lido.").font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
+            } else if groups.isEmpty, timeline.events != nil {
+                Text(onlyMine ? "Nenhuma decisão sua registrada." : "Nenhum evento registrado.")
+                    .font(AppTypography.detail).foregroundStyle(AppTypography.secondaryText)
+            }
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(group.title).font(AppTypography.label).accessibilityAddTraits(.isHeader)
+                    ForEach(group.entries) { entry in event(entry) }
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("process-timeline")
+    }
+
+    private func event(_ entry: ProcessTimelineEntry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(entry.time ?? "—")
+                .font(AppTypography.metadata.monospacedDigit())
+                .foregroundStyle(AppTypography.secondaryText)
+                .frame(width: 44, alignment: .leading)
+            Label(entry.actor, systemImage: entry.mine ? "person.fill" : entry.actor == "Harness" ? "lock.shield" : "cpu")
+                .font(AppTypography.metadata)
+                .frame(width: 92, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).font(AppTypography.detail).fixedSize(horizontal: false, vertical: true)
+                let details = [entry.stage, entry.unit.map { "Unidade \($0)" }].compactMap { $0 }
+                if !details.isEmpty {
+                    Text(details.joined(separator: " · ")).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+                }
+            }
+            Spacer(minLength: 8)
+            if entry.origin == .audit {
+                Button(entry.origin.title) { openSource(ProcessTimeline.auditPath) }
+                    .buttonStyle(.link)
+                    .font(AppTypography.metadata)
+            } else {
+                Text(entry.origin.title).font(AppTypography.metadata).foregroundStyle(AppTypography.secondaryText)
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(entry.accessibilityLabel)
+        .accessibilityIdentifier("process-timeline-event-\(entry.kind)")
     }
 
     @ViewBuilder private func guideColumns(_ guide: ProcessStageGuide) -> some View {

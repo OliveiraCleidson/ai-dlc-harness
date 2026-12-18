@@ -11,11 +11,12 @@ struct ProcessRegression {
         verifyReviewDocuments()
         verifyPreparation()
         verifyOrient()
+        verifyTimeline()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -323,6 +324,53 @@ struct ProcessRegression {
         let skipped = stopped[0].items[1]
         precondition(skipped.situation == .skipped && skipped.reason == "Projeto novo." && stopped[0].items[2].approvalMissing,
                      "skipped reason and missing approval reach the map")
+    }
+
+    private static func verifyTimeline() {
+        typealias Event = ProcessOverview.Event
+        let events = [
+            Event(at: "2026-12-17T14:10:00Z", actor: "person", kind: "approve", stage: "requirements-analysis", unit: nil,
+                  title: "Aprovou Análise de requisitos", source: "receipt"),
+            Event(at: "2026-12-17T13:00:00Z", actor: "agent", kind: "agent", stage: "requirements-analysis", unit: nil,
+                  title: "Perguntas de requisitos", source: "audit"),
+            Event(at: "2026-12-16T23:30:00Z", actor: "person", kind: "answer", stage: nil, unit: "u1-pedidos",
+                  title: "Respondeu às perguntas", source: "receipt"),
+            Event(at: "2026-12-16T10:00:00Z", actor: "harness", kind: "accept-progress", stage: nil, unit: nil,
+                  title: "Aceitou o andamento atual", source: "receipt"),
+            Event(at: nil, actor: "person", kind: "input", stage: "custom", unit: nil, title: "Entrada sem data", source: "audit"),
+            Event(at: "data inválida", actor: "agent", kind: "agent", stage: nil, unit: nil, title: "Data ilegível", source: "audit"),
+        ]
+        let titles = ["requirements-analysis": "Análise de requisitos"]
+        let sp = TimeZone(identifier: "America/Sao_Paulo")!
+        let groups = ProcessTimeline.groups(events, stageTitles: titles, onlyMine: false, timeZone: sp, locale: Locale(identifier: "pt_BR"))
+        precondition(groups.map(\.id) == ["2026-12-17", "2026-12-16", "undated"], "days in the local zone, undated last: \(groups.map(\.id))")
+        precondition(groups[0].title == "17 de dezembro de 2026", "day title: \(groups[0].title)")
+        precondition(groups[0].entries.map(\.time) == ["11:10", "10:00"], "local times")
+        precondition(groups[1].entries.map(\.title) == ["Respondeu às perguntas", "Aceitou o andamento atual"],
+                     "20:30 local stays on the 16th, order kept")
+        precondition(groups[2].entries.map(\.title) == ["Entrada sem data", "Data ilegível"] && groups[2].title == "Sem data",
+                     "undated and unreadable dates share the undated group")
+        precondition(groups.flatMap(\.entries).count == events.count, "the projection neither drops nor duplicates events")
+        let first = groups[0].entries[0]
+        precondition(first.actor == "Você" && first.mine && first.stage == "Análise de requisitos" && first.origin == .receipt,
+                     "person, stage title, receipt")
+        precondition(first.accessibilityLabel == "Você, Aprovou Análise de requisitos, etapa Análise de requisitos, 11:10, origem: Recibo do Harness",
+                     "VoiceOver label: \(first.accessibilityLabel)")
+        precondition(groups[0].entries[1].actor == "Agente" && groups[0].entries[1].origin == .audit, "agent from the audit")
+        precondition(groups[1].entries[1].actor == "Harness" && !groups[1].entries[1].mine, "the Harness is not the person")
+        precondition(groups[2].entries[0].stage == "custom", "an unknown stage keeps its name")
+        let mine = ProcessTimeline.groups(events, stageTitles: titles, onlyMine: true, timeZone: sp, locale: Locale(identifier: "pt_BR"))
+        precondition(mine.flatMap(\.entries).map(\.title) == ["Aprovou Análise de requisitos", "Respondeu às perguntas", "Entrada sem data"],
+                     "only my decisions: receipts and answers by the person")
+        let many = (0..<500).map { Event(at: "2026-12-17T10:00:00Z", actor: "agent", kind: "agent", stage: nil, unit: nil,
+                                         title: "Evento \($0)", source: "audit") }
+        precondition(ProcessTimeline.groups(many, stageTitles: [:], onlyMine: false, timeZone: sp, locale: Locale(identifier: "pt_BR"))
+                     .flatMap(\.entries).count == 500, "500 events stay")
+        precondition(ProcessTimeline.truncationNotice(["timeline"]) != nil && ProcessTimeline.truncationNotice(["units"]) == nil, "cut notice")
+        let stages = [ProcessStage(id: "requirements-analysis", phase: "inception", title: "Análise de requisitos", scope: "project",
+                                   status: "done", decision: nil, reason: nil, approval: "missing", source: nil)]
+        precondition(ProcessTimeline.missingApprovals(ProcessRail.phases(stages, stopOpen: false, turnRunning: false))
+                     == ["Análise de requisitos"], "missing approval listed")
     }
 
     private static func verifyPresentation() {

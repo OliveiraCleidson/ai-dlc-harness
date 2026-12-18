@@ -1150,6 +1150,19 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
         _ = try wait("projeto encerrado restaurado ao reabrir o app") { locate("Abrir resumo da entrega") }
+        try press("Linha do tempo", didAct: { locate("process-timeline") != nil })
+        _ = try wait("encerramento e aprovação na linha do tempo") {
+            locate("process-timeline-event-exit") != nil && locate("process-timeline-event-approve") != nil ? true : nil
+        }
+        let agentEvents = locate("process-timeline-event-agent") != nil
+        try press("process-timeline-mine", didAct: { locate("process-timeline-event-agent") == nil })
+        _ = try wait("só as decisões da pessoa") {
+            locate("process-timeline-event-agent") == nil && locate("process-timeline-event-exit") != nil ? true : nil
+        }
+        try press("process-timeline-mine")
+        if agentEvents { _ = try wait("eventos do agente de volta") { locate("process-timeline-event-agent") } }
+        try press("Mapa", didAct: { locate("process-map") != nil })
+        print("Linha do tempo: encerramento e aprovação com origem, filtro das minhas decisões \(agentEvents ? "e eventos do agente" : "sem eventos do agente").")
         guard !FileManager.default.fileExists(atPath: constructionProbe.path) else {
             throw RegressionFailure(message: "O projeto encerrado iniciou Construction ao reabrir.")
         }

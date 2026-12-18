@@ -36,6 +36,7 @@
 		A1D1C0000000000000000048 /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
 		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
 		0F10154EA463F7C9A06E1B2B /* PreparationOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A434AD59E69F05E24D97C286 /* PreparationOutline.swift */; };
+		F4EEC1C2CEB6DE1D87972109 /* ProcessTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */; };
 		41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6444C208DF871D0DBCA51E6B /* ProcessMap.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
@@ -139,6 +140,7 @@
 		A1D1C0000000000000000049 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
 		A434AD59E69F05E24D97C286 /* PreparationOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationOutline.swift; sourceTree = "<group>"; };
+		66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTimeline.swift; sourceTree = "<group>"; };
 		6444C208DF871D0DBCA51E6B /* ProcessMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMap.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
@@ -306,6 +308,7 @@
 			isa = PBXGroup;
 			children = (
 				A434AD59E69F05E24D97C286 /* PreparationOutline.swift */,
+				66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */,
 				6444C208DF871D0DBCA51E6B /* ProcessMap.swift */,
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
@@ -508,6 +511,7 @@
 				A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */,
 				A1D1C0000000000000000048 /* AppTypography.swift in Sources */,
 				0F10154EA463F7C9A06E1B2B /* PreparationOutline.swift in Sources */,
+				F4EEC1C2CEB6DE1D87972109 /* ProcessTimeline.swift in Sources */,
 				41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,
