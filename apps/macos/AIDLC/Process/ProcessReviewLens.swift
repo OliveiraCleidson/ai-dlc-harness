@@ -3,11 +3,12 @@ import Foundation
 /// A way to look at the documents of a stop. Documento is always available;
 /// the other lenses apply only to some stops and need readable data.
 enum ProcessReviewLens: String, Sendable, Equatable, CaseIterable {
-    case route, diagrams, prototype, codePlan = "code-plan", document
+    case route, dependencies, diagrams, prototype, codePlan = "code-plan", document
 
     var title: String {
         switch self {
         case .route: "Rota"
+        case .dependencies: "Dependências"
         case .diagrams: "Diagramas"
         case .prototype: "Protótipo"
         case .codePlan: "Plano de código"
@@ -49,6 +50,7 @@ struct ProcessRouteRow: Sendable, Equatable, Identifiable {
 enum ProcessReviewLenses {
     static let executionPlanPath = "aidlc-docs/inception/plans/execution-plan.md"
     static let routeKind = "plan"
+    static let unitsKind = "units"
     static let codePlanKind = "construction-plan"
 
     /// The lenses that apply to the stop, in the order the best one is chosen.
@@ -57,6 +59,9 @@ enum ProcessReviewLenses {
         var options: [ProcessReviewLensOption] = []
         if input.kind == routeKind {
             options.append(option(.route, input, reason: routeReason(input)))
+        }
+        if input.kind == unitsKind {
+            options.append(option(.dependencies, input, reason: dependenciesReason(input)))
         }
         for lens in [ProcessReviewLens.diagrams, .prototype] where !documents(lens, in: input.documents).isEmpty {
             options.append(option(lens, input, reason: nil))
@@ -86,7 +91,7 @@ enum ProcessReviewLenses {
         switch lens {
         case .diagrams: documents.filter { isDiagram($0.path) }
         case .prototype: documents.filter { isPrototype($0.path) }
-        case .route, .codePlan: []
+        case .route, .dependencies, .codePlan: []
         case .document:
             documents.filter { !isDiagram($0.path) && !isPrototype($0.path) }.nonEmpty ?? documents
         }
@@ -131,6 +136,12 @@ enum ProcessReviewLenses {
         guard let overview = input.overview else { return input.overviewLoading ? nil : failure(input) }
         if let issue = overview.issues.first(where: { $0.source == executionPlanPath }) { return issue.message }
         return overview.route.isEmpty ? "O plano de execução não lista etapas com EXECUTE ou SKIP." : nil
+    }
+
+    private static func dependenciesReason(_ input: ProcessReviewLensInput) -> String? {
+        guard let overview = input.overview else { return input.overviewLoading ? nil : failure(input) }
+        if case .failure(let unavailable) = ProcessDependencies.graph(overview) { return unavailable.reason }
+        return nil
     }
 
     private static func codePlanReason(_ input: ProcessReviewLensInput) -> String? {

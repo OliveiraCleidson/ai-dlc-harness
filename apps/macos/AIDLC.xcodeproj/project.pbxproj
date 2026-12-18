@@ -39,6 +39,8 @@
 		F4EEC1C2CEB6DE1D87972109 /* ProcessTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */; };
 		743FDCAE759D81D1D49D4D5C /* ProcessReviewLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6E0ED15415277C760356E5 /* ProcessReviewLens.swift */; };
 		8A9BD36137BA438FA3CA93BE /* ReviewLenses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803057477A23C507A8F94542 /* ReviewLenses.swift */; };
+		70C507BBB9AFACF875C35B39 /* ProcessDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */; };
+		8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */; };
 		41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6444C208DF871D0DBCA51E6B /* ProcessMap.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
@@ -145,6 +147,8 @@
 		66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTimeline.swift; sourceTree = "<group>"; };
 		FE6E0ED15415277C760356E5 /* ProcessReviewLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessReviewLens.swift; sourceTree = "<group>"; };
 		803057477A23C507A8F94542 /* ReviewLenses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewLenses.swift; sourceTree = "<group>"; };
+		ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessDependencies.swift; sourceTree = "<group>"; };
+		CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyGraph.swift; sourceTree = "<group>"; };
 		6444C208DF871D0DBCA51E6B /* ProcessMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMap.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
@@ -315,6 +319,8 @@
 				66B5921EEE5EF40C01FD336C /* ProcessTimeline.swift */,
 				FE6E0ED15415277C760356E5 /* ProcessReviewLens.swift */,
 				803057477A23C507A8F94542 /* ReviewLenses.swift */,
+				ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */,
+				CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */,
 				6444C208DF871D0DBCA51E6B /* ProcessMap.swift */,
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
@@ -520,6 +526,8 @@
 				F4EEC1C2CEB6DE1D87972109 /* ProcessTimeline.swift in Sources */,
 				743FDCAE759D81D1D49D4D5C /* ProcessReviewLens.swift in Sources */,
 				8A9BD36137BA438FA3CA93BE /* ReviewLenses.swift in Sources */,
+				70C507BBB9AFACF875C35B39 /* ProcessDependencies.swift in Sources */,
+				8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */,
 				41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,

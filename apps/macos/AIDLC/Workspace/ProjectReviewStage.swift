@@ -155,6 +155,8 @@ struct ProjectReviewStage<Conference: View>: View {
         case .route:
             let titles = Dictionary((item.stages ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
             ReviewRouteLens(rows: input.overview.map { ProcessReviewLenses.route($0, stageTitles: titles) })
+        case .dependencies:
+            DependencyGraphView(graph: input.overview.flatMap { try? ProcessDependencies.graph($0).get() })
         case .codePlan:
             ReviewCodePlanLens(plan: ProcessReviewLenses.codePlan(input))
         default:

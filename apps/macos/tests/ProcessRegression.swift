@@ -13,11 +13,12 @@ struct ProcessRegression {
         verifyOrient()
         verifyTimeline()
         verifyLenses()
+        verifyDependencies()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, dependencies, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -472,6 +473,78 @@ struct ProcessRegression {
         seen.documents = docs(design.documents.map(\.path), viewed: ["aidlc-docs/inception/application-design/flow.excalidraw"])
         let pending = Dictionary(uniqueKeysWithValues: ProcessReviewLenses.options(seen).map { ($0.lens, $0.pending) })
         precondition(pending == [.diagrams: 1, .prototype: 1, .document: 1], "each lens counts its documents not yet presented")
+    }
+
+    private static func units(_ units: [(String, [String])], stories: [ProcessOverview.Story] = [],
+                              issues: [ProcessOverview.Issue] = [], truncated: [String] = []) -> ProcessOverview {
+        ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [],
+                        units: units.map { .init(id: $0.0, name: "Unidade \($0.0)", dependsOn: $0.1, column: "queued",
+                                                 interrupted: nil, approvalMissing: nil, stages: []) },
+                        stories: stories, codePlan: nil, timeline: [], issues: issues, truncated: truncated)
+    }
+
+    private static func verifyDependencies() {
+        func graph(_ overview: ProcessOverview) -> ProcessDependencyGraph? { try? ProcessDependencies.graph(overview).get() }
+        func reason(_ overview: ProcessOverview) -> String? {
+            if case .failure(let unavailable) = ProcessDependencies.graph(overview) { return unavailable.reason }
+            return nil
+        }
+        // catálogo → pagamentos → avisos, catálogo → painel, and an isolated unit.
+        let shop = units([("u4", ["u1"]), ("u1", []), ("u2", ["u1"]), ("u3", ["u2"]), ("u5", [])],
+                         stories: [.init(id: "US-01", title: "Pagar com Pix", unit: "u2", done: false),
+                                   .init(id: "US-02", title: "Pagar com cartão", unit: "u2", done: false),
+                                   .init(id: "US-03", title: "Sem unidade", unit: nil, done: false)])
+        guard let layered = graph(shop) else { preconditionFailure("a valid graph draws") }
+        precondition(layered.layers.map { $0.map(\.id) } == [["u1", "u5"], ["u4", "u2"], ["u3"]],
+                     "layers follow dependencies and keep the document order inside a layer")
+        precondition(layered.nodes.map(\.number) == [1, 2, 3, 4, 5] && layered.node("u4")?.title == "1. Unidade u4", "numbers follow the document")
+        precondition(layered.node("u1")?.unlocks == ["u4", "u2"] && layered.node("u2")?.stories == ["Pagar com Pix", "Pagar com cartão"] &&
+                     layered.node("u2")?.storyCount == "2 histórias" && layered.node("u5")?.storyCount == "Sem histórias", "unlocks and stories")
+        precondition(layered.path("u2") == ["u1", "u2", "u3"], "the path of a unit has what it waits for and what it unlocks")
+        precondition(layered.path("u5") == ["u5"] && layered.node("u5")?.layer == 0, "an isolated unit stands alone in the first layer")
+        precondition(layered.path("missing").isEmpty, "an unknown selection has no path")
+        precondition(layered.edges.count == 3 && layered.hasEdges, "edges")
+        precondition(layered.accessibilityLabel(layered.node("u2")!) ==
+                     "3. Unidade u2, camada 2, depende de: Unidade u1, libera: Unidade u3, 2 histórias", "VoiceOver label")
+        precondition(layered.names([]) == "nenhuma" && layered.names(["u3", "u1"]) == "Unidade u1, Unidade u3", "names in document order")
+        precondition(graph(shop) == layered, "the same reading gives the same graph")
+
+        let flat = graph(units([("a", []), ("b", [])]))
+        precondition(flat?.layers.count == 1 && flat?.hasEdges == false, "units without dependencies share one layer")
+
+        // Cycles, unknown units, and unreadable documents never invent an order.
+        precondition(reason(units([("a", ["b"]), ("b", ["a"]), ("c", [])])) == "As dependências formam um ciclo.", "cycle")
+        precondition(reason(units([("a", ["a"])])) == "As dependências formam um ciclo.", "self dependency")
+        precondition(reason(units([("a", ["z"])]))?.contains("z") == true, "unknown unit")
+        let goCycle = ProcessOverview.Issue(source: ProcessDependencies.dependenciesPath, code: "dependency-cycle",
+                                            message: "As dependências formam um ciclo: a → b → a.")
+        precondition(reason(units([("a", []), ("b", [])], issues: [goCycle])) == goCycle.message, "the reader's reason wins")
+        let unreadable = ProcessOverview.Issue(source: ProcessDependencies.unitsPath, code: "unreadable-units", message: "Nenhuma unidade.")
+        precondition(reason(units([], issues: [unreadable])) == "Nenhuma unidade." &&
+                     reason(units([]))?.contains("unit-of-work.md") == true, "no units")
+        precondition(reason(units([("a", [])], truncated: ["units"])) != nil, "a truncated list is not drawn as complete")
+        let other = ProcessOverview.Issue(source: "aidlc-docs/inception/user-stories/stories.md", code: "unreadable-stories", message: "x")
+        precondition(graph(units([("a", [])], issues: [other])) != nil, "an issue in another document does not hide the graph")
+
+        // Thirty units in a chain with branches stay ordered and readable.
+        let many = (1...30).map { index in ("u\(index)", index == 1 ? [] : ["u\(index / 2)"]) }
+        guard let large = graph(units(many)) else { preconditionFailure("thirty units draw") }
+        precondition(large.nodes.count == 30 && large.layers.count == 5 && large.layers.allSatisfy { layer in
+            zip(layer, layer.dropFirst()).allSatisfy { $0.number < $1.number }
+        }, "thirty units in five ordered layers")
+
+        // The lens follows the graph.
+        let lens = ProcessReviewLensInput(kind: "units", document: ProcessDependencies.unitsPath,
+                                          documents: ProcessReview.documents([(ProcessDependencies.unitsPath, "Unidades", nil)],
+                                                                             revision: "r1", viewed: [:]),
+                                          overview: shop)
+        precondition(ProcessReviewLenses.options(lens).map(\.lens) == [.dependencies, .document] &&
+                     ProcessReviewLenses.current(ProcessReviewLenses.options(lens), chosen: nil) == .dependencies, "units open on Dependências")
+        var cyclic = lens
+        cyclic.overview = units([("a", ["b"]), ("b", ["a"])])
+        precondition(ProcessReviewLenses.current(ProcessReviewLenses.options(cyclic), chosen: nil) == .document &&
+                     ProcessReviewLenses.options(cyclic).first?.reason == "As dependências formam um ciclo.",
+                     "a cycle opens Documento with the reason")
     }
 
     private static func verifyOverviewDecoding() {

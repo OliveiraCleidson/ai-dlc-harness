@@ -19,13 +19,13 @@ struct ReviewSurface<Notes: View, Reader: View, Lens: View, Aids: View>: View {
     let openInTab: (String) -> Void
     @ViewBuilder var notes: () -> Notes
     @ViewBuilder var reader: (ProcessReviewDocument) -> Reader
-    /// The Rota and Plano de código lenses, which show no single document.
+    /// The Rota, Dependências, and Plano de código lenses, which show no single document.
     @ViewBuilder var lensView: (ProcessReviewLens) -> Lens
     @ViewBuilder var aids: () -> Aids
 
     private var current: ProcessReviewLens { ProcessReviewLenses.current(lenses, chosen: lens) }
     private var shown: [ProcessReviewDocument] { ProcessReviewLenses.documents(current, in: documents) }
-    private var showsDocuments: Bool { current != .route && current != .codePlan }
+    private var showsDocuments: Bool { ![.route, .dependencies, .codePlan].contains(current) }
 
     private var selected: ProcessReviewDocument? {
         let path = ProcessReview.selection(shown, current: selection)
