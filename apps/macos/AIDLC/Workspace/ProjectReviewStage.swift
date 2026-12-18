@@ -12,6 +12,7 @@ struct ProjectReviewStage<Conference: View>: View {
     @ObservedObject var decision: WorkflowDecision
     @ObservedObject var planReview: ConstructionPlanReviewModel
     @ObservedObject var overview: ProcessOverviewModel
+    @ObservedObject var comments: ReviewCommentsModel
     @ObservedObject var session: ConversationViewModel
     let consultation: ConversationViewModel?
     let documentRevision: Int
@@ -29,7 +30,7 @@ struct ProjectReviewStage<Conference: View>: View {
 
     @State private var selection: String?
     @State private var lens: ProcessReviewLens?
-    @State private var changes = ""
+    @State private var commenting: CommentTarget?
     @State private var sourceDocuments: Set<String> = []
     @State private var consultationRunning = false
     @State private var showingConversation = false
@@ -51,9 +52,9 @@ struct ProjectReviewStage<Conference: View>: View {
             } else {
                 ReviewSurface(title: gate.title, detail: detail, documents: documents,
                               lenses: ProcessReviewLenses.options(lensInput), lens: $lens, selection: $selection,
-                              actions: ProcessModePolicy.decide(situation).actions, changes: $changes,
-                              perform: perform, sendChanges: { await decision.review(session, gate: gate, changes: changes) },
-                              openInTab: openInTab) {
+                              actions: ProcessModePolicy.decide(situation).actions, changes: extra,
+                              perform: perform, sendChanges: sendChanges, openInTab: openInTab,
+                              pendingComments: comments.draft?.comments.count ?? 0) {
                     notes
                 } reader: { document in
                     reader(document)
@@ -69,6 +70,13 @@ struct ProjectReviewStage<Conference: View>: View {
         .onChange(of: gate.revision) { _ in
             selection = nil
             lens = nil
+        }
+        .task(id: commentKey) { if let revision = gate.revision { comments.show(key: commentKey, revision: revision) } }
+        .task(id: comments.needsRebase ? "\(commentKey)|\(gate.revision ?? "")" : "") { await rebaseComments() }
+        .sheet(item: $commenting) { target in
+            ReviewCommentComposer(document: target.path, blocks: target.blocks, error: target.error,
+                                  add: { block, body in comments.add(document: target.path, block: block, body: body) },
+                                  close: { commenting = nil })
         }
         .onReceive(consultation?.statusChanges ?? Empty().eraseToAnyPublisher()) { status in
             consultationRunning = status == .waiting
@@ -137,6 +145,73 @@ struct ProjectReviewStage<Conference: View>: View {
         let name = (path as NSString).lastPathComponent
         if path == WorkspaceDocument.prototypePath { return "Protótipo" }
         return WorkspaceDocument.isDiagram(path) ? "Diagrama · \(name)" : name
+    }
+
+    // MARK: Comments
+
+    private struct CommentTarget: Identifiable {
+        let path: String
+        var blocks: [ReviewBlock]?
+        var error: String?
+        var id: String { path }
+    }
+
+    private var commentKey: String { ReviewComments.key(project: project.id.uuidString, kind: gate.kind, unit: gate.unit) }
+
+    private var extra: Binding<String> {
+        Binding(get: { comments.draft?.extra ?? "" }, set: { comments.setExtra($0) })
+    }
+
+    /// Claims the draft so a request with many comments goes out once, and
+    /// puts it back when the request was not sent.
+    private func sendChanges() async -> Bool {
+        guard let claimed = comments.claim() else { return false }
+        if await decision.review(session, gate: gate, changes: ReviewComments.request(claimed)) { return true }
+        comments.restore(claimed)
+        return false
+    }
+
+    private var commentUnavailable: String? {
+        guard let path = selection else { return "Abra um documento desta revisão para comentar." }
+        return (path as NSString).pathExtension.lowercased() == "md" ? nil : "Só documentos Markdown aceitam comentários por trecho."
+    }
+
+    private func readBlocks(_ path: String) async throws -> [ReviewBlock] {
+        let file = try await AIDLCHelper.projectRequest(ProjectDocuments.File.self, "read", workspace: project.path, [path])
+        return ReviewComments.blocks(String(decoding: file.data, as: UTF8.self))
+    }
+
+    private func startComment() {
+        guard let path = selection, commentUnavailable == nil else { return }
+        commenting = CommentTarget(path: path)
+        Task {
+            do {
+                let blocks = try await readBlocks(path)
+                if commenting?.path == path { commenting?.blocks = blocks }
+            } catch {
+                if commenting?.path == path { commenting?.error = "O documento não pôde ser lido para comentar." }
+            }
+        }
+    }
+
+    /// Finds the comments again in the documents of the new revision. A
+    /// document that cannot be read keeps its comments as they were.
+    private func rebaseComments() async {
+        guard comments.needsRebase, let draft = comments.draft else { return }
+        var blocks: [String: [ReviewBlock]] = [:]
+        for path in Set(draft.comments.map(\.document)) {
+            blocks[path] = try? await readBlocks(path)
+        }
+        guard comments.needsRebase else { return }
+        comments.rebase(blocks)
+    }
+
+    /// In the code plan, the comments feed the review with Codex (ADR 0003).
+    private func forwardToCodex() {
+        guard let claimed = comments.claim() else { return }
+        let request = ReviewComments.request(claimed)
+        let current = planReview.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        planReview.draft = current.isEmpty ? request : current + "\n\n" + request
     }
 
     // MARK: Lenses
@@ -238,6 +313,12 @@ struct ProjectReviewStage<Conference: View>: View {
     }
 
     @ViewBuilder private var aids: some View {
+        if gate.isKnown {
+            Divider()
+            ReviewCommentsPanel(comments: comments.draft?.comments ?? [], error: comments.error, unavailable: commentUnavailable,
+                                forwardTitle: gate.isConstructionPlan ? "Usar no pedido ao Codex" : nil,
+                                comment: startComment, remove: comments.remove, forward: forwardToCodex)
+        }
         conference()
             .padding(.horizontal, 14)
         if let scope = item.planReviewScope {

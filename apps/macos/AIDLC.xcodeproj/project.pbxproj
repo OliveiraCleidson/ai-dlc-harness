@@ -43,6 +43,9 @@
 		8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */; };
 		277554D09476CEE0CA3A6518 /* ProcessBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */; };
 		70BFE61AE74E86C7DDFEF767 /* FollowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA6D0388024DA51535D0364 /* FollowSurface.swift */; };
+		7E638572D13C4AAE10B28354 /* ReviewComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = F74B7ABCD54333D190094519 /* ReviewComments.swift */; };
+		DED647CA1424129E214D371F /* ReviewCommentsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E28D6DD2361DD963C717A9C /* ReviewCommentsModel.swift */; };
+		2FE8E27A0904AF3A2B73AFB8 /* ReviewCommentsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25B68C260FF04E7335AFAF41 /* ReviewCommentsPanel.swift */; };
 		41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6444C208DF871D0DBCA51E6B /* ProcessMap.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
@@ -154,6 +157,9 @@
 		CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyGraph.swift; sourceTree = "<group>"; };
 		D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessBoard.swift; sourceTree = "<group>"; };
 		3FA6D0388024DA51535D0364 /* FollowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowSurface.swift; sourceTree = "<group>"; };
+		F74B7ABCD54333D190094519 /* ReviewComments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewComments.swift; sourceTree = "<group>"; };
+		1E28D6DD2361DD963C717A9C /* ReviewCommentsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewCommentsModel.swift; sourceTree = "<group>"; };
+		25B68C260FF04E7335AFAF41 /* ReviewCommentsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewCommentsPanel.swift; sourceTree = "<group>"; };
 		6444C208DF871D0DBCA51E6B /* ProcessMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMap.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
@@ -329,6 +335,9 @@
 				CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */,
 				D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */,
 				3FA6D0388024DA51535D0364 /* FollowSurface.swift */,
+				F74B7ABCD54333D190094519 /* ReviewComments.swift */,
+				1E28D6DD2361DD963C717A9C /* ReviewCommentsModel.swift */,
+				25B68C260FF04E7335AFAF41 /* ReviewCommentsPanel.swift */,
 				6444C208DF871D0DBCA51E6B /* ProcessMap.swift */,
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
@@ -540,6 +549,9 @@
 				8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */,
 				277554D09476CEE0CA3A6518 /* ProcessBoard.swift in Sources */,
 				70BFE61AE74E86C7DDFEF767 /* FollowSurface.swift in Sources */,
+				7E638572D13C4AAE10B28354 /* ReviewComments.swift in Sources */,
+				DED647CA1424129E214D371F /* ReviewCommentsModel.swift in Sources */,
+				2FE8E27A0904AF3A2B73AFB8 /* ReviewCommentsPanel.swift in Sources */,
 				41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,

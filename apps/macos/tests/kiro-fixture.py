@@ -278,6 +278,8 @@ for line in sys.stdin:
                         stream("Perguntas sobre as unidades preparadas.")
                     elif prompt.startswith("Solicito ajustes"):
                         assert prompt.endswith("Confirme que a exportação funciona sem rede.")
+                        assert prompt.count("Inclua o formato do arquivo.") == 1, prompt
+                        assert 'requirements.md, seção "Requisitos da fixture", trecho "Exportar CSV diário."' in prompt, prompt
                         (state.parent / "audit.md").write_text(f"# Audit Log\n\n**User Response**: {prompt}\n")
                         stage, status = "Requirements Analysis - Formal Review", "Review required"
                         stream("Confirmei a exportação sem rede. Os requisitos permanecem em revisão.")

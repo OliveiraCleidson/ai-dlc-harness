@@ -8,6 +8,8 @@ struct DecisionBar: View {
     @Binding var changes: String
     let perform: (ProcessAction.ID) -> Void
     let sendChanges: () async -> Bool
+    /// Comments that join the request of adjustments.
+    var pendingComments = 0
     @State private var adjusting = false
     @FocusState private var changesFocused: Bool
 
@@ -16,6 +18,7 @@ struct DecisionBar: View {
         actions.dropFirst().filter { !(adjusting && $0.id == .requestAdjustments) }
     }
     private var reason: String? { actions.first { !$0.available && $0.reason != nil }?.reason }
+    private var hasRequest: Bool { pendingComments > 0 || !changes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var adjustment: ProcessAction? { actions.first { $0.id == .requestAdjustments } }
 
     var body: some View {
@@ -31,7 +34,7 @@ struct DecisionBar: View {
                         Task { if await sendChanges() { adjusting = false; changes = "" } }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!adjustment.available || changes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!adjustment.available || !hasRequest)
                     .help(adjustment.reason ?? "")
                 }
             }
@@ -54,12 +57,22 @@ struct DecisionBar: View {
         .onChange(of: actions.map(\.id)) { ids in
             if !ids.contains(.requestAdjustments) { adjusting = false }
         }
+        // Text copied from the consultation opens the field, so it is never sent unseen.
+        .onChange(of: changes) { text in
+            if !text.isEmpty && adjustment != nil && !changesFocused { adjusting = true }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Decisão")
         .accessibilityIdentifier("process-decision-bar")
     }
 
     @ViewBuilder private var reasonLabel: some View {
+        if reason == nil, adjustment != nil, let summary = ReviewComments.summary(pendingComments) {
+            Label(summary, systemImage: "text.bubble")
+                .font(AppTypography.detail)
+                .foregroundStyle(AppTypography.secondaryText)
+                .accessibilityIdentifier("process-decision-comments")
+        }
         if let reason {
             Label(reason, systemImage: "info.circle")
                 .font(AppTypography.detail)

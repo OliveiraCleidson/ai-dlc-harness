@@ -18,6 +18,9 @@ struct WorkspaceInspector<Artifacts: View, Preparation: View, Execution: View>: 
     let onConfigure: () -> Void
     var preparing = false
     var executing = false
+    /// Set while a stop is in Revisar: copies the last consultation answer
+    /// into the request of adjustments, by an explicit action.
+    var useInRequest: ((String) -> Void)?
     @ViewBuilder let artifacts: () -> Artifacts
     @ViewBuilder let preparation: () -> Preparation
     @ViewBuilder let execution: () -> Execution
@@ -44,6 +47,7 @@ struct WorkspaceInspector<Artifacts: View, Preparation: View, Execution: View>: 
                 if let consultation, requested {
                     ConversationWorkspace(readReplies: readReplies, session: consultation, voice: voice,
                                           waitingForAgents: waitingForAgents, showsNewConversation: false, onConfigure: onConfigure)
+                    if let useInRequest { UseInRequest(consultation: consultation, use: useInRequest) }
                 } else if consultation != nil {
                     ConsultationStart(ask: ask)
                 } else {
@@ -65,6 +69,32 @@ struct WorkspaceInspector<Artifacts: View, Preparation: View, Execution: View>: 
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace-inspector")
+    }
+}
+
+/// Copies the last answer of the consultation into the request of adjustments.
+private struct UseInRequest: View {
+    @ObservedObject var consultation: ConversationViewModel
+    let use: (String) -> Void
+    @State private var used: String?
+
+    var body: some View {
+        if let answer = consultation.latestAnswer, !answer.isEmpty, consultation.status != .waiting {
+            HStack {
+                Button(used == answer ? "Usado no pedido de ajustes" : "Usar no pedido de ajustes", systemImage: "arrow.down.doc") {
+                    use(String(answer.prefix(4_000)))
+                    used = answer
+                }
+                .buttonStyle(.link)
+                .disabled(used == answer)
+                .help("Copia a última resposta da consulta para o rascunho do pedido de ajustes.")
+                .accessibilityIdentifier("inspector-use-in-request")
+                Spacer()
+            }
+            .font(AppTypography.detail)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
     }
 }
 

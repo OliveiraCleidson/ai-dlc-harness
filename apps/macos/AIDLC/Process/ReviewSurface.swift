@@ -17,6 +17,7 @@ struct ReviewSurface<Notes: View, Reader: View, Lens: View, Aids: View>: View {
     let perform: (ProcessAction.ID) -> Void
     let sendChanges: () async -> Bool
     let openInTab: (String) -> Void
+    var pendingComments = 0
     @ViewBuilder var notes: () -> Notes
     @ViewBuilder var reader: (ProcessReviewDocument) -> Reader
     /// The Rota, Dependências, and Plano de código lenses, which show no single document.
@@ -66,7 +67,7 @@ struct ReviewSurface<Notes: View, Reader: View, Lens: View, Aids: View>: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             aids()
-            DecisionBar(actions: actions, changes: $changes, perform: perform, sendChanges: sendChanges)
+            DecisionBar(actions: actions, changes: $changes, perform: perform, sendChanges: sendChanges, pendingComments: pendingComments)
         }
         .onAppear(perform: pinSelection)
         .onChange(of: selection) { _ in pinSelection() }

@@ -442,7 +442,8 @@ struct ProjectWorkspace: View {
                                        requested: model.consultationRequested, readReplies: readReplies, voice: voice,
                                        waitingForAgents: waitingForAgents, ask: model.askConsultation,
                                        onConfigure: onConfigure, preparing: preparing(selected),
-                                       executing: follows(selected, item: progress[selected.id])) {
+                                       executing: follows(selected, item: progress[selected.id]),
+                                       useInRequest: reviewing(selected) ? { model.reviewComments.appendExtra($0) } : nil) {
                         ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
                                              revision: model.state.documentRevisions[selected.id, default: 0],
                                              activeDocumentPath: active.documentPath,
@@ -579,6 +580,13 @@ struct ProjectWorkspace: View {
 
     /// Conversar during Preparação: the agent works in the center, so the
     /// side panel shows the documents it prepares.
+    /// A stop other than questions waits in Revisar for this project.
+    private func reviewing(_ project: ChatHistoryStore.Project) -> Bool {
+        guard !legacyEntry, let item = progress[project.id], let gate = item.decision, gate.kind != WorkflowGateCatalog.questions,
+              !gate.isConstructionPlan, item.journey?.issue == nil, !follows(project, item: item) else { return false }
+        return model.reviewComments.key == ReviewComments.key(project: project.id.uuidString, kind: gate.kind, unit: gate.unit)
+    }
+
     /// Acompanhar applies during Construction and Operations without a stop
     /// that waits for the person. A stop sent while the agent works stays here.
     private func follows(_ project: ChatHistoryStore.Project, item: ProjectProgress?) -> Bool {
@@ -956,7 +964,7 @@ struct ProjectWorkspace: View {
         let codex = availability[.codex]
         return ProjectReviewStage(
             project: project, item: item, gate: gate, decision: decision, planReview: decision.planReview, overview: overview,
-            session: session,
+            comments: model.reviewComments, session: session,
             consultation: model.consultationConversation,
             documentRevision: model.state.documentRevisions[project.id, default: 0],
             reviewerReady: codex?.state == .ready && codex?.transport == "app-server",

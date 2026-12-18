@@ -15,11 +15,12 @@ struct ProcessRegression {
         verifyLenses()
         verifyDependencies()
         verifyFollow()
+        verifyComments()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, dependencies, follow board and matrix, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, dependencies, follow board and matrix, anchored comments, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -641,6 +642,108 @@ struct ProcessRegression {
                                    timeline: [], issues: [], truncated: [])
         precondition(ProcessFollow.lenses(loop, loading: false, error: nil).first { $0.lens == .dependencies }?.available == false &&
                      ProcessFollow.lenses(loop, loading: false, error: nil)[0].available, "a cycle hides only Dependências")
+    }
+
+    private final class MemoryDrafts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [String: String] = [:]
+        var store: ReviewCommentsModel.Store {
+            ReviewCommentsModel.Store(load: { key in self.lock.withLock { self.rows[key] } },
+                                      replace: { payload, key, previous in
+                self.lock.withLock {
+                    guard self.rows[key] == previous else { return false }
+                    self.rows[key] = payload
+                    return true
+                }
+            })
+        }
+    }
+
+    @MainActor
+    private static func verifyComments() {
+        let document = """
+        # Requisitos
+
+        Intro do documento
+        em duas linhas.
+
+        ## Pagamento
+
+        - [ ] Aceitar **Pix**
+        1. Cartão de crédito
+
+        | Campo | Regra |
+        | --- | --- |
+        | valor | positivo |
+
+        ```mermaid
+        graph TD; A-->B
+        ```
+        <!-- nota -->
+        """
+        let blocks = ReviewComments.blocks(document)
+        precondition(blocks.map(\.kind) == [.heading, .paragraph, .heading, .item, .item, .row, .row], "kinds: \(blocks.map(\.kind))")
+        precondition(blocks.map(\.text) == ["Requisitos", "Intro do documento em duas linhas.", "Pagamento", "Aceitar Pix",
+                                           "Cartão de crédito", "Campo · Regra", "valor · positivo"], "texts: \(blocks.map(\.text))")
+        precondition(blocks[3].section == "Pagamento" && blocks[1].section == "Requisitos" && blocks[0].section == nil, "sections")
+
+        // Limits.
+        let long = String(repeating: "a", count: 3_000)
+        let clipped = ReviewComments.comment(id: "x", document: "r.md", block: blocks[1], body: long, existing: [])
+        precondition(clipped?.body.count == ReviewComments.bodyLimit && clipped?.excerpt == blocks[1].excerpt, "the body is clipped")
+        precondition(ReviewComments.comment(id: "x", document: "r.md", block: blocks[1], body: "  ", existing: []) == nil, "empty body")
+        let full = (0..<ReviewComments.maxComments).compactMap {
+            ReviewComments.comment(id: "\($0)", document: "r.md", block: blocks[1], body: "c", existing: [])
+        }
+        precondition(ReviewComments.comment(id: "y", document: "r.md", block: blocks[1], body: "c", existing: full) == nil, "at most 30")
+
+        // Kept, moved, and removed excerpts in a new revision.
+        let kept = ReviewComments.comment(id: "k", document: "r.md", block: blocks[1], body: "Explique melhor.", existing: [])!
+        let moved = ReviewComments.comment(id: "m", document: "r.md", block: blocks[3], body: "Inclua o QR.", existing: [])!
+        let removed = ReviewComments.comment(id: "r", document: "r.md", block: blocks[4], body: "Parcelas?", existing: [])!
+        let other = ReviewComments.comment(id: "o", document: "outro.md", block: blocks[4], body: "Outro", existing: [])!
+        let revised = ReviewComments.blocks("# Requisitos\n\nIntro do documento em duas linhas.\n\n## Pagamento\n\nNovo parágrafo.\n\n- Aceitar Pix\n")
+        let rebased = ReviewComments.rebase([kept, moved, removed, other], document: "r.md", blocks: revised)
+        precondition(rebased.map(\.state) == [.kept, .moved, .changed, .kept] && rebased[1].position == 4 && rebased[3] == other,
+                     "kept, moved, changed: \(rebased.map(\.state))")
+
+        // One request with document, section, and excerpt, then the free text.
+        let request = ReviewComments.request(ReviewCommentDraft(revision: "r2", comments: rebased, extra: "  Revise o resto.  "))
+        precondition(request.hasPrefix("Comentários por trecho:\n1. r.md, seção \"Requisitos\", trecho \"Intro do documento em duas linhas.\": Explique melhor.") &&
+                     request.contains("3. r.md, seção \"Pagamento\", trecho \"Cartão de crédito\" (o trecho mudou na revisão atual): Parcelas?") &&
+                     request.hasSuffix("\n\nRevise o resto."), request)
+        precondition(ReviewComments.request(ReviewCommentDraft(revision: "r", extra: "Só texto")) == "Só texto", "free text alone")
+        precondition(ReviewComments.summary(1) == "1 comentário entra no pedido de ajustes." && ReviewComments.summary(0) == nil, "summary")
+
+        // Two windows share the draft; sending claims it once.
+        let drafts = MemoryDrafts()
+        let key = ReviewComments.key(project: "p", kind: "review", unit: nil)
+        let first = ReviewCommentsModel(store: drafts.store)
+        let second = ReviewCommentsModel(store: drafts.store)
+        first.show(key: key, revision: "r1")
+        second.show(key: key, revision: "r1")
+        precondition(first.add(id: "a", document: "r.md", block: blocks[1], body: "Um"), "first window adds")
+        precondition(second.add(id: "b", document: "r.md", block: blocks[3], body: "Dois"), "second window adds")
+        precondition(second.draft?.comments.map(\.id) == ["a", "b"], "the second window keeps the first window's comment")
+        first.setExtra("Texto livre")
+        precondition(first.draft?.comments.map(\.id) == ["a", "b"] && first.draft?.extra == "Texto livre", "the first window merges")
+        guard let claimed = first.claim() else { preconditionFailure("the first claim takes the draft") }
+        precondition(claimed.comments.count == 2 && first.draft?.isEmpty == true, "claimed draft")
+        precondition(second.claim() == nil && second.error != nil && second.draft?.isEmpty == true,
+                     "the other window cannot send the same comments again")
+        first.restore(claimed)
+        let reopened = ReviewCommentsModel(store: drafts.store)
+        reopened.show(key: key, revision: "r1")
+        precondition(reopened.draft == claimed, "a failed send restores the draft, and reopening reads it")
+        reopened.show(key: key, revision: "r2")
+        precondition(reopened.needsRebase, "a new revision waits for a rebase")
+        reopened.rebase(["r.md": revised])
+        precondition(!reopened.needsRebase && reopened.draft?.revision == "r2" && reopened.draft?.comments.map(\.state) == [.kept, .moved],
+                     "the rebase keeps the comments")
+        reopened.appendExtra("Trecho da consulta")
+        precondition(reopened.draft?.extra == "Texto livre\n\nTrecho da consulta", "an excerpt of the consultation joins the free text")
+        reopened.remove("a")
+        precondition(reopened.draft?.comments.map(\.id) == ["b"], "remove")
     }
 
     private static func verifyOverviewDecoding() {

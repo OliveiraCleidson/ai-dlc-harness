@@ -1806,10 +1806,18 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("prévia Markdown de requisitos") { locate("Ver fonte") }
         try press("Fixar prévia")
         try press("workspace-tab-main")
+        try press("review-comment-start", didAct: { locate("review-comment-blocks") != nil })
+        try press("review-comment-block-1")
+        try enter("Inclua o formato do arquivo.", into: "review-comment-body")
+        try press("review-comment-add", didAct: { locate("review-comment-blocks") == nil })
+        _ = try wait("comentário ancorado no rascunho") { locate("1 comentário entra no pedido de ajustes.") }
         try press("Pedir ajustes")
         try enter("Confirme que a exportação funciona sem rede.", into: "workflow-review-changes")
         try press("Enviar pedido de ajustes")
         _ = try wait("pedido de ajuste respondido") { locate("Confirmei a exportação sem rede. Os requisitos permanecem em revisão.") }
+        guard locate("1 comentário entra no pedido de ajustes.") == nil else {
+            throw RegressionFailure(message: "Os comentários enviados continuaram no rascunho.")
+        }
         try press("Aprovar e continuar")
         _ = try wait("próxima etapa") {
             locate("Inception · Workflow Planning · Ready to proceed")

@@ -223,6 +223,8 @@ final class ProjectWorkspaceModel: ObservableObject {
 
     let fileTree = ProjectFileTree()
     let tabs: WorkspaceTabs
+    /// Comments on the visible stop, stored with the other workflow drafts.
+    let reviewComments: ReviewCommentsModel
     let legacyEntry: Bool
     private let session: ConversationViewModel
     private let repository: ChatHistoryStore
@@ -245,6 +247,8 @@ final class ProjectWorkspaceModel: ObservableObject {
         self.session = session
         self.repository = repository
         self.tabs = WorkspaceTabs(history: repository)
+        reviewComments = ReviewCommentsModel(store: .init(load: { try repository.workflowDraft($0) },
+                                                          replace: { try repository.replaceWorkflowDraft($0, key: $1, replacing: $2) }))
         self.preferences = preferences
         self.legacyEntry = legacyEntry
         projectAgent = legacyEntry ? .kiro : preferredAgent
