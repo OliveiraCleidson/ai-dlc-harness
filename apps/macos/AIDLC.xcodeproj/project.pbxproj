@@ -41,6 +41,8 @@
 		8A9BD36137BA438FA3CA93BE /* ReviewLenses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803057477A23C507A8F94542 /* ReviewLenses.swift */; };
 		70C507BBB9AFACF875C35B39 /* ProcessDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */; };
 		8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */; };
+		277554D09476CEE0CA3A6518 /* ProcessBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */; };
+		70BFE61AE74E86C7DDFEF767 /* FollowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA6D0388024DA51535D0364 /* FollowSurface.swift */; };
 		41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6444C208DF871D0DBCA51E6B /* ProcessMap.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
@@ -64,6 +66,7 @@
 		B61D1C000000000000000025 /* JourneyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000015 /* JourneyState.swift */; };
 		C71D1C000000000000000020 /* ProjectCreation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000010 /* ProjectCreation.swift */; };
 		77EF827EAAF9B1B3CEA6DF90 /* ProjectPreparationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */; };
+		76652763CA64F071E4B655F6 /* ProjectFollowStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24EF57C0D0C67104687DE197 /* ProjectFollowStage.swift */; };
 		ED0DBD04CF03F1204C6A197E /* ProjectOrientStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */; };
 		DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */; };
 		1E633C62EC725DA85D0583F2 /* ProjectAnswerStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */; };
@@ -149,6 +152,8 @@
 		803057477A23C507A8F94542 /* ReviewLenses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewLenses.swift; sourceTree = "<group>"; };
 		ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessDependencies.swift; sourceTree = "<group>"; };
 		CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyGraph.swift; sourceTree = "<group>"; };
+		D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessBoard.swift; sourceTree = "<group>"; };
+		3FA6D0388024DA51535D0364 /* FollowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowSurface.swift; sourceTree = "<group>"; };
 		6444C208DF871D0DBCA51E6B /* ProcessMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMap.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
@@ -173,6 +178,7 @@
 		B61D1C000000000000000015 /* JourneyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyState.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000010 /* ProjectCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreation.swift; sourceTree = "<group>"; };
 		3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPreparationPanel.swift; sourceTree = "<group>"; };
+		24EF57C0D0C67104687DE197 /* ProjectFollowStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFollowStage.swift; sourceTree = "<group>"; };
 		3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectOrientStage.swift; sourceTree = "<group>"; };
 		655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectReviewStage.swift; sourceTree = "<group>"; };
 		9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectAnswerStage.swift; sourceTree = "<group>"; };
@@ -321,6 +327,8 @@
 				803057477A23C507A8F94542 /* ReviewLenses.swift */,
 				ECB7D73170959ACB47B93DEF /* ProcessDependencies.swift */,
 				CD5C57F8C744876DF03CC3B1 /* DependencyGraph.swift */,
+				D2D11CDF73B242A0C16BBBF6 /* ProcessBoard.swift */,
+				3FA6D0388024DA51535D0364 /* FollowSurface.swift */,
 				6444C208DF871D0DBCA51E6B /* ProcessMap.swift */,
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
@@ -356,6 +364,7 @@
 				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
 				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
 				3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */,
+				24EF57C0D0C67104687DE197 /* ProjectFollowStage.swift */,
 				3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */,
 				655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */,
 				9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */,
@@ -479,6 +488,7 @@
 				C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */,
 				C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */,
 				77EF827EAAF9B1B3CEA6DF90 /* ProjectPreparationPanel.swift in Sources */,
+				76652763CA64F071E4B655F6 /* ProjectFollowStage.swift in Sources */,
 				ED0DBD04CF03F1204C6A197E /* ProjectOrientStage.swift in Sources */,
 				DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */,
 				1E633C62EC725DA85D0583F2 /* ProjectAnswerStage.swift in Sources */,
@@ -528,6 +538,8 @@
 				8A9BD36137BA438FA3CA93BE /* ReviewLenses.swift in Sources */,
 				70C507BBB9AFACF875C35B39 /* ProcessDependencies.swift in Sources */,
 				8F5DB0D17C9E8F7729579781 /* DependencyGraph.swift in Sources */,
+				277554D09476CEE0CA3A6518 /* ProcessBoard.swift in Sources */,
+				70BFE61AE74E86C7DDFEF767 /* FollowSurface.swift in Sources */,
 				41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,

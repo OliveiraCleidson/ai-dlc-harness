@@ -441,7 +441,8 @@ struct ProjectWorkspace: View {
                                        consultation: model.consultationConversation,
                                        requested: model.consultationRequested, readReplies: readReplies, voice: voice,
                                        waitingForAgents: waitingForAgents, ask: model.askConsultation,
-                                       onConfigure: onConfigure, preparing: preparing(selected)) {
+                                       onConfigure: onConfigure, preparing: preparing(selected),
+                                       executing: follows(selected, item: progress[selected.id])) {
                         ProjectDocumentsPane(project: selected, artifacts: progress[selected.id]?.artifacts ?? [],
                                              revision: model.state.documentRevisions[selected.id, default: 0],
                                              activeDocumentPath: active.documentPath,
@@ -462,6 +463,8 @@ struct ProjectWorkspace: View {
                             if compact { documentsVisible = false }
                         }
                         .id(selected.id)
+                    } execution: {
+                        executionPanel(selected)
                     }
                     .frame(width: compact ? nil : panelWidth)
                 }
@@ -576,6 +579,66 @@ struct ProjectWorkspace: View {
 
     /// Conversar during Preparação: the agent works in the center, so the
     /// side panel shows the documents it prepares.
+    /// Acompanhar applies during Construction and Operations without a stop
+    /// that waits for the person. A stop sent while the agent works stays here.
+    private func follows(_ project: ChatHistoryStore.Project, item: ProjectProgress?) -> Bool {
+        guard !legacyEntry, let item, item.installed, item.journey?.issue == nil, !item.unresolvedConstructionReview,
+              item.boundary?.mode != .closed, item.phase == "construction" || item.phase == "operations",
+              model.state.upgrades[project.id] == nil, item.nextAction != .inspect else { return false }
+        let ownSession = session.target?.project?.project.id == project.id
+        return item.decision == nil || ownSession && session.status == .waiting
+    }
+
+    private func followDecision(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> ProcessModeDecision {
+        var situation = orientSituation(project, item: item)
+        situation.stop = nil
+        situation.constructionSessionNeeded = item.boundary?.mode == .ready
+        situation.operationsComplete = item.boundary?.mode == .construction && item.phaseOutcomes?["operations"] == "complete"
+        return ProcessModePolicy.decide(situation)
+    }
+
+    /// Acompanhar for the visible project.
+    private func followStage(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
+        ProjectFollowStage(project: project, item: item, decision: followDecision(project, item: item), overview: overview,
+                           session: session, tabs: tabs, showExecution: {
+            inspectorTab = .agent
+            documentsVisible = true
+        }, perform: { action in
+            switch action {
+            case .stopTurn: session.cancelTurn()
+            case .resumeConstruction: model.performNextAction(in: session)
+            case .authorizeSession: Task { await model.decideLifecycle(.authorize, project: project) }
+            case .exitWithArtifacts: Task { await model.decideLifecycle(.exit, project: project) }
+            default: break
+            }
+        }) {
+            if let error = errors[project.id] {
+                Label(error, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true)
+            }
+            // The transcript lives in the side panel; with the panel elsewhere, the last answer opens here.
+            LatestAgentAnswer(answer: session.target?.project?.project.id == project.id ? session.latestAnswer : nil,
+                              expanded: !documentsVisible || inspectorTab != .agent)
+        }
+    }
+
+    /// The execution session in the side panel during Acompanhar.
+    @ViewBuilder private func executionPanel(_ project: ChatHistoryStore.Project) -> some View {
+        if session.target?.project?.project.id == project.id {
+            ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
+                                  waitingForAgents: waitingForAgents,
+                                  openArtifact: { tabs.openFile($0, in: .project(project.id)) },
+                                  openDocumentLink: { tabs.openLinkedFile($0, in: .project(project.id)) }, showsNewConversation: false,
+                                  continueInNewConversation: replaceConversationAction(for: session), onConfigure: onConfigure)
+        } else {
+            Text("A sessão de execução abre quando você autoriza ou retoma a Construction.")
+                .font(AppTypography.detail)
+                .foregroundStyle(AppTypography.secondaryText)
+                .multilineTextAlignment(.center)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
     private func preparing(_ project: ChatHistoryStore.Project) -> Bool {
         guard !legacyEntry, let journey = progress[project.id]?.journey else { return false }
         return journey.issue == nil && journey.step == "preparation"
@@ -785,14 +848,8 @@ struct ProjectWorkspace: View {
                     boundaryNote(item)
                     reviewPanel(project, item: item)
                 }
-            } else if coordinator, !legacyEntry, item.boundary?.mode == .ready {
-                VStack(spacing: 0) {
-                    lifecyclePanel(project, item: item, compact: true)
-                    reviewPanel(project, item: item)
-                    ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
-                                          waitingForAgents: waitingForAgents, showsNewConversation: false,
-                                          showsComposer: false, continueInNewConversation: replacement, onConfigure: onConfigure)
-                }
+            } else if coordinator, !legacyEntry, item.boundary?.mode == .ready, follows(project, item: item) {
+                followStage(project, item: item)
             } else if !legacyEntry, !conversation.showingSavedConversation,
                       !conversation.offersNewConversation, !conversation.isRecovering,
                       let status = availability[agent]?.state, status != .ready {
@@ -815,6 +872,8 @@ struct ProjectWorkspace: View {
                     // Between stages, the last answer says where the agent stopped.
                     LatestAgentAnswer(answer: session.latestAnswer, expanded: item.journey?.issue == nil)
                 }
+            } else if coordinator, follows(project, item: item) {
+                followStage(project, item: item)
             } else {
                 VStack(spacing: 0) {
                     if coordinator, !legacyEntry { reviewPanel(project, item: item) }

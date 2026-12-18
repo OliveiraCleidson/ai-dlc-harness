@@ -101,6 +101,10 @@ struct ProcessSituation: Sendable, Equatable {
     var upgradeSupported = true
     /// A publication of the Harness awaits recovery; reading the progress again resumes it.
     var progressPending = false
+    /// Construction is under way but its session is not authorized, as after
+    /// reopening the project.
+    var constructionSessionNeeded = false
+    var operationsComplete = false
 }
 
 struct ProcessAction: Sendable, Equatable, Identifiable {
@@ -247,9 +251,8 @@ enum ProcessModePolicy {
         }
         switch situation.phase {
         case .construction, .operations:
-            let primary = situation.turnRunning ? action(.stopTurn, "Interromper") : action(.resumeConstruction, "Retomar")
             return ProcessModeDecision(mode: .follow, reason: "O agente constrói as unidades aprovadas.",
-                                       side: .execution, actions: [primary])
+                                       side: .execution, actions: followActions(situation, wait))
         case .preparation:
             return ProcessModeDecision(mode: .converse, reason: "A preparação acontece na conversa com o agente.",
                                        side: .consultation, actions: preparationActions(situation))
@@ -305,6 +308,18 @@ enum ProcessModePolicy {
     /// Resuming and inspecting write to the agent, so they need its session.
     private static func sessionWait(_ situation: ProcessSituation) -> String? {
         situation.sessionReady ? nil : "A sessão do agente ainda não está pronta."
+    }
+
+    /// Acompanhar: interrupt a turn, authorize the session first when it is
+    /// missing, and offer closing only once Operations is complete.
+    private static func followActions(_ situation: ProcessSituation, _ wait: String?) -> [ProcessAction] {
+        if situation.turnRunning { return [action(.stopTurn, "Interromper")] }
+        let resume = gated(.resumeConstruction, "Retomar etapa", wait ?? sessionWait(situation))
+        let exit = gated(.exitWithArtifacts, "Encerrar com artefatos", wait)
+        if situation.constructionSessionNeeded {
+            return [gated(.authorizeSession, "Autorizar sessão de Construction", wait), exit]
+        }
+        return situation.operationsComplete ? [exit, resume] : [resume]
     }
 
     private static func gated(_ id: ProcessAction.ID, _ title: String, _ wait: String?) -> ProcessAction {

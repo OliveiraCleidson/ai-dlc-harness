@@ -22,7 +22,7 @@ POLICIES = [CONVERSATIONS / f"{name}.swift" for name in ("ConversationRecovery",
     APP / "Workflow/WorkflowGateCatalog.swift", APP / "Process/ProcessOverview.swift", APP / "Process/ProcessMode.swift",
     APP / "Process/PreparationOutline.swift", APP / "Process/ProcessMap.swift",
     APP / "Process/ProcessTimeline.swift", APP / "Process/ProcessReviewLens.swift",
-    APP / "Process/ProcessDependencies.swift"]
+    APP / "Process/ProcessDependencies.swift", APP / "Process/ProcessBoard.swift"]
 QUESTION = [CONVERSATIONS / "Presentation/ChatQuestionCard.swift", CONVERSATIONS / "ChatQuestions.swift",
             APP / "App/AppTypography.swift", APP / "Workspace/WorkspaceButtonStyle.swift"]
 MARKDOWN = [CONVERSATIONS / "Presentation/ChatMarkdownView.swift", CONVERSATIONS / "Presentation/MermaidDiagram.swift",

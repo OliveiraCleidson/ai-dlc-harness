@@ -14,11 +14,12 @@ struct ProcessRegression {
         verifyTimeline()
         verifyLenses()
         verifyDependencies()
+        verifyFollow()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, dependencies, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, dependencies, follow board and matrix, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -79,6 +80,18 @@ struct ProcessRegression {
         precondition(end.actions.map(\.id) == [.exitWithArtifacts, .authorizeConstruction], "phase end offers both ways, Construction second")
         let closed = ProcessModePolicy.decide(Situation(phase: .construction, closed: true))
         precondition(closed.actions.map(\.id) == [.openHandoff, .reopen], "closure offers reopening")
+        var paused = Situation(phase: .construction)
+        paused.constructionSessionNeeded = true
+        precondition(ProcessModePolicy.decide(paused).actions.map(\.id) == [.authorizeSession, .exitWithArtifacts],
+                     "a paused Construction asks for the session first")
+        var done = Situation(phase: .operations)
+        done.operationsComplete = true
+        precondition(ProcessModePolicy.decide(done).actions.map(\.id) == [.exitWithArtifacts, .resumeConstruction], "finished work offers closing")
+        precondition(ProcessModePolicy.decide(Situation(phase: .construction, sessionReady: false)).actions.first?.reason ==
+                     "A sessão do agente ainda não está pronta.", "resuming needs the session")
+        var running = paused
+        running.turnRunning = true
+        precondition(ProcessModePolicy.decide(running).actions.map(\.id) == [.stopTurn], "a running turn can only be interrupted")
         let stories = ProcessModePolicy.decide(Situation(phase: .inception, stop: approval(stories: true), documentPresented: true))
         precondition(stories.actions.map(\.id) == [.approve, .requestAdjustments, .includeStories], "requirements offer stories")
     }
@@ -545,6 +558,89 @@ struct ProcessRegression {
         precondition(ProcessReviewLenses.current(ProcessReviewLenses.options(cyclic), chosen: nil) == .document &&
                      ProcessReviewLenses.options(cyclic).first?.reason == "As dependências formam um ciclo.",
                      "a cycle opens Documento with the reason")
+    }
+
+    private static func verifyFollow() {
+        typealias Unit = ProcessOverview.Unit
+        func stage(_ id: String, _ status: String, _ approval: String = "pending") -> ProcessOverview.UnitStage {
+            .init(stage: id, status: status, approval: approval, source: nil)
+        }
+        let units: [Unit] = [
+            .init(id: "u1", name: "catálogo", dependsOn: [], column: "code-ready", interrupted: nil, approvalMissing: true,
+                  stages: [stage("functional-design", "done", "recorded"), stage("code-generation", "done", "missing")]),
+            .init(id: "u2", name: "pagamentos", dependsOn: ["u1"], column: "generating", interrupted: nil, approvalMissing: nil,
+                  stages: [stage("functional-design", "done", "recorded"), stage("nfr-design", "skipped", "not-required"),
+                           stage("code-generation", "current")]),
+            .init(id: "u3", name: "avisos", dependsOn: ["u2"], column: "design", interrupted: true, approvalMissing: nil,
+                  stages: [stage("functional-design", "done", "recorded")]),
+            .init(id: "u4", name: "painel", dependsOn: ["u1"], column: "queue", interrupted: nil, approvalMissing: nil, stages: []),
+            .init(id: "u5", name: "relatórios", dependsOn: [], column: "future-column", interrupted: nil, approvalMissing: nil, stages: []),
+        ]
+        let stories: [ProcessOverview.Story] = [
+            .init(id: "US-01", title: "Pagar com Pix", unit: "u2", done: false),
+            .init(id: "US-02", title: "Cadastrar produto", unit: "u1", done: true),
+            .init(id: "US-03", title: "Sem unidade", unit: nil, done: false),
+            .init(id: "US-04", title: "Unidade desconhecida", unit: "u9", done: false),
+        ]
+        let plan = ProcessOverview.CodePlan(unit: "u2", document: "p.md", done: 7, total: 12, sections: [])
+        let overview = ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [], units: units, stories: stories, codePlan: plan,
+                                       timeline: [], issues: [], truncated: [])
+
+        // Stories as cards, grouped by the column of their unit.
+        let board = ProcessFollow.board(overview)
+        precondition(board.lanes.map(\.id) == ["your-turn", "queue", "design", "generating", "code-ready", "future-column"],
+                     "the five columns in order, then a column a newer helper sent")
+        precondition(board.byStories && board.unassignedStories == 2, "stories are cards; unmapped stories are counted")
+        let cards = Dictionary(uniqueKeysWithValues: board.lanes.map { ($0.id, $0.cards.map(\.id)) })
+        precondition(cards["generating"] == ["US-01"] && cards["code-ready"] == ["US-02"] && cards["your-turn"] == [] &&
+                     cards["design"] == [] && cards["queue"] == [], "story cards follow their unit")
+        precondition(board.lanes.first { $0.id == "future-column" }?.title == "future-column", "an unknown column keeps its value")
+        let ready = board.lanes.first { $0.id == "code-ready" }!.cards[0]
+        precondition(ready.notes == ["Sem registro de aprovação"] &&
+                     ready.accessibilityLabel("Código pronto") == "Cadastrar produto, unidade catálogo, Código pronto, Sem registro de aprovação",
+                     "a missing approval is written, not colored")
+
+        // Without a readable story map, units are the cards.
+        let noStories = ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [], units: units, stories: [], codePlan: nil,
+                                        timeline: [], issues: [], truncated: [])
+        let unitBoard = ProcessFollow.board(noStories)
+        precondition(!unitBoard.byStories && unitBoard.lanes.flatMap(\.cards).count == 5, "a project without stories shows units")
+        precondition(unitBoard.lanes.first { $0.id == "design" }?.cards.first?.notes == ["Interrompida"], "an interrupted unit says so")
+        precondition(unitBoard.lanes.first { $0.id == "design" }?.cards.first?.accessibilityLabel("Em design") ==
+                     "avisos, Em design, Interrompida", "a unit card does not repeat its name")
+
+        // The matrix crosses units and unit stages in text.
+        let matrix = ProcessFollow.matrix(overview, stageTitles: ["code-generation": "Código"])
+        precondition(matrix.map(\.id) == ["u1", "u2", "u3", "u4", "u5"] && matrix.allSatisfy { $0.cells.count == 5 }, "every unit and stage")
+        let paying = matrix[1].cells.map(\.situation)
+        precondition(paying == ["Pronta", "Sem registro", "Pulada", "Sem registro", "Em andamento"], "cells: \(paying)")
+        precondition(matrix[0].cells[4].text == "Pronta, sem registro de aprovação" && matrix[0].cells[4].stage == "Código" &&
+                     matrix[0].cells[0].stage == "Design funcional", "approval and stage titles")
+
+        // Header, progress, and lenses.
+        precondition(ProcessFollow.currentUnit(overview)?.id == "u2" && ProcessFollow.title(overview) == "Gerando o código de pagamentos" &&
+                     ProcessFollow.title(nil) == "Construction" && ProcessFollow.title(noStories) == "Gerando o código de pagamentos",
+                     "the title names the current unit")
+        precondition(ProcessFollow.progress(plan) == "7 de 12 passos concluídos", "plan progress")
+        let lenses = ProcessFollow.lenses(overview, loading: false, error: nil)
+        precondition(lenses.map(\.lens) == [.board, .matrix, .dependencies, .codePlan] && lenses.allSatisfy(\.available) &&
+                     ProcessFollow.current(lenses, chosen: nil) == .board, "Quadro first, every lens available")
+        let noPlan = ProcessFollow.lenses(noStories, loading: false, error: nil)
+        precondition(noPlan.first { $0.lens == .codePlan }?.available == false &&
+                     ProcessFollow.current(noPlan, chosen: .codePlan) == .board, "a missing plan falls back to Quadro")
+        let empty = ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [], units: [], stories: [], codePlan: nil, timeline: [],
+                                    issues: [.init(source: ProcessDependencies.unitsPath, code: "unreadable-units", message: "Nenhuma unidade.")],
+                                    truncated: [])
+        precondition(ProcessFollow.lenses(empty, loading: false, error: nil).allSatisfy { !$0.available } &&
+                     ProcessFollow.lenses(empty, loading: false, error: nil)[0].reason == "Nenhuma unidade.", "no units says why")
+        precondition(ProcessFollow.lenses(nil, loading: true, error: nil).allSatisfy(\.available), "the first reading keeps the lenses")
+        precondition(ProcessFollow.lenses(nil, loading: false, error: "tempo")[0].reason?.contains("tempo") == true, "a failed reading says why")
+        var cyclic = units
+        cyclic[0] = .init(id: "u1", name: "catálogo", dependsOn: ["u3"], column: "code-ready", interrupted: nil, approvalMissing: nil, stages: [])
+        let loop = ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [], units: cyclic, stories: [], codePlan: nil,
+                                   timeline: [], issues: [], truncated: [])
+        precondition(ProcessFollow.lenses(loop, loading: false, error: nil).first { $0.lens == .dependencies }?.available == false &&
+                     ProcessFollow.lenses(loop, loading: false, error: nil)[0].available, "a cycle hides only Dependências")
     }
 
     private static func verifyOverviewDecoding() {

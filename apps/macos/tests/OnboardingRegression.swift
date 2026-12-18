@@ -647,6 +647,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard approvedPlans.count == 2, Set(approvedPlans).count == 2 else {
             throw RegressionFailure(message: "O agente não recebeu duas revisões distintas.")
         }
+        _ = try wait("Construction aberta em Acompanhar") { locate("process-follow") }
         try press("Retomar etapa", didAct: { locate("Construction importada retomada.") != nil })
         _ = try wait("Construction em andamento retoma sem revisão pendente") { locate("Construction importada retomada.") }
         print("Importação macOS: branch, retomada, revisão do plano, reação à queda, nova revisão e continuação sem gate.")
@@ -1175,6 +1176,9 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Reabrir fluxo")
         try press("Iniciar Construction")
         _ = try wait("Construction após autorização") { locate("Construction · Build and Test · Ready to proceed") }
+        _ = try wait("Acompanhar sem unidades explica o Quadro") {
+            locate("process-follow") != nil ? locate("process-follow-lens-reason-board") : nil
+        }
         try press("Retomar etapa")
         _ = try wait("agente retoma o estado aprovado") { locate("Construção retomada após a revisão visual.") }
         print("Revisão visual: diagrama e fonte, três telas por links e teclado, ajustes, revisão alterada, aprovação única, queda ACP, auditoria e retomada.")

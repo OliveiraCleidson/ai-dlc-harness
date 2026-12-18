@@ -41,6 +41,7 @@ if "$process"; then
         apps/macos/AIDLC/Process/ProcessOverviewModel.swift apps/macos/AIDLC/Process/PreparationOutline.swift \
         apps/macos/AIDLC/Process/ProcessMap.swift apps/macos/AIDLC/Process/ProcessTimeline.swift \
         apps/macos/AIDLC/Process/ProcessReviewLens.swift apps/macos/AIDLC/Process/ProcessDependencies.swift \
+        apps/macos/AIDLC/Process/ProcessBoard.swift \
         apps/macos/tests/ProcessRegression.swift -o "$test_root/process"
     "$test_root/process"
 fi
