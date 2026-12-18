@@ -53,7 +53,11 @@ struct ChatMarkdownView: View, Equatable {
                     }
                     .id(anchors[index] ?? "block:\(index)")
                 case .code(let code, let language):
-                    codeBlock(code, language: language)
+                    if projectDocument != nil, MermaidBundle.isMermaid(language) {
+                        MermaidDiagramView(source: code, dark: dark)
+                    } else {
+                        codeBlock(code, language: language)
+                    }
                 }
             }
         }
@@ -66,6 +70,10 @@ struct ChatMarkdownView: View, Equatable {
                     .font(AppTypography.label)
                     .foregroundStyle(AppTypography.secondaryText)
                 Spacer()
+                if MermaidBundle.isMermaid(language) {
+                    // In the conversation the diagram is drawn only on request.
+                    MermaidOnDemand(source: code, dark: dark)
+                }
                 Button {
                     copyChatText(code)
                 } label: {
@@ -91,6 +99,29 @@ struct ChatMarkdownView: View, Equatable {
         .overlay {
             RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.10))
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct MermaidOnDemand: View {
+    let source: String
+    let dark: Bool
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Label("Ver diagrama", systemImage: "point.3.connected.trianglepath.dotted").font(AppTypography.detail)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("chat-view-diagram")
+        .sheet(isPresented: $showing) {
+            VStack(alignment: .trailing, spacing: 8) {
+                MermaidDiagramView(source: source, dark: dark, enlarged: true)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                Button("Fechar") { showing = false }.keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+            .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 720)
         }
     }
 }

@@ -3,11 +3,12 @@ set -eu
 
 cd "$(dirname "$0")/../../.."
 if [ "$#" -eq 0 ]; then
-    set -- policies process transcript documents storage conversation presentation-core
+    set -- policies process diagrams transcript documents storage conversation presentation-core
 fi
 
 policies=false
 process=false
+diagrams=false
 conversation=false
 presentation_core=false
 transcript_groups=
@@ -15,6 +16,7 @@ for suite do
     case "$suite" in
         policies) policies=true ;;
         process) process=true ;;
+        diagrams) diagrams=true ;;
         transcript|documents|storage) transcript_groups="$transcript_groups $suite" ;;
         conversation) conversation=true ;;
         presentation-core) presentation_core=true ;;
@@ -40,6 +42,14 @@ if "$process"; then
         apps/macos/AIDLC/Process/ProcessMap.swift \
         apps/macos/tests/ProcessRegression.swift -o "$test_root/process"
     "$test_root/process"
+fi
+
+if "$diagrams"; then
+    swiftc -swift-version 6 apps/macos/AIDLC/Conversations/Presentation/MermaidDiagram.swift \
+        apps/macos/AIDLC/Conversations/Presentation/ChatMarkdownView.swift apps/macos/AIDLC/Conversations/ChatMarkdown.swift \
+        apps/macos/AIDLC/Artifacts/ProjectDocumentLink.swift apps/macos/AIDLC/App/AppTypography.swift \
+        apps/macos/tests/MermaidRegression.swift -o "$test_root/diagrams"
+    "$test_root/diagrams" apps/macos/AIDLC/Resources/Mermaid/mermaid.min.js
 fi
 
 if [ -n "$transcript_groups" ]; then

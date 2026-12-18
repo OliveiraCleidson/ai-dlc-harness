@@ -16,7 +16,7 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parent.parent
 MAC_TESTS = "apps/macos/tests/"
 APP = "apps/macos/AIDLC/"
-SWIFT = ("policies", "process", "transcript", "documents", "storage", "conversation", "presentation-core")
+SWIFT = ("policies", "process", "diagrams", "transcript", "documents", "storage", "conversation", "presentation-core")
 GUI = ("onboarding", "codex-fixture", "workflow-fixture", "agent-context",
        "workspace-shell", "workspace-restore", "import-project", "project-upgrade")
 PRESENTATION_GUI = (
@@ -62,7 +62,7 @@ RULES = (
       APP + "Conversations/ChatQuestions.swift", APP + "Conversations/ChatMarkdown.swift",
       APP + "Artifacts/ProjectDocumentLink.swift", APP + "App/AppTypography.swift",
       APP + "Workspace/WorkspaceButtonStyle.swift", APP + "Conversations/Presentation/ChatQuestionCard.swift",
-      APP + "Conversations/Presentation/ChatMarkdownView.swift",
+      APP + "Conversations/Presentation/ChatMarkdownView.swift", APP + "Conversations/Presentation/MermaidDiagram.swift",
       APP + "Workflow/*", APP + "Artifacts/*", "contracts/architecture/*",
       "apps/macos/AIDLC.xcodeproj/*"), checks("architecture", "swift")),
     ((APP + "Conversations/ConversationViewModel.swift", APP + "Workspace/ProjectWorkspaceModel.swift"),
@@ -113,6 +113,8 @@ RULES = (
     ((APP + "Conversations/Presentation/ChatMarkdownView.swift", APP + "Conversations/Presentation/ChatPresentationRows.swift",
       APP + "App/AppTypography.swift", APP + "Workspace/WorkspaceButtonStyle.swift"),
      checks("presentation-gui", "rendering", "visual") + checks("gui", "workflow-fixture", "workspace-shell")),
+    ((APP + "Conversations/Presentation/MermaidDiagram.swift", APP + "Resources/Mermaid/*", MAC_TESTS + "MermaidRegression.swift"),
+     checks("swift", "diagrams") + checks("presentation-gui", "rendering:markdown") + checks("build", "macos")),
     ((APP + "Conversations/Presentation/ChatQuestionCard.swift",),
      checks("presentation-gui", "rendering:question", "interaction:question", "visual:question") + checks("gui", "codex-fixture")),
     ((APP + "Conversations/ChatComposer.swift",), checks("presentation-gui", "rendering:composer", "interaction:composer")),

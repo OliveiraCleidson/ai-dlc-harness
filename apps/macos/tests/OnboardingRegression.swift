@@ -1795,10 +1795,32 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         guard audit.contains("**User Response**: Solicito ajustes"), audit.contains("**User Response**: Aprovo explicitamente") else {
             throw RegressionFailure(message: "O ajuste ou a aprovação não foi registrado na auditoria.")
         }
+        try """
+            # Diagramas da fixture
+
+            ```mermaid
+            flowchart TD
+                WD["Workspace Detection<br/><b>COMPLETED</b>"] --> RA["Requirements Analysis<br/><b>EXECUTE</b>"]
+            ```
+
+            ```mermaid
+            flowchart TD
+              A --> ((
+            ```
+            """.write(to: project.appendingPathComponent("aidlc-docs/inception/diagramas-da-fixture.md"), atomically: true, encoding: .utf8)
         if locate("Arquivos") == nil { try press("project-documents-toggle") }
         try press("Arquivos")
         try press("project-folder-aidlc-docs")
         try press("project-folder-aidlc-docs/inception")
+        try press("project-document-aidlc-docs/inception/diagramas-da-fixture.md", didAct: { locate("mermaid-diagram") != nil })
+        _ = try wait("diagrama Mermaid desenhado no documento") { locate("mermaid-enlarge") }
+        _ = try wait("diagrama inválido mostrado com a fonte e o motivo") {
+            locate("mermaid-error") != nil && locate("mermaid-source") != nil ? true : nil
+        }
+        try press("mermaid-enlarge", didAct: { locate("Fechar") != nil })
+        _ = try wait("diagrama ampliado") { locate("Fechar") }
+        try press("Fechar", didAct: { locate("Fechar") == nil })
+        print("Mermaid: diagrama desenhado no documento, ampliação e erro de sintaxe com a fonte.")
         try press("project-folder-aidlc-docs/inception/0-relatorios", didAct: { locate("Recolher 0-relatorios") != nil })
         try press("project-document-aidlc-docs/inception/0-relatorios/0-relatorio.html", didAct: { locate("Relatório local da fixture") != nil })
         _ = try wait("HTML local renderizado") { locate("Relatório local da fixture") }

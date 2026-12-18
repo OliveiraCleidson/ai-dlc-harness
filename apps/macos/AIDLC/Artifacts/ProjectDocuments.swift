@@ -522,7 +522,9 @@ struct ProjectDocumentReader: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     Group {
-                        if ["md", "markdown"].contains(ext), document.mode == .preview {
+                        if MermaidBundle.isMermaid(ext), document.mode == .preview {
+                            MermaidDiagramView(source: content, dark: colorScheme == .dark)
+                        } else if ["md", "markdown"].contains(ext), document.mode == .preview {
                             ChatMarkdownView(source: content, dark: colorScheme == .dark, projectLinks: true,
                                              projectDirectory: (document.path as NSString).deletingLastPathComponent,
                                              projectDocument: document.path, hideHTMLComments: true)

@@ -11,6 +11,10 @@
 		A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000002 /* AIDLCApp.swift */; };
 		A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000014 /* PetalaMotion.swift */; };
 		A1D1C0000000000000000012 /* PetalaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000015 /* PetalaView.swift */; };
+		500C00745E31D3AC9DDDF7A1 /* mermaid.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 25C9AFBBC8F88AAF0739E1AC /* mermaid.min.js */; };
+		EFF8E1BB086C69226D2B657B /* mermaid.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 25C9AFBBC8F88AAF0739E1AC /* mermaid.min.js */; };
+		6492E3EA5F8F160525E04191 /* mermaid-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 029A8550978C8F1D256E20C5 /* mermaid-LICENSE.txt */; };
+		CD6C1E26A569EE5F897123F3 /* mermaid-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 029A8550978C8F1D256E20C5 /* mermaid-LICENSE.txt */; };
 		A1D1C0000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000016 /* Assets.xcassets */; };
 		A1D1C0000000000000000018 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000019 /* WelcomeView.swift */; };
 		A1D1C0000000000000000020 /* AgentSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000021 /* AgentSetupView.swift */; };
@@ -69,7 +73,9 @@
 		D81D1C00000000000000000B /* ConversationRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000001 /* ConversationRecovery.swift */; };
 		D81D1C00000000000000000C /* ProjectDocumentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000002 /* ProjectDocumentLink.swift */; };
 		D81D1C00000000000000000D /* ProjectDocumentLinkFilesystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */; };
+		4504D74D2E6001772F5A4943 /* MermaidDiagram.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB48A3F2DF89596F9E7BFCD /* MermaidDiagram.swift */; };
 		E91D1C000000000000000029 /* ChatMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000028 /* ChatMarkdownView.swift */; };
+		B4CF7AC227081240119B11FE /* MermaidDiagram.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB48A3F2DF89596F9E7BFCD /* MermaidDiagram.swift */; };
 		E91D1C00000000000000002A /* ChatMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C000000000000000028 /* ChatMarkdownView.swift */; };
 		E91D1C00000000000000002C /* ChatPresentationRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000002B /* ChatPresentationRows.swift */; };
 		E91D1C00000000000000002D /* ChatPresentationRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D1C00000000000000002B /* ChatPresentationRows.swift */; };
@@ -110,6 +116,8 @@
 		A1D1C0000000000000000003 /* AIDLC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = AIDLC.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1D1C0000000000000000014 /* PetalaMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalaMotion.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000015 /* PetalaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalaView.swift; sourceTree = "<group>"; };
+		25C9AFBBC8F88AAF0739E1AC /* mermaid.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = mermaid.min.js; path = AIDLC/Resources/Mermaid/mermaid.min.js; sourceTree = SOURCE_ROOT; };
+		029A8550978C8F1D256E20C5 /* mermaid-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = mermaid-LICENSE.txt; path = AIDLC/Resources/Mermaid/mermaid-LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		A1D1C0000000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A1D1C0000000000000000019 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000021 /* AgentSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSetupView.swift; sourceTree = "<group>"; };
@@ -168,6 +176,7 @@
 		D81D1C000000000000000001 /* ConversationRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationRecovery.swift; sourceTree = "<group>"; };
 		D81D1C000000000000000002 /* ProjectDocumentLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLink.swift; sourceTree = "<group>"; };
 		D81D1C000000000000000003 /* ProjectDocumentLinkFilesystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentLinkFilesystem.swift; sourceTree = "<group>"; };
+		AAB48A3F2DF89596F9E7BFCD /* MermaidDiagram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/MermaidDiagram.swift; sourceTree = SOURCE_ROOT; };
 		E91D1C000000000000000028 /* ChatMarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatMarkdownView.swift; sourceTree = SOURCE_ROOT; };
 		E91D1C00000000000000002B /* ChatPresentationRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDLC/Conversations/Presentation/ChatPresentationRows.swift; sourceTree = SOURCE_ROOT; };
 		E91D1C00000000000000002E /* PresentationScenarios.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/Presentation/PresentationScenarios.swift; sourceTree = SOURCE_ROOT; };
@@ -222,6 +231,8 @@
 				A1D1C0000000000000000002 /* AIDLCApp.swift */,
 				B61D1C000000000000000014 /* AIDLCHelper.swift */,
 				A1D1C0000000000000000049 /* AppTypography.swift */,
+				25C9AFBBC8F88AAF0739E1AC /* mermaid.min.js */,
+				029A8550978C8F1D256E20C5 /* mermaid-LICENSE.txt */,
 				A1D1C0000000000000000016 /* Assets.xcassets */,
 			);
 			path = App;
@@ -256,6 +267,7 @@
 			isa = PBXGroup;
 			children = (
 				A1D1C0000000000000000039 /* ChatComposer.swift */,
+				AAB48A3F2DF89596F9E7BFCD /* MermaidDiagram.swift */,
 				E91D1C000000000000000028 /* ChatMarkdownView.swift */,
 				E91D1C00000000000000002B /* ChatPresentationRows.swift */,
 				E91D1C0000000000000000B4 /* ChatQuestions.swift */,
@@ -410,7 +422,7 @@
 		E91D1C000000000000000063 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (E91D1C000000000000000061 /* codex-question-v1.json in Resources */,);
+			files = (E91D1C000000000000000061 /* codex-question-v1.json in Resources */, 6492E3EA5F8F160525E04191 /* mermaid-LICENSE.txt in Resources */, 500C00745E31D3AC9DDDF7A1 /* mermaid.min.js in Resources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1D1C0000000000000000017 /* Resources */ = {
@@ -418,6 +430,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1D1C0000000000000000013 /* Assets.xcassets in Resources */,
+				CD6C1E26A569EE5F897123F3 /* mermaid-LICENSE.txt in Resources */,
+				EFF8E1BB086C69226D2B657B /* mermaid.min.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -481,6 +495,7 @@
 				E91D1C0000000000000000B5 /* ChatQuestions.swift in Sources */,
 				E91D1C0000000000000000B8 /* ChatQuestionCard.swift in Sources */,
 				E91D1C0000000000000000BD /* ChatToolAppHost.swift in Sources */,
+				B4CF7AC227081240119B11FE /* MermaidDiagram.swift in Sources */,
 				E91D1C00000000000000002A /* ChatMarkdownView.swift in Sources */,
 				E91D1C00000000000000002D /* ChatPresentationRows.swift in Sources */,
 				A1D1C0000000000000000036 /* ChatConversationView.swift in Sources */,
@@ -522,6 +537,7 @@
 				E91D1C0000000000000000B6 /* ChatQuestions.swift in Sources */,
 				E91D1C0000000000000000B9 /* ChatQuestionCard.swift in Sources */,
 				E91D1C0000000000000000BE /* ChatToolAppHost.swift in Sources */,
+				4504D74D2E6001772F5A4943 /* MermaidDiagram.swift in Sources */,
 				E91D1C000000000000000029 /* ChatMarkdownView.swift in Sources */,
 				E91D1C00000000000000002C /* ChatPresentationRows.swift in Sources */,
 				E91D1C00000000000000002F /* PresentationScenarios.swift in Sources */,
