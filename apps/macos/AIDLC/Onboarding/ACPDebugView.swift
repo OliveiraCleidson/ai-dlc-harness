@@ -74,14 +74,11 @@ struct ConversationWorkspace: View {
     @ObservedObject var voice: ElevenVoiceSettings
     let waitingForAgents: Bool
     var decision: WorkflowDecision?
-    var gate: WorkflowDecision.Gate?
     var openArtifact: ((String) -> Void)?
     var openDocumentLink: ((ProjectDocumentLink.Destination) -> Void)?
     var showsNewConversation = true
     var showsComposer = true
-    var approvalBlocked = false
     var continueInNewConversation: (() -> Void)?
-    var openConsultation: (() -> Void)?
     let onConfigure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -118,7 +115,7 @@ struct ConversationWorkspace: View {
                     }
                     .accessibilityLabel("Nova conversa")
                     .help("Nova conversa")
-                    .disabled(gate != nil || session.status == .waiting)
+                    .disabled(session.status == .waiting)
                 }
                 Spacer()
                 if session.target?.project == nil || showsNewConversation {
@@ -130,7 +127,7 @@ struct ConversationWorkspace: View {
                     }
                     .accessibilityLabel("Histórico de conversas")
                     .help("Histórico de conversas")
-                    .disabled(gate != nil || session.status == .waiting)
+                    .disabled(session.status == .waiting)
                     .popover(isPresented: $showingHistory, arrowEdge: .bottom) { history }
                 }
                 Menu {
@@ -169,10 +166,9 @@ struct ConversationWorkspace: View {
             Rectangle().fill(colors.line).frame(height: 1)
 
             ChatConversationView(session: session, readReplies: readReplies, voice: voice,
-                                 decision: decision, gate: gate, openArtifact: openArtifact,
+                                 decision: decision, openArtifact: openArtifact,
                                  openDocumentLink: openDocumentLink, showsComposer: showsComposer,
-                                 approvalBlocked: approvalBlocked, continueInNewConversation: continueInNewConversation,
-                                 openConsultation: openConsultation)
+                                 continueInNewConversation: continueInNewConversation)
         }
         .alert("Renomear conversa", isPresented: $renaming) {
             TextField("Título da conversa", text: $proposedTitle)

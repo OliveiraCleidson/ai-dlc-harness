@@ -10,13 +10,10 @@ struct ChatConversationView: View {
     let readReplies: Bool
     var voice: ElevenVoiceSettings?
     var decision: WorkflowDecision?
-    var gate: WorkflowDecision.Gate?
     var openArtifact: ((String) -> Void)?
     var openDocumentLink: ((ProjectDocumentLink.Destination) -> Void)?
     var showsComposer = true
-    var approvalBlocked = false
     var continueInNewConversation: (() -> Void)?
-    var openConsultation: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var voiceTurn = VoiceTurn()
@@ -44,23 +41,17 @@ struct ChatConversationView: View {
     private var colors: ChatColors { ChatColors(dark: colorScheme == .dark) }
 
     var body: some View {
-        let centersDecision = showsComposer && gate != nil && session.transcript.messages.isEmpty
         VStack(spacing: 0) {
             if let linkError {
                 Label(linkError, systemImage: "exclamationmark.circle")
                     .font(AppTypography.detail).padding(8).textSelection(.enabled)
             }
-            if centersDecision {
-                Spacer(minLength: 0)
-            } else {
-                transcript.frame(maxHeight: .infinity)
-            }
+            transcript.frame(maxHeight: .infinity)
             if showsComposer {
                 composerSurface
             } else if session.offersNewConversation || session.isRecovering {
                 connectionFeedback.padding(.horizontal, 18).padding(.vertical, 8)
             }
-            if centersDecision { Spacer(minLength: 0) }
         }
         .background(colors.pane)
         .onDisappear {
@@ -126,16 +117,6 @@ struct ChatConversationView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let request = session.permissions.first {
                 permissionCard(request)
-            }
-            if let gate, let decision, let openArtifact {
-                WorkflowDecisionCard(gate: gate, decision: decision, session: session, openArtifact: openArtifact,
-                                     approvalBlocked: approvalBlocked)
-                    .id(gate.kind)
-                HStack {
-                    Text("O envio do fluxo aguarda a revisão atual.").font(AppTypography.detail).foregroundStyle(.secondary)
-                    Spacer()
-                    if let openConsultation { Button("Abrir consulta", action: openConsultation).buttonStyle(.link) }
-                }
             }
             normalComposer
         }
@@ -255,12 +236,12 @@ struct ChatConversationView: View {
                         } label: {
                             Image(systemName: "mic").frame(width: 20, height: 25)
                         }
-                        .disabled(!session.canSend || gate != nil)
+                        .disabled(!session.canSend)
                         .accessibilityLabel("Falar")
                         .help("Falar")
                     }
 
-                    if gate == nil, session.status == .waiting, !session.stopping,
+                    if session.status == .waiting, !session.stopping,
                        session.hasDraftContent || session.canSteerQueueHead {
                         Menu {
                             if session.hasDraftContent { Button("Enfileirar", action: send) }
@@ -333,7 +314,7 @@ struct ChatConversationView: View {
                 Button("Continuar em nova conversa", action: continueInNewConversation)
                     .buttonStyle(.link)
                     .font(AppTypography.detail)
-            } else if session.target?.project == nil, session.offersNewConversation, gate == nil {
+            } else if session.target?.project == nil, session.offersNewConversation {
                 Button("Abrir nova sessão") { session.reconnectWithoutContext() }
                     .buttonStyle(.link)
                     .font(AppTypography.detail)
@@ -381,7 +362,7 @@ struct ChatConversationView: View {
                 }
             }
             if let notice = session.queueNotice { Text(notice).accessibilityIdentifier("chat-queue-state") }
-            if gate == nil, session.canSend, session.queue.first?.state == .waiting {
+            if session.canSend, session.queue.first?.state == .waiting {
                 Button("Enviar a próxima mensagem") { session.sendNextQueued() }
                     .buttonStyle(.link)
             }
@@ -474,7 +455,7 @@ struct ChatConversationView: View {
     }
 
     private var replySuggestions: [(id: UUID, text: String, completion: String?)] {
-        guard showsComposer, gate == nil, session.status == .ready, session.attachment == nil,
+        guard showsComposer, session.status == .ready, session.attachment == nil,
               session.queue.isEmpty, session.permissions.isEmpty, voiceTurn.phase == .idle,
               let target = session.target?.project, !target.observer,
               let turn = session.completedTurn, turn.id != dismissedReply, !turn.cancelled, !turn.failed,
@@ -724,18 +705,18 @@ struct ChatConversationView: View {
     }
 
     private var sendEnabled: Bool {
-        gate == nil && session.canSend && voiceTurn.phase == .idle && session.hasDraftContent
+        session.canSend && voiceTurn.phase == .idle && session.hasDraftContent
     }
 
     private func send() {
-        let canQueue = gate == nil && session.transcript.hasActiveTurn && !session.stopping &&
+        let canQueue = session.transcript.hasActiveTurn && !session.stopping &&
             voiceTurn.phase == .idle
         guard (sendEnabled || canQueue), session.sendDraft() != nil else { return }
         followsLatest = true
     }
 
     private func alternateSend() {
-        guard gate == nil, session.canSteer, voiceTurn.phase == .idle else { return }
+        guard session.canSteer, voiceTurn.phase == .idle else { return }
         if session.hasDraftContent { session.steerDraft() }
         else { session.steerQueueHead() }
     }

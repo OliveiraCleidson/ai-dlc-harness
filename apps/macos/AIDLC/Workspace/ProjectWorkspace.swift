@@ -745,7 +745,7 @@ struct ProjectWorkspace: View {
                 if let selected, let upgrade = model.state.upgrades[selected.id] {
                     upgradePanel(upgrade)
                 } else if let selected, let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !conversation.showingSavedConversation {
-                    lifecyclePanel(selected, item: item)
+                    orientStage(selected, item: item) { boundaryNote(item) }
                 } else if let selected {
                     projectFlow(selected, agent: agent, conversation: conversation)
                 } else {
@@ -916,9 +916,6 @@ struct ProjectWorkspace: View {
                     if destination.path == WorkspaceDocument.prototypePath { tabs.openReport(destination.path, in: scope) }
                     else { tabs.openLinkedFile(destination, in: scope) }
                 },
-                                    openConsultation: coordinator && !legacyEntry ? {
-                    if model.selected?.id == project.id { model.openChat(agent: agent) }
-                } : nil,
                                     confirmPreparation: { revision in
                     Task { await model.confirmPreparation(revision: revision, in: conversation) }
                 },
@@ -933,7 +930,7 @@ struct ProjectWorkspace: View {
         } else if conversation.showingSavedConversation {
             VStack(spacing: 0) {
                 if let item = progress[project.id], item.boundary?.mode == .closed {
-                    lifecyclePanel(project, item: item, compact: true)
+                    closurePanel(project, item: item)
                 }
                 ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                       waitingForAgents: waitingForAgents, showsNewConversation: false,
@@ -978,60 +975,30 @@ struct ProjectWorkspace: View {
         }
     }
 
-    @ViewBuilder private func lifecyclePanel(_ project: ChatHistoryStore.Project, item: ProjectProgress, compact: Bool = false) -> some View {
-        let closed = item.boundary?.mode == .closed
-        let planPending = item.decision?.isConstructionPlan == true
-        let unresolved = item.unresolvedConstructionReview
-        let continuing = item.phase == "construction"
-        let symbol = if closed {
-            "checkmark.seal"
-        } else if planPending || unresolved {
-            "doc.text.magnifyingglass"
-        } else if continuing {
-            "hammer"
-        } else {
-            "flag.checkered"
-        }
+    /// A saved conversation of a closed project keeps the closure actions above it.
+    @ViewBuilder private func closurePanel(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(closed ? "Encerrado com artefatos" : planPending ? "Plano de Construction aguarda revisão" :
-                  unresolved ? "Identifique a revisão de Construction" : continuing ? "Construction em andamento" : "Inception concluída",
-                  systemImage: symbol)
+            Label("Encerrado com artefatos", systemImage: "checkmark.seal")
                 .font(AppTypography.sectionTitle)
                 .accessibilityAddTraits(.isHeader)
-            Text(closed
-                 ? "O resumo da entrega reúne os artefatos revisados e o ponto de retomada do projeto."
-                 : planPending ? (item.gateIssue ?? "Abra o plano desta unidade para revisar. A autorização abre a sessão do agente. A implementação depende da sua aprovação do plano.")
-                 : unresolved ? "Abra o estado para conferir a etapa ou autorize a sessão para pedir orientação ao agente."
-                 : continuing ? "Confira o andamento antes de autorizar a retomada da implementação."
-                 : "Revise os artefatos do projeto e escolha encerrar aqui ou autorizar a implementação.")
+            Text("O resumo da entrega reúne os artefatos revisados e o ponto de retomada do projeto.")
                 .font(AppTypography.body)
                 .foregroundStyle(AppTypography.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let boundary = item.boundary {
-                Text([closed ? boundary.stage : nil, "Revisão \(boundary.revision.prefix(10))"].compactMap { $0 }.joined(separator: " · "))
+                Text([boundary.stage, "Revisão \(boundary.revision.prefix(10))"].compactMap { $0 }.joined(separator: " · "))
                     .font(AppTypography.metadata)
                     .foregroundStyle(.secondary)
             }
-            if !closed, unresolved {
-                constructionStateHelp(project, item: item)
-            } else if !closed, planPending {
-                if let path = item.gateDocument {
-                    Button("Abrir plano da unidade", systemImage: "doc.text") { tabs.openFile(path, in: .project(project.id)) }
-                } else {
-                    Button("Abrir estado do AI-DLC", systemImage: "doc.text") {
-                        tabs.openFile(WorkspaceDocument.workflowStatePath, in: .project(project.id))
-                    }
-                }
-            }
             ViewThatFits(in: .horizontal) {
-                HStack { lifecycleActions(project, closed: closed, item: item) }
-                VStack(alignment: .leading) { lifecycleActions(project, closed: closed, item: item) }
+                HStack { closureActions(project) }
+                VStack(alignment: .leading) { closureActions(project) }
             }
             .disabled(loading.contains(project.id) || session.status == .waiting)
         }
-        .padding(compact ? 12 : 24)
+        .padding(12)
         .frame(maxWidth: 550, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private func constructionStateHelp(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
@@ -1044,21 +1011,12 @@ struct ProjectWorkspace: View {
         .accessibilityIdentifier("construction-review-state")
     }
 
-    @ViewBuilder private func lifecycleActions(_ project: ChatHistoryStore.Project, closed: Bool, item: ProjectProgress) -> some View {
-        if closed {
-            Button("Abrir resumo da entrega", systemImage: "doc.text") {
-                tabs.openFile("aidlc-docs/handoff.md", in: .project(project.id))
-            }
-            .buttonStyle(.borderedProminent)
-            Button("Reabrir fluxo") { Task { await model.decideLifecycle(.reopen, project: project) } }
-        } else {
-            Button("Encerrar com artefatos") { Task { await model.decideLifecycle(.exit, project: project) } }
-                .buttonStyle(.borderedProminent)
-            Button(item.phase == "construction" ? "Autorizar sessão de Construction" : "Iniciar Construction") {
-                Task { await model.decideLifecycle(.authorize, project: project) }
-            }
-            .disabled(item.decision?.isConstructionPlan == true && item.gateRevision == nil)
+    @ViewBuilder private func closureActions(_ project: ChatHistoryStore.Project) -> some View {
+        Button("Abrir resumo da entrega", systemImage: "doc.text") {
+            tabs.openFile("aidlc-docs/handoff.md", in: .project(project.id))
         }
+        .buttonStyle(.borderedProminent)
+        Button("Reabrir fluxo") { Task { await model.decideLifecycle(.reopen, project: project) } }
     }
 
     @ViewBuilder private func reviewPanel(_ project: ChatHistoryStore.Project, item: ProjectProgress) -> some View {
@@ -1173,7 +1131,9 @@ struct ProjectWorkspace: View {
                 }
             }
             if let item = progress[project.id] {
-                if !legacyEntry {
+                // The stage rail shows the phases; the header lists them only
+                // while the rail is missing or hidden behind the side panel.
+                if !legacyEntry, railPhases.isEmpty || (compact && documentsVisible) {
                     Group {
                         if compact {
                             Button("Ver etapas") { phasesVisible.toggle() }
@@ -1361,7 +1321,6 @@ private struct ProjectWorkflowChat: View {
     let onConfigure: () -> Void
     let openArtifact: (String) -> Void
     let openDocumentLink: (ProjectDocumentLink.Destination) -> Void
-    let openConsultation: (() -> Void)?
     let confirmPreparation: (String) -> Void
     let acceptProgress: (String) -> Void
     let start: () -> Void
@@ -1413,10 +1372,8 @@ private struct ProjectWorkflowChat: View {
             }
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,
-                                  gate: nil,
                                   openArtifact: openArtifact, openDocumentLink: openDocumentLink,
                                   showsNewConversation: legacy, continueInNewConversation: continueInNewConversation,
-                                  openConsultation: openConsultation,
                                   onConfigure: onConfigure)
                 .id(conversation.target)
             if let converse {
