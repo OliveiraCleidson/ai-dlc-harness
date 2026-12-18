@@ -7,6 +7,7 @@ struct WorkflowSessionBar: View {
     @ObservedObject var session: ConversationViewModel
     @Binding var showingConversation: Bool
     let continueInNewConversation: (() -> Void)?
+    var returnTitle = "Voltar à decisão"
 
     var body: some View {
         HStack(spacing: 8) {
@@ -24,7 +25,7 @@ struct WorkflowSessionBar: View {
                     }
                 }
             }
-            Button(showingConversation ? "Voltar à decisão"
+            Button(showingConversation ? returnTitle
                    : session.target?.project?.construction == true ? "Ver conversa de execução" : "Ver conversa do AI-DLC") {
                 showingConversation.toggle()
             }

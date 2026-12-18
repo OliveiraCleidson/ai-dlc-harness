@@ -10,11 +10,12 @@ struct ProcessRegression {
         verifyAnswerBar()
         verifyReviewDocuments()
         verifyPreparation()
+        verifyOrient()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -47,7 +48,9 @@ struct ProcessRegression {
              .review, nil, .consultation, .authorizeSession),
             ("4 missing document", Situation(phase: .construction, stop: approval("nfr-design"), documentReady: false),
              .review, nil, .consultation, .prepareDocument),
-            ("5 inception ready", Situation(phase: .inception, inceptionReady: true), .orient, .phaseEnd, .consultation, .authorizeConstruction),
+            ("5 inception ready", Situation(phase: .inception, inceptionReady: true), .orient, .phaseEnd, .consultation, .exitWithArtifacts),
+            ("1 pending publication", Situation(phase: .inception, stop: approval(), progressPending: true), .orient, .recovery,
+             .consultation, .refreshProgress),
             ("6 construction running", Situation(phase: .construction, turnRunning: true), .follow, nil, .execution, .stopTurn),
             ("6 construction stopped", Situation(phase: .construction), .follow, nil, .execution, .resumeConstruction),
             ("6 operations", Situation(phase: .operations), .follow, nil, .execution, .resumeConstruction),
@@ -70,7 +73,7 @@ struct ProcessRegression {
             precondition(decision == ProcessModePolicy.decide(situation), "\(name): the same situation gives the same mode")
         }
         let end = ProcessModePolicy.decide(Situation(phase: .inception, inceptionReady: true))
-        precondition(end.actions.map(\.id) == [.authorizeConstruction, .exitWithArtifacts], "phase end offers both ways")
+        precondition(end.actions.map(\.id) == [.exitWithArtifacts, .authorizeConstruction], "phase end offers both ways, Construction second")
         let closed = ProcessModePolicy.decide(Situation(phase: .construction, closed: true))
         precondition(closed.actions.map(\.id) == [.openHandoff, .reopen], "closure offers reopening")
         let stories = ProcessModePolicy.decide(Situation(phase: .inception, stop: approval(stories: true), documentPresented: true))
@@ -266,6 +269,60 @@ struct ProcessRegression {
         ## Métricas
         """)!
         precondition(one.summary == "Falta 1 de 6 seções.", "singular summary")
+    }
+
+    private static func verifyOrient() {
+        let running = ProcessModePolicy.decide(Situation(phase: .inception, inceptionReady: true, turnRunning: true))
+        precondition(running.actions.allSatisfy { !$0.available && $0.reason == "O agente está respondendo. Aguarde o fim do turno." },
+                     "lifecycle waits for the agent")
+        let busy = ProcessModePolicy.decide(Situation(phase: .inception, closed: true, sending: true))
+        precondition(busy.actions.first { $0.id == .openHandoff }?.available == true &&
+                     busy.actions.first { $0.id == .reopen }?.reason == "Atualizando o andamento do projeto.",
+                     "the handoff opens while a lifecycle action runs")
+        let future = action(Situation(phase: .inception, upgradePending: true, upgradeSupported: false), .reviewUpgrade)
+        precondition(!future.available && future.reason?.contains("versão mais recente") == true, "a newer format is refused")
+        let offline = action(Situation(phase: .inception, sessionReady: false), .resumeStage)
+        precondition(!offline.available && offline.reason == "A sessão do agente ainda não está pronta.", "resume needs the session")
+        let inspect = action(Situation(phase: .unknown, progressUnreadable: true, sessionReady: false), .inspectProgress)
+        precondition(!inspect.available, "inspecting writes to the agent")
+        let exit = action(Situation(phase: .inception, inceptionReady: true, sessionReady: false), .exitWithArtifacts)
+        precondition(exit.available, "exiting does not need the agent session")
+        precondition(ProcessModePolicy.decide(Situation(phase: .inception, closed: true)).actions.map(\.title)
+                     == ["Abrir resumo da entrega", "Reabrir fluxo"], "closure titles")
+
+        func stage(_ id: String, _ phase: String, _ status: String, reason: String? = nil, approval: String = "none") -> ProcessStage {
+            ProcessStage(id: id, phase: phase, title: id, scope: "project", status: status, decision: nil, reason: reason,
+                         approval: approval, source: "aidlc-docs/aidlc-state.md")
+        }
+        let stages = [stage("workspace-detection", "inception", "done"),
+                      stage("reverse-engineering", "inception", "skipped", reason: "Projeto novo."),
+                      stage("requirements-analysis", "inception", "done", approval: "missing"),
+                      stage("workflow-planning", "inception", "current"),
+                      stage("custom-stage", "inception", "planned"),
+                      stage("code-generation", "construction", "planned")]
+        let stopped = ProcessRail.phases(stages, stopOpen: false, turnRunning: false)
+        precondition(ProcessMap.focus(stopped) == "workflow-planning", "the map opens on the current stage")
+        precondition(ProcessMap.location(stopped) == "Parado em workflow-planning.", "stopped location")
+        precondition(ProcessMap.location(ProcessRail.phases(stages, stopOpen: true, turnRunning: false)) == "Sua vez em workflow-planning.",
+                     "the person's turn")
+        precondition(ProcessMap.location(ProcessRail.phases(stages, stopOpen: false, turnRunning: true))
+                     == "O agente trabalha em workflow-planning.", "the agent working")
+        let between = ProcessRail.phases(stages.filter { $0.status != "current" }, stopOpen: false, turnRunning: false)
+        precondition(ProcessMap.focus(between) == "custom-stage" && ProcessMap.location(between) == "Última etapa pronta: requirements-analysis.",
+                     "between stages the map opens on the next one")
+        precondition(ProcessMap.location([]) == "O andamento ainda não registra etapas." && ProcessMap.focus([]) == nil, "no stages")
+        let finished = ProcessRail.phases([stage("workspace-detection", "inception", "done")], stopOpen: false, turnRunning: false)
+        precondition(ProcessMap.focus(finished) == "workspace-detection", "a finished journey opens on its last stage")
+        precondition(ProcessMap.guide("custom-stage") == nil, "an unknown stage has no guide")
+        for id in ["workspace-detection", "reverse-engineering", "requirements-analysis", "user-stories", "workflow-planning",
+                   "application-design", "units-generation", "functional-design", "nfr-requirements", "nfr-design",
+                   "infrastructure-design", "code-generation", "build-and-test"] {
+            guard let guide = ProcessMap.guide(id) else { preconditionFailure("guide for \(id)") }
+            precondition(!guide.happens.isEmpty && !guide.produces.isEmpty && !guide.decides.isEmpty, "complete guide for \(id)")
+        }
+        let skipped = stopped[0].items[1]
+        precondition(skipped.situation == .skipped && skipped.reason == "Projeto novo." && stopped[0].items[2].approvalMissing,
+                     "skipped reason and missing approval reach the map")
     }
 
     private static func verifyPresentation() {

@@ -92,6 +92,16 @@ struct DecisionBar: View {
         .disabled(!action.available)
         .help(action.reason ?? "")
         .accessibilityHint(action.reason ?? "")
-        .accessibilityIdentifier(action.id == .prepareDocument ? "workflow-prepare-review" : "process-action-\(action.id.rawValue)")
+        .accessibilityIdentifier(Self.identifier(action.id))
+    }
+
+    /// Controls that moved into the bar keep their automation identifiers.
+    private static func identifier(_ id: ProcessAction.ID) -> String {
+        switch id {
+        case .prepareDocument: "workflow-prepare-review"
+        case .reviewUpgrade: "project-upgrade-review"
+        case .acceptProgress: "workflow-accept-progress"
+        default: "process-action-\(id.rawValue)"
+        }
     }
 }

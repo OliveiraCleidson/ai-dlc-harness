@@ -1386,7 +1386,10 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         app = try launch(onboarding: false, excluding: existing.union([previousPID]))
         element = AXUIElementCreateApplication(app.processIdentifier)
         _ = app.activate()
-        _ = try wait("Codex restaurado com a preferência salva") { locate("Conversa pronta") }
+        // Between stages the center is Situar-se; resuming waits for the restored session.
+        _ = try wait("Codex restaurado com a preferência salva") {
+            locate("Retomar etapa").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
+        }
         try press("Retomar etapa")
         _ = try wait("orientação do Codex na etapa existente") { locate("Etapa retomada pelo Codex.") }
         try press("workspace-tab-add", didAct: { locate("Kiro CLI") != nil })
@@ -1830,8 +1833,37 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         _ = try wait("a edição externa não avançou o projeto") {
             locate("O arquivo de andamento diverge do ponto confirmado pelo Harness. Confira as alterações antes de continuar.")
         }
+        try press("workflow-accept-progress", didAct: { locate("confirm-accept-progress") != nil })
+        try press("Agora não", didAct: { locate("confirm-accept-progress") == nil })
         try previousStatus.write(to: statusFile, options: .atomic)
         try press("Atualizar andamento")
+        _ = try wait("andamento confirmado de volta") { locate("Retomar etapa") }
+        // A harmless external edit is accepted through the bar, without creating approvals.
+        func workflowDecisions(_ filter: String = "kind <> 'accept-progress'") throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+            process.arguments = [project.appendingPathComponent(".aidlc-interface/workflow.sqlite3").path, ".timeout 1000",
+                                 "SELECT count(*) FROM decisions WHERE \(filter);"]
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let decisionsBefore = try workflowDecisions()
+        try (String(decoding: previousStatus, as: UTF8.self) + "\n<!-- nota externa -->\n").write(to: statusFile, atomically: true, encoding: .utf8)
+        try press("Atualizar andamento")
+        try press("workflow-accept-progress", didAct: { locate("confirm-accept-progress") != nil })
+        try press("confirm-accept-progress", didAct: { locate("confirm-accept-progress") == nil })
+        _ = try wait("andamento aceito") {
+            locate("O arquivo de andamento diverge do ponto confirmado pelo Harness. Confira as alterações antes de continuar.") == nil
+                ? locate("Retomar etapa") : nil
+        }
+        guard try workflowDecisions() == decisionsBefore, !decisionsBefore.isEmpty,
+              try workflowDecisions("kind = 'accept-progress'") == "1" else {
+            throw RegressionFailure(message: "Aceitar o andamento criou uma aprovação.")
+        }
         try press("Retomar etapa")
         _ = try wait("perguntas de unidades publicadas") { locate("Como organizar a implementação?") }
         let unitsPlan = try String(contentsOf: units, encoding: .utf8)

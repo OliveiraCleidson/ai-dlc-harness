@@ -477,6 +477,86 @@ struct ProjectWorkspace: View {
         }
     }
 
+    /// The values the mode policy reads for Situar-se. A pending stop is
+    /// kept so the policy never orients past it.
+    private func orientSituation(_ project: ChatHistoryStore.Project, item: ProjectProgress?) -> ProcessSituation {
+        var situation = ProcessSituation(phase: item.flatMap { ProcessSituation.Phase(rawValue: $0.phase) } ?? .unknown)
+        if let upgrade = model.state.upgrades[project.id] {
+            situation.upgradePending = true
+            situation.upgradeSupported = upgrade.kind != .future
+        }
+        let ownSession = session.target?.project?.project.id == project.id
+        situation.turnRunning = ownSession && session.status == .waiting
+        situation.sessionReady = ownSession && session.status == .ready
+        situation.sending = loading.contains(project.id)
+        guard let item else { return situation }
+        let issue = item.journey?.issue != nil
+        situation.progressDiverged = issue && item.journey?.reconcileRevision != nil
+        situation.progressPending = issue && item.journey?.reconcileRevision == nil
+        situation.progressUnreadable = item.nextAction == .inspect
+        situation.closed = item.boundary?.mode == .closed
+        situation.inceptionReady = item.boundary?.mode == .ready && item.phase == "inception"
+        if let gate = item.decision {
+            situation.stop = .approval(kind: gate.kind, offersStories: false, needsConstructionSession: false)
+        }
+        return situation
+    }
+
+    /// Situar-se for the visible project. Lifecycle actions go through the
+    /// same model calls, confirmations, and receipts as before.
+    private func orientStage<Notes: View>(_ project: ChatHistoryStore.Project, item: ProjectProgress?,
+                                          @ViewBuilder notes: @escaping () -> Notes) -> some View {
+        let decision = ProcessModePolicy.decide(orientSituation(project, item: item))
+        return ProjectOrientStage(
+            project: project, item: item, decision: decision, phases: railPhases, session: session,
+            conversationAvailable: item?.journey != nil && session.target?.project?.project.id == project.id,
+            tabs: tabs, readReplies: readReplies, voice: voice, waitingForAgents: waitingForAgents, onConfigure: onConfigure,
+            continueInNewConversation: replaceConversationAction(for: session),
+            perform: { performOrient($0, project: project) },
+            acceptProgress: { revision in Task { await model.acceptProgress(revision: revision, project: project) } },
+            notes: notes)
+    }
+
+    private func performOrient(_ id: ProcessAction.ID, project: ChatHistoryStore.Project) {
+        switch id {
+        case .reviewUpgrade: reviewingUpgrade = true
+        case .refreshProgress: Task { await model.refresh(project, repeatIfLoading: true) }
+        case .inspectProgress, .resumeStage: model.performNextAction(in: session)
+        case .openHandoff: tabs.openFile("aidlc-docs/handoff.md", in: .project(project.id))
+        case .reopen: Task { await model.decideLifecycle(.reopen, project: project) }
+        case .exitWithArtifacts: Task { await model.decideLifecycle(.exit, project: project) }
+        case .authorizeConstruction: Task { await model.decideLifecycle(.authorize, project: project) }
+        default: break
+        }
+    }
+
+    @ViewBuilder private func boundaryNote(_ item: ProjectProgress) -> some View {
+        if let boundary = item.boundary {
+            Text([item.boundary?.mode == .closed ? boundary.stage : nil, "Revisão \(boundary.revision.prefix(10))"]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(AppTypography.metadata)
+                .foregroundStyle(.secondary)
+        }
+        if item.boundary?.mode == .closed {
+            Text("O resumo da entrega reúne os artefatos revisados e o ponto de retomada do projeto.")
+                .font(AppTypography.detail)
+                .foregroundStyle(AppTypography.secondaryText)
+        } else {
+            Text("Revise os artefatos do projeto e escolha encerrar aqui ou autorizar a implementação.")
+                .font(AppTypography.detail)
+                .foregroundStyle(AppTypography.secondaryText)
+        }
+    }
+
+    private func upgradeNotes(_ upgrade: ProjectUpgrade) -> some View {
+        Label(upgrade.issue ?? (upgrade.kind == .future ? "Este projeto precisa de uma versão mais recente do aplicativo."
+                                : upgrade.kind == .recovery ? "Há uma atualização pronta para retomar."
+                                : "Confira as alterações antes de continuar o AI-DLC."),
+              systemImage: "arrow.trianglehead.clockwise")
+            .font(AppTypography.detail)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     /// Conversar during Preparação: the agent works in the center, so the
     /// side panel shows the documents it prepares.
     private func preparing(_ project: ChatHistoryStore.Project) -> Bool {
@@ -547,19 +627,12 @@ struct ProjectWorkspace: View {
             switch tab.content {
             case .main:
                 if let selected {
-                    if let upgrade = model.state.upgrades[selected.id] {
+                    if let upgrade = model.state.upgrades[selected.id], !legacyEntry {
+                        orientStage(selected, item: progress[selected.id]) { upgradeNotes(upgrade) }
+                    } else if let upgrade = model.state.upgrades[selected.id] {
                         upgradePanel(upgrade)
                     } else if let item = progress[selected.id], item.boundary?.mode == .closed, !legacyEntry, !session.showingSavedConversation {
-                        if item.journey != nil, session.target?.project?.project.id == selected.id {
-                            VStack(spacing: 0) {
-                                lifecyclePanel(selected, item: item, compact: true)
-                                ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
-                                                      waitingForAgents: waitingForAgents, showsNewConversation: false,
-                                                      showsComposer: false, onConfigure: onConfigure)
-                            }
-                        } else {
-                            lifecyclePanel(selected, item: item)
-                        }
+                        orientStage(selected, item: item) { boundaryNote(item) }
                     } else if let agent = session.target?.project?.project.id == selected.id ? session.agent : model.projectAgent {
                         projectFlow(selected, agent: agent, conversation: session)
                     } else if progress[selected.id]?.installed == true {
@@ -690,6 +763,11 @@ struct ProjectWorkspace: View {
                 } else {
                     reviewStage(project, item: item, gate: gate, decision: decision)
                 }
+            } else if coordinator, !legacyEntry, item.boundary?.mode == .ready, item.phase == "inception" {
+                orientStage(project, item: item) {
+                    boundaryNote(item)
+                    reviewPanel(project, item: item)
+                }
             } else if coordinator, !legacyEntry, item.boundary?.mode == .ready {
                 VStack(spacing: 0) {
                     lifecyclePanel(project, item: item, compact: true)
@@ -710,6 +788,16 @@ struct ProjectWorkspace: View {
                 .multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if conversation.target?.agent != agent || conversation.target?.project?.project.id != project.id {
                 ProgressView("Verificando projeto…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if coordinator, !legacyEntry, ProcessModePolicy.decide(orientSituation(project, item: item)).mode == .orient {
+                orientStage(project, item: item) {
+                    if let issue = item.journey?.issue {
+                        Label(issue, systemImage: "exclamationmark.circle")
+                            .font(AppTypography.detail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Between stages, the last answer says where the agent stopped.
+                    LatestAgentAnswer(answer: session.latestAnswer, expanded: item.journey?.issue == nil)
+                }
             } else {
                 VStack(spacing: 0) {
                     if coordinator, !legacyEntry { reviewPanel(project, item: item) }

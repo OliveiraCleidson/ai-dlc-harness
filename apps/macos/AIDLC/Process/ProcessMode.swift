@@ -97,6 +97,10 @@ struct ProcessSituation: Sendable, Equatable {
     var planReviewPending = false
     var approvalDelivery: ApprovalDelivery?
     var answerDelivery: AnswerDelivery?
+    /// False when the project needs a newer version of the app.
+    var upgradeSupported = true
+    /// A publication of the Harness awaits recovery; reading the progress again resumes it.
+    var progressPending = false
 }
 
 struct ProcessAction: Sendable, Equatable, Identifiable {
@@ -123,6 +127,7 @@ struct ProcessAction: Sendable, Equatable, Identifiable {
         case resumeStage = "resume-stage"
         case confirmDelivery = "confirm-delivery"
         case reloadDocument = "reload-document"
+        case refreshProgress = "refresh-progress"
     }
 
     let id: ID
@@ -200,21 +205,27 @@ enum ProcessReview {
 enum ProcessModePolicy {
     /// Picks the mode from the first row of the policy table that applies.
     static func decide(_ situation: ProcessSituation) -> ProcessModeDecision {
+        let wait = orientWait(situation)
         if situation.upgradePending || situation.resourceIssue {
-            return orient(.recovery, "O projeto precisa de uma atualização antes de continuar.",
-                          [action(.reviewUpgrade, "Revisar atualização")])
+            let review = situation.upgradeSupported ? gated(.reviewUpgrade, "Revisar atualização", wait)
+                : unavailable(.reviewUpgrade, "Revisar atualização", "Abra este projeto com uma versão mais recente do aplicativo.")
+            return orient(.recovery, "O projeto precisa de uma atualização antes de continuar.", [review])
+        }
+        if situation.progressPending {
+            return orient(.recovery, "Uma publicação do AI-DLC aguarda recuperação.",
+                          [gated(.refreshProgress, "Atualizar andamento", wait)])
         }
         if situation.progressDiverged {
             return orient(.recovery, "O andamento do projeto mudou fora do aplicativo.",
-                          [action(.acceptProgress, "Conferir e aceitar o andamento")])
+                          [gated(.acceptProgress, "Conferir e aceitar o andamento", wait)])
         }
         if situation.progressUnreadable {
             return orient(.recovery, "O arquivo de andamento não pôde ser lido.",
-                          [action(.inspectProgress, "Verificar andamento")])
+                          [gated(.inspectProgress, "Verificar andamento", wait ?? sessionWait(situation))])
         }
         if situation.closed {
             return orient(.closure, "O AI-DLC foi encerrado com os artefatos.",
-                          [action(.openHandoff, "Abrir resumo da entrega"), action(.reopen, "Reabrir")])
+                          [action(.openHandoff, "Abrir resumo da entrega"), gated(.reopen, "Reabrir fluxo", wait)])
         }
         if let stop = situation.stop, !situation.decisionSent {
             switch stop {
@@ -229,8 +240,10 @@ enum ProcessModePolicy {
             }
         }
         if situation.inceptionReady {
+            // Construction is never the default: it needs a deliberate click.
             return orient(.phaseEnd, "Inception está concluída. Escolha como seguir.",
-                          [action(.authorizeConstruction, "Iniciar Construction"), action(.exitWithArtifacts, "Encerrar com artefatos")])
+                          [gated(.exitWithArtifacts, "Encerrar com artefatos", wait),
+                           gated(.authorizeConstruction, "Iniciar Construction", wait)])
         }
         switch situation.phase {
         case .construction, .operations:
@@ -244,7 +257,7 @@ enum ProcessModePolicy {
             return ProcessModeDecision(mode: .converse, reason: "O agente trabalha na etapa atual.",
                                        side: .consultation, actions: [action(.stopTurn, "Interromper")])
         case .inception, .unknown:
-            return orient(.resume, "O trabalho está parado entre etapas.", [action(.resumeStage, "Retomar etapa")])
+            return orient(.resume, "O trabalho está parado entre etapas.", [gated(.resumeStage, "Retomar etapa", wait ?? sessionWait(situation))])
         }
     }
 
@@ -280,6 +293,18 @@ enum ProcessModePolicy {
         if situation.consultationRunning { return "A consulta ao agente está respondendo. Aguarde o fim da resposta." }
         if situation.sending { return "Enviando a decisão." }
         return nil
+    }
+
+    /// Lifecycle actions wait for the agent and for the previous action.
+    private static func orientWait(_ situation: ProcessSituation) -> String? {
+        if situation.turnRunning { return "O agente está respondendo. Aguarde o fim do turno." }
+        if situation.sending { return "Atualizando o andamento do projeto." }
+        return nil
+    }
+
+    /// Resuming and inspecting write to the agent, so they need its session.
+    private static func sessionWait(_ situation: ProcessSituation) -> String? {
+        situation.sessionReady ? nil : "A sessão do agente ainda não está pronta."
     }
 
     private static func gated(_ id: ProcessAction.ID, _ title: String, _ wait: String?) -> ProcessAction {

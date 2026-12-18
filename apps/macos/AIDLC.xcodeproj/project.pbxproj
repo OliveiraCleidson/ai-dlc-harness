@@ -32,9 +32,11 @@
 		A1D1C0000000000000000048 /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
 		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
 		0F10154EA463F7C9A06E1B2B /* PreparationOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A434AD59E69F05E24D97C286 /* PreparationOutline.swift */; };
+		41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6444C208DF871D0DBCA51E6B /* ProcessMap.swift */; };
 		199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDB716BF16D3D41785EF215 /* ProcessMode.swift */; };
 		9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */; };
 		6E7391A492B00BC0F57D2474 /* PreparationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096BA3FA9147609833666DD7 /* PreparationPanel.swift */; };
+		CF453E5B15128504187C69A2 /* OrientSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F6AEFA1F1B91FB070C4E18 /* OrientSurface.swift */; };
 		BFDEC91EBAD586CCE31B3428 /* DecisionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */; };
 		71E74B38C66A797A30859F31 /* ReviewSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */; };
 		8CD376902B93AC8DAC06933B /* AnswerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412010794052D7187AA86ACE /* AnswerSurface.swift */; };
@@ -53,6 +55,7 @@
 		B61D1C000000000000000025 /* JourneyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61D1C000000000000000015 /* JourneyState.swift */; };
 		C71D1C000000000000000020 /* ProjectCreation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71D1C000000000000000010 /* ProjectCreation.swift */; };
 		77EF827EAAF9B1B3CEA6DF90 /* ProjectPreparationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */; };
+		ED0DBD04CF03F1204C6A197E /* ProjectOrientStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */; };
 		DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */; };
 		1E633C62EC725DA85D0583F2 /* ProjectAnswerStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */; };
 		8FB85496C49E259FFD0CA73B /* WorkflowStageParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E2FBD1554D9A110400FE1E7 /* WorkflowStageParts.swift */; };
@@ -128,9 +131,11 @@
 		A1D1C0000000000000000049 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
 		A434AD59E69F05E24D97C286 /* PreparationOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationOutline.swift; sourceTree = "<group>"; };
+		6444C208DF871D0DBCA51E6B /* ProcessMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMap.swift; sourceTree = "<group>"; };
 		AEDB716BF16D3D41785EF215 /* ProcessMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMode.swift; sourceTree = "<group>"; };
 		760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOverviewModel.swift; sourceTree = "<group>"; };
 		096BA3FA9147609833666DD7 /* PreparationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationPanel.swift; sourceTree = "<group>"; };
+		03F6AEFA1F1B91FB070C4E18 /* OrientSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrientSurface.swift; sourceTree = "<group>"; };
 		BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionBar.swift; sourceTree = "<group>"; };
 		FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSurface.swift; sourceTree = "<group>"; };
 		412010794052D7187AA86ACE /* AnswerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerSurface.swift; sourceTree = "<group>"; };
@@ -150,6 +155,7 @@
 		B61D1C000000000000000015 /* JourneyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyState.swift; sourceTree = "<group>"; };
 		C71D1C000000000000000010 /* ProjectCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreation.swift; sourceTree = "<group>"; };
 		3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPreparationPanel.swift; sourceTree = "<group>"; };
+		3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectOrientStage.swift; sourceTree = "<group>"; };
 		655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectReviewStage.swift; sourceTree = "<group>"; };
 		9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectAnswerStage.swift; sourceTree = "<group>"; };
 		3E2FBD1554D9A110400FE1E7 /* WorkflowStageParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowStageParts.swift; sourceTree = "<group>"; };
@@ -288,9 +294,11 @@
 			isa = PBXGroup;
 			children = (
 				A434AD59E69F05E24D97C286 /* PreparationOutline.swift */,
+				6444C208DF871D0DBCA51E6B /* ProcessMap.swift */,
 				AEDB716BF16D3D41785EF215 /* ProcessMode.swift */,
 				760CBEE8E99D8FDE66B871C3 /* ProcessOverviewModel.swift */,
 				096BA3FA9147609833666DD7 /* PreparationPanel.swift */,
+				03F6AEFA1F1B91FB070C4E18 /* OrientSurface.swift */,
 				BB58B51F4FD1970E9505BBBD /* DecisionBar.swift */,
 				FB4065D766EBF5A127F646D9 /* ReviewSurface.swift */,
 				412010794052D7187AA86ACE /* AnswerSurface.swift */,
@@ -321,6 +329,7 @@
 				C71D1C000000000000000013 /* WorkspaceDivider.swift */,
 				C71D1C000000000000000014 /* WorkspaceTabBar.swift */,
 				3DAC82307101C7C947FC71C2 /* ProjectPreparationPanel.swift */,
+				3D792C81F5E758197FF9CFA0 /* ProjectOrientStage.swift */,
 				655B5C7B601217EDD62E92A3 /* ProjectReviewStage.swift */,
 				9AE184B5771DA29F22F45A04 /* ProjectAnswerStage.swift */,
 				3E2FBD1554D9A110400FE1E7 /* WorkflowStageParts.swift */,
@@ -441,6 +450,7 @@
 				C71D1C000000000000000023 /* WorkspaceDivider.swift in Sources */,
 				C71D1C000000000000000022 /* WorkspaceBrowser.swift in Sources */,
 				77EF827EAAF9B1B3CEA6DF90 /* ProjectPreparationPanel.swift in Sources */,
+				ED0DBD04CF03F1204C6A197E /* ProjectOrientStage.swift in Sources */,
 				DACF95840EB29231C10DE23A /* ProjectReviewStage.swift in Sources */,
 				1E633C62EC725DA85D0583F2 /* ProjectAnswerStage.swift in Sources */,
 				8FB85496C49E259FFD0CA73B /* WorkflowStageParts.swift in Sources */,
@@ -483,9 +493,11 @@
 				A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */,
 				A1D1C0000000000000000048 /* AppTypography.swift in Sources */,
 				0F10154EA463F7C9A06E1B2B /* PreparationOutline.swift in Sources */,
+				41F606FE6A40CA80F0B60C1C /* ProcessMap.swift in Sources */,
 				199B1C8B45354F8FD6D31D7A /* ProcessMode.swift in Sources */,
 				9C206997F39C4772BBC4725F /* ProcessOverviewModel.swift in Sources */,
 				6E7391A492B00BC0F57D2474 /* PreparationPanel.swift in Sources */,
+				CF453E5B15128504187C69A2 /* OrientSurface.swift in Sources */,
 				BFDEC91EBAD586CCE31B3428 /* DecisionBar.swift in Sources */,
 				71E74B38C66A797A30859F31 /* ReviewSurface.swift in Sources */,
 				8CD376902B93AC8DAC06933B /* AnswerSurface.swift in Sources */,
