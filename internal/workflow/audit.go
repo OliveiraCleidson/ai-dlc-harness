@@ -159,7 +159,8 @@ func auditTime(value string) string {
 // events last. An audit entry that repeats a receipt within a short window is
 // dropped. It returns whether older events were cut at the limit.
 func mergeTimeline(receipts, audit []TimelineEvent) ([]TimelineEvent, bool) {
-	events := slices.Clone(receipts)
+	// Never nil: the overview encodes an empty timeline as an array.
+	events := append([]TimelineEvent{}, receipts...)
 	for _, entry := range audit {
 		if !slices.ContainsFunc(receipts, func(receipt TimelineEvent) bool { return sameDecision(receipt, entry) }) {
 			events = append(events, entry)

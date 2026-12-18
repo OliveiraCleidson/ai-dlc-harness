@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -109,6 +110,31 @@ func TestOverviewWithoutControlDatabase(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".aidlc-interface")); err == nil {
 		t.Fatal("overview created the control folder")
+	}
+}
+
+// Would fail before the fix: a project without timeline events encoded
+// "timeline": null, and the app rejected the whole overview.
+func TestOverviewEncodesEmptyListsAsArrays(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, statePath, "# AI-DLC State Tracking\n\n## Current Status\n- **Lifecycle Phase**: CONSTRUCTION\n- **Current Stage**: Code Generation\n")
+	put(t, root, "aidlc-docs/audit.md", "# Auditoria\n")
+	overview, err := Overview(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(overview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"route", "units", "stories", "timeline", "issues", "truncated"} {
+		if string(fields[name]) == "null" || fields[name] == nil {
+			t.Errorf("%s = %s, want an array", name, fields[name])
+		}
 	}
 }
 
