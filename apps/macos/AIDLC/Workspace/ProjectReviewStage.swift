@@ -31,15 +31,14 @@ struct ProjectReviewStage<Conference: View>: View {
     @State private var sourceDocuments: Set<String> = []
     @State private var consultationRunning = false
     @State private var showingConversation = false
-    @State private var showingAnswer = true
-    @Environment(\.colorScheme) private var colorScheme
 
     private var scope: WorkspaceTabs.Scope { .project(project.id) }
     private var constructionSession: Bool { session.target?.project?.construction == true }
 
     var body: some View {
         VStack(spacing: 0) {
-            sessionControls
+            WorkflowSessionBar(session: session, showingConversation: $showingConversation,
+                               continueInNewConversation: continueInNewConversation)
             if showingConversation {
                 ConversationWorkspace(readReplies: readReplies, session: session, voice: voice,
                                       waitingForAgents: waitingForAgents,
@@ -193,15 +192,7 @@ struct ProjectReviewStage<Conference: View>: View {
         if let error = decision.error {
             Label(error, systemImage: "exclamationmark.circle").textSelection(.enabled)
         }
-        if let answer = session.latestAnswer, !answer.isEmpty {
-            DisclosureGroup("Última resposta do agente", isExpanded: $showingAnswer) {
-                ScrollView {
-                    ChatMarkdownView(source: answer, dark: colorScheme == .dark, hideHTMLComments: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 120)
-            }
-        }
+        LatestAgentAnswer(answer: session.latestAnswer, expanded: true)
     }
 
     private func revealPlan(_ path: String) -> some View {
@@ -223,32 +214,5 @@ struct ProjectReviewStage<Conference: View>: View {
                                        onApplied: refresh)
                 .frame(maxHeight: 300)
         }
-    }
-
-    /// Reconnection and the transcript of the workflow session. Decisions stay
-    /// in the decision bar, so the transcript is shown without a composer.
-    private var sessionControls: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            if !showingConversation {
-                if session.isRecovering || session.status == .opening {
-                    ProgressView(session.activityLabel ?? "Retomando conversa…").controlSize(.small)
-                } else if session.status == .closed {
-                    if session.canReconnect {
-                        Button(session.transcript.resumeID == nil ? "Reconectar" : "Retomar") { session.reconnect() }
-                            .buttonStyle(.link)
-                    }
-                    if session.offersNewConversation, let continueInNewConversation {
-                        Button("Continuar em nova conversa", action: continueInNewConversation).buttonStyle(.link)
-                    }
-                }
-            }
-            Button(showingConversation ? "Voltar à revisão"
-                   : constructionSession ? "Ver conversa de execução" : "Ver conversa do AI-DLC") { showingConversation.toggle() }
-                .buttonStyle(.link)
-                .accessibilityIdentifier("process-review-conversation")
-        }
-        .font(AppTypography.detail)
-        .padding(.horizontal, 10)
     }
 }

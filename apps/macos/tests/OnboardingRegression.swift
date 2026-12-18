@@ -1517,12 +1517,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Revisar e iniciar Inception")
         try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         if codexMode == "workflow-fixture" {
-            _ = try wait("Preparar perguntas após a interrupção") { locate("Sessão interrompida") }
+            _ = try wait("Preparar perguntas após a interrupção") { locate("Pedir ao agente para preparar as perguntas") }
+            try press("Ver conversa do AI-DLC")
+            _ = try wait("interrupção registrada na conversa") { locate("Sessão interrompida") }
             try press("Opções da conversa", didAct: { locate("Copiar diagnóstico") != nil })
             _ = try wait("copiar diagnóstico está disponível após interrupção") {
                 locate("Copiar diagnóstico").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
             }
             pressKey(53)
+            try press("Voltar à decisão")
             try press("Abrir estado do AI-DLC", didAct: { locate(stateTab) != nil })
             _ = try wait("andamento visível antes da publicação do Markdown") { locate("workflow-pending-state") }
             guard locate("Inception · Requirements Analysis · Perguntas a preparar") != nil,
@@ -1554,37 +1557,42 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         }
         let before = try Data(contentsOf: questions)
         if codexMode == "workflow-fixture" {
-            let draft = "Quero esclarecer o formato das exportações."
-            try enter(draft, into: "chat-composer")
-            pressReturn()
-            _ = try wait("revisão mantém o rascunho fora do turno") {
-                guard locate("Pergunta 1 de 2") != nil, let editor = locate("chat-composer"),
-                      attribute(editor, kAXValueAttribute) as? String == draft else { return nil as AXUIElement? }
-                return editor
+            guard locate("chat-composer") == nil else {
+                throw RegressionFailure(message: "O modo Responder ofereceu o compositor do fluxo durante as perguntas.")
             }
-            try press("Abrir consulta", didAct: { locate("Consulta ao projeto") != nil })
-            _ = try wait("consulta em uma aba própria") { locate("Consulta ao projeto") }
-            try press("workspace-tab-main")
-            _ = try wait("rascunho e decisão formal preservados ao retornar") {
-                guard locate("Pergunta 1 de 2") != nil, let editor = locate("chat-composer"),
-                      attribute(editor, kAXValueAttribute) as? String == draft else { return nil as AXUIElement? }
-                return editor
+            pressKey(20, modifiers: [.maskAlternate, .maskCommand])
+            _ = try wait("consulta na lateral ao lado das perguntas") {
+                locate("inspector-consultation-question") != nil ? locate("Pergunta 1 de 2") : nil
             }
+            pressKey(20, modifiers: [.maskAlternate, .maskCommand])
+            _ = try wait("lateral recolhida") { locate("inspector-consultation-question") == nil ? true : nil }
             guard try Data(contentsOf: questions) == before else {
                 throw RegressionFailure(message: "A consulta alterou a revisão pendente.")
             }
-            try enter("", into: "chat-composer")
-            print("Compositor: rascunho durante revisão, Enter retido e consulta em aba própria.")
+            print("Responder: perguntas no centro, sem compositor do fluxo, e consulta na lateral.")
         }
         try press("Próxima")
         try press("workflow-option-X")
+        let otherField = try wait("campo de Outro com foco") { locate("workflow-other") }
+        _ = AXUIElementSetAttributeValue(otherField, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        pressKey(0)
+        _ = try wait("letra digitada no campo de Outro") {
+            locate("workflow-other").flatMap { attribute($0, kAXValueAttribute) as? String == "a" ? $0 : nil }
+        }
+        guard locate("workflow-option-X").flatMap({ attribute($0, kAXSelectedAttribute) as? Bool }) == true else {
+            throw RegressionFailure(message: "Uma letra digitada em Outro escolheu outra alternativa.")
+        }
+        try enter("", into: "workflow-other")
         guard let incomplete = locate("Revisar respostas"),
               attribute(incomplete, kAXEnabledAttribute) as? Bool == false else {
             throw RegressionFailure(message: "O formulário aceitou uma resposta aberta em branco.")
         }
         try press("workflow-remaining")
         _ = try wait("retorna à primeira pergunta pendente") { locate("Pergunta 1 de 2") }
-        try press("workflow-option-A")
+        pressKey(0)
+        _ = try wait("tecla A escolhe a alternativa") {
+            locate("workflow-option-A").flatMap { attribute($0, kAXSelectedAttribute) as? Bool == true ? $0 : nil }
+        }
         _ = try sqlite("""
             UPDATE workflow_drafts SET payload=json_set(payload, '$.answers[' ||
                 (SELECT key FROM json_each(payload, '$.answers') WHERE json_extract(value, '$.id') = '1') ||

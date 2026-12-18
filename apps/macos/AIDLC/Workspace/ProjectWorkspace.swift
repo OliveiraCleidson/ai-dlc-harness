@@ -668,8 +668,12 @@ struct ProjectWorkspace: View {
            profile != .execution || item.journey != nil || (item.vision && item.environment) {
             let coordinator = legacyEntry || conversation === session
             if coordinator, !legacyEntry, profile == .execution, item.journey?.issue == nil, session.status != .waiting,
-               let decision = model.decision, let gate = item.decision, gate.kind != WorkflowGateCatalog.questions {
-                reviewStage(project, item: item, gate: gate, decision: decision)
+               let decision = model.decision, let gate = item.decision {
+                if gate.kind == WorkflowGateCatalog.questions {
+                    answerStage(project, item: item, gate: gate, decision: decision)
+                } else {
+                    reviewStage(project, item: item, gate: gate, decision: decision)
+                }
             } else if coordinator, !legacyEntry, item.boundary?.mode == .ready {
                 VStack(spacing: 0) {
                     lifecyclePanel(project, item: item, compact: true)
@@ -755,6 +759,15 @@ struct ProjectWorkspace: View {
     private func replaceConversationAction(for conversation: ConversationViewModel) -> (() -> Void)? {
         guard model.canStartReplacement else { return nil }
         return { if !model.continueInNewConversation(conversation) { onConfigure() } }
+    }
+
+    /// The Responder mode for a question stop while the workflow session is idle.
+    private func answerStage(_ project: ChatHistoryStore.Project, item: ProjectProgress, gate: WorkflowDecision.Gate,
+                             decision: WorkflowDecision) -> some View {
+        ProjectAnswerStage(project: project, item: item, gate: gate, decision: decision, session: session,
+                           consultation: model.consultationConversation, tabs: tabs, readReplies: readReplies, voice: voice,
+                           waitingForAgents: waitingForAgents, onConfigure: onConfigure,
+                           continueInNewConversation: replaceConversationAction(for: session))
     }
 
     /// The Revisar mode for an approval stop while the workflow session is idle.
@@ -1225,8 +1238,7 @@ private struct ProjectWorkflowChat: View {
             }
             ConversationWorkspace(readReplies: readReplies, session: conversation, voice: voice,
                                   waitingForAgents: waitingForAgents, decision: decision,
-                                  gate: legacy || !coordinator || profile != .execution
-                                      || item.decision?.kind != WorkflowGateCatalog.questions ? nil : item.decision,
+                                  gate: nil,
                                   openArtifact: openArtifact, openDocumentLink: openDocumentLink,
                                   showsNewConversation: legacy, continueInNewConversation: continueInNewConversation,
                                   openConsultation: openConsultation,

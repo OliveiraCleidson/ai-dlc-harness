@@ -7,6 +7,7 @@ struct ProcessRegression {
         verifyPolicyTable()
         verifyRefusedActions()
         verifyDecisionBar()
+        verifyAnswerBar()
         verifyReviewDocuments()
         verifyPresentation()
         verifyOverviewDecoding()
@@ -85,9 +86,9 @@ struct ProcessRegression {
         precondition(!missing.available && missing.reason?.contains("não está disponível") == true, "approval without document")
         let session = action(Situation(phase: .construction, stop: approval("construction-plan", session: true), documentPresented: true), .approve)
         precondition(!session.available && session.reason?.contains("Autorize a sessão") == true, "code plan without session")
-        let unanswered = action(Situation(phase: .inception, stop: .questions(answered: 2, total: 3, reviewing: false)), .submitAnswers)
-        precondition(!unanswered.available && unanswered.reason == "Falta 1 resposta.", "sending with an unanswered question")
-        let several = action(Situation(phase: .inception, stop: .questions(answered: 0, total: 3, reviewing: false)), .submitAnswers)
+        let unanswered = action(Situation(phase: .inception, stop: .questions(answered: 2, total: 3, reviewing: false)), .reviewAnswers)
+        precondition(!unanswered.available && unanswered.reason == "Falta 1 resposta.", "reviewing with an unanswered question")
+        let several = action(Situation(phase: .inception, stop: .questions(answered: 0, total: 3, reviewing: false)), .reviewAnswers)
         precondition(several.reason == "Faltam 3 respostas.", "plural reason")
         let empty = action(Situation(phase: .construction, stop: .questions(answered: 0, total: 0, reviewing: false)), .submitAnswers)
         precondition(!empty.available, "sending a batch without questions")
@@ -149,6 +150,46 @@ struct ProcessRegression {
             precondition(actions.count == 1 && actions[0].id == .approve && !actions[0].available && actions[0].reason != nil,
                          "\(delivery) approval offers no second send")
         }
+    }
+
+    /// Answers move forward in the bar and are sent only from the final review.
+    private static func verifyAnswerBar() {
+        func ids(_ stop: Situation.Stop, _ change: (inout Situation) -> Void = { _ in }) -> [ProcessAction.ID] {
+            var situation = Situation(phase: .inception, stop: stop)
+            change(&situation)
+            return ProcessModePolicy.decide(situation).actions.map(\.id)
+        }
+        precondition(ids(.questions(answered: 1, total: 3, reviewing: false)) == [.nextQuestion, .reviewAnswers], "moving on")
+        precondition(ids(.questions(answered: 1, total: 3, reviewing: false, last: true)) == [.reviewAnswers], "last question with gaps")
+        precondition(ids(.questions(answered: 3, total: 3, reviewing: false)) == [.reviewAnswers, .nextQuestion], "complete batch")
+        precondition(!ids(.questions(answered: 3, total: 3, reviewing: false)).contains(.submitAnswers), "no send before the review")
+        precondition(ids(.questions(answered: 3, total: 3, reviewing: true)) == [.submitAnswers], "final review sends")
+        let fifty = ProcessModePolicy.decide(Situation(phase: .construction, stop: .questions(answered: 49, total: 50, reviewing: false)))
+        precondition(fifty.mode == .answer && fifty.actions.last?.reason == "Falta 1 resposta.", "a batch of 50 questions")
+        let returning = ProcessModePolicy.decide(Situation(phase: .inception,
+                                                           stop: .questions(answered: 3, total: 3, reviewing: false, returning: true)))
+        precondition(returning.actions.map(\.title) == ["Voltar à revisão"], "editing a reviewed answer returns to the review")
+        var busy = Situation(phase: .inception, stop: .questions(answered: 3, total: 3, reviewing: true))
+        busy.consultationRunning = true
+        precondition(ProcessModePolicy.decide(busy).primary?.available == false, "the consultation holds the send")
+        let unreadable = ProcessModePolicy.decide(Situation(phase: .inception, stop: .questions(answered: 0, total: 0, reviewing: false),
+                                                            documentReady: false, documentRecoverable: false))
+        precondition(unreadable.primary?.id == .reloadDocument && unreadable.primary?.title == "Reler perguntas", "reading again")
+        let recoverable = ProcessModePolicy.decide(Situation(phase: .inception, stop: .questions(answered: 0, total: 0, reviewing: false),
+                                                             documentReady: false))
+        precondition(recoverable.primary?.title == "Pedir ao agente para preparar as perguntas", "asking for the questions")
+        for (delivery, id, title) in [(Situation.AnswerDelivery.writing, ProcessAction.ID.reloadDocument, "Atualizar respostas"),
+                                      (.written, .confirmDelivery, "Confirmar envio"),
+                                      (.uncertain(resume: true), .confirmDelivery, "Retomar com respostas salvas"),
+                                      (.uncertain(resume: false), .confirmDelivery, "Confirmar envio")] {
+            var situation = Situation(phase: .inception, stop: .questions(answered: 2, total: 2, reviewing: true))
+            situation.answerDelivery = delivery
+            let actions = ProcessModePolicy.decide(situation).actions
+            precondition(actions.count == 1 && actions[0].id == id && actions[0].title == title, "\(delivery) answers")
+        }
+        var submitted = Situation(phase: .inception, stop: .questions(answered: 2, total: 2, reviewing: true))
+        submitted.answerDelivery = .submitted
+        precondition(ProcessModePolicy.decide(submitted).actions.allSatisfy { !$0.available }, "submitted answers are not sent again")
     }
 
     private static func verifyReviewDocuments() {

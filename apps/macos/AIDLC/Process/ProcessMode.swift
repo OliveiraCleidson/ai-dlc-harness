@@ -36,10 +36,25 @@ struct ProcessSituation: Sendable, Equatable {
     }
 
     enum Stop: Sendable, Equatable {
-        case questions(answered: Int, total: Int, reviewing: Bool)
+        /// `last` marks the last question on screen; `returning` marks an
+        /// answer edited from the final review.
+        case questions(answered: Int, total: Int, reviewing: Bool, last: Bool = false, returning: Bool = false)
         /// `visual` marks a design stop with its own visual package; `known`
         /// is false for a kind this app cannot approve.
         case approval(kind: String, offersStories: Bool, needsConstructionSession: Bool, visual: Bool = false, known: Bool = true)
+    }
+
+    /// Where the written answers of a question stop are.
+    enum AnswerDelivery: Sendable, Equatable {
+        /// The answers file is being written, or its state is unknown.
+        case writing
+        /// Written, but the agent was not told yet.
+        case written
+        /// The agent was told, without confirmation. A managed journey resumes
+        /// with the saved answers instead of repeating the notice.
+        case uncertain(resume: Bool)
+        /// The agent confirmed; the next state of the method is pending.
+        case submitted
     }
 
     /// What happened to an approval the person already sent at this stop.
@@ -62,6 +77,9 @@ struct ProcessSituation: Sendable, Equatable {
     var stop: Stop?
     /// Whether the stop has a readable document at its current revision.
     var documentReady = true
+    /// Whether the agent can be asked to prepare a missing document. When it
+    /// cannot, the document is read again instead.
+    var documentRecoverable = true
     /// Whether the document of this revision was shown to the person.
     var documentPresented = false
     /// Whether the answer or approval for this stop was already sent.
@@ -78,6 +96,7 @@ struct ProcessSituation: Sendable, Equatable {
     /// A code plan adjustment from the reviewer is pending or being applied.
     var planReviewPending = false
     var approvalDelivery: ApprovalDelivery?
+    var answerDelivery: AnswerDelivery?
 }
 
 struct ProcessAction: Sendable, Equatable, Identifiable {
@@ -102,6 +121,7 @@ struct ProcessAction: Sendable, Equatable, Identifiable {
         case confirmPreparation = "confirm-preparation"
         case resumeStage = "resume-stage"
         case confirmDelivery = "confirm-delivery"
+        case reloadDocument = "reload-document"
     }
 
     let id: ID
@@ -197,9 +217,10 @@ enum ProcessModePolicy {
         }
         if let stop = situation.stop, !situation.decisionSent {
             switch stop {
-            case let .questions(answered, total, reviewing):
+            case let .questions(answered, total, reviewing, last, returning):
+                let stop = QuestionStop(answered: answered, total: total, reviewing: reviewing, last: last, returning: returning)
                 return ProcessModeDecision(mode: .answer, reason: "O agente fez perguntas que precisam da sua resposta.",
-                                           side: .consultation, actions: answerActions(situation, answered, total, reviewing))
+                                           side: .consultation, actions: answerActions(situation, stop))
             case let .approval(kind, offersStories, needsSession, visual, known):
                 let stop = ReviewStop(kind: kind, offersStories: offersStories, needsSession: needsSession, visual: visual, known: known)
                 return ProcessModeDecision(mode: .review, reason: "Há um documento esperando a sua aprovação.",
@@ -244,21 +265,58 @@ enum ProcessModePolicy {
                                    pendingDecisionNotice: suggestion.awaitsDecision && mode != suggestion.mode)
     }
 
-    private static func answerActions(_ situation: ProcessSituation, _ answered: Int, _ total: Int,
-                                      _ reviewing: Bool) -> [ProcessAction] {
-        guard situation.documentReady, total > 0 else {
-            return [action(.prepareDocument, "Pedir ao agente para preparar o documento"),
-                    unavailable(.submitAnswers, "Enviar respostas", "As perguntas ainda não estão disponíveis.")]
+    private struct QuestionStop {
+        let answered: Int
+        let total: Int
+        let reviewing: Bool
+        let last: Bool
+        let returning: Bool
+    }
+
+    /// Every send holds the project turn, so these reasons block all of them.
+    private static func sendBlock(_ situation: ProcessSituation) -> String? {
+        if !situation.sessionReady { return "A sessão do agente ainda não está pronta para receber a decisão." }
+        if situation.consultationRunning { return "A consulta ao agente está respondendo. Aguarde o fim da resposta." }
+        if situation.sending { return "Enviando a decisão." }
+        return nil
+    }
+
+    private static func gated(_ id: ProcessAction.ID, _ title: String, _ wait: String?) -> ProcessAction {
+        wait.map { unavailable(id, title, $0) } ?? action(id, title)
+    }
+
+    private static func answerActions(_ situation: ProcessSituation, _ stop: QuestionStop) -> [ProcessAction] {
+        let wait = sendBlock(situation)
+        switch situation.answerDelivery {
+        case .writing:
+            return [action(.reloadDocument, "Atualizar respostas")]
+        case .written:
+            return [gated(.confirmDelivery, "Confirmar envio", wait)]
+        case let .uncertain(resume):
+            return [gated(.confirmDelivery, resume ? "Retomar com respostas salvas" : "Confirmar envio", wait)]
+        case .submitted:
+            return [unavailable(.submitAnswers, "Enviar respostas", "Respostas gravadas. Aguarde a revisão da etapa.")]
+        case nil:
+            break
         }
-        let missing = total - min(answered, total)
-        let pending = missing == 1 ? "Falta 1 resposta." : "Faltam \(missing) respostas."
+        guard situation.documentReady, stop.total > 0 else {
+            let first = situation.documentRecoverable
+                ? gated(.prepareDocument, "Pedir ao agente para preparar as perguntas", wait)
+                : action(.reloadDocument, "Reler perguntas")
+            return [first, unavailable(.submitAnswers, "Enviar respostas", "As perguntas ainda não estão disponíveis.")]
+        }
+        // The final review is the only place answers are sent from.
+        if stop.reviewing {
+            return [gated(.submitAnswers, "Enviar respostas", wait)]
+        }
+        let missing = stop.total - min(stop.answered, stop.total)
+        let review = stop.returning ? "Voltar à revisão" : "Revisar respostas"
+        let next = stop.last || stop.returning ? nil : action(.nextQuestion, "Próxima")
         if missing > 0 {
-            return [action(.nextQuestion, "Próxima pergunta"), unavailable(.submitAnswers, "Enviar respostas", pending)]
+            let pending = missing == 1 ? "Falta 1 resposta." : "Faltam \(missing) respostas."
+            return [next, unavailable(.reviewAnswers, review, pending)].compactMap { $0 }
         }
-        if !reviewing {
-            return [action(.reviewAnswers, "Revisar respostas"), action(.submitAnswers, "Enviar respostas")]
-        }
-        return [action(.submitAnswers, "Enviar respostas")]
+        return [action(.reviewAnswers, review), next].compactMap { $0 }
     }
 
     private struct ReviewStop {
@@ -276,20 +334,10 @@ enum ProcessModePolicy {
 
     private static func reviewActions(_ situation: ProcessSituation, _ stop: ReviewStop) -> [ProcessAction] {
         let approve = stop.approveTitle
-        // Every send holds the project turn, so these reasons block all of them.
-        let wait = if !situation.sessionReady {
-            "A sessão do agente ainda não está pronta para receber a decisão."
-        } else if situation.consultationRunning {
-            "A consulta ao agente está respondendo. Aguarde o fim da resposta."
-        } else if situation.sending {
-            "Enviando a decisão."
-        } else {
-            nil as String?
-        }
+        let wait = sendBlock(situation)
         switch situation.approvalDelivery {
         case .unconfirmed:
-            let confirm = "Confirmar envio da aprovação"
-            return [wait.map { unavailable(.confirmDelivery, confirm, $0) } ?? action(.confirmDelivery, confirm)]
+            return [gated(.confirmDelivery, "Confirmar envio da aprovação", wait)]
         case .started:
             return [unavailable(.approve, approve, "O envio da aprovação foi iniciado. Confira a auditoria e atualize o andamento.")]
         case .recorded:
@@ -298,8 +346,7 @@ enum ProcessModePolicy {
             break
         }
         guard situation.documentReady else {
-            return [wait.map { unavailable(.prepareDocument, "Pedir ao agente para preparar o documento", $0) }
-                        ?? action(.prepareDocument, "Pedir ao agente para preparar o documento"),
+            return [gated(.prepareDocument, "Pedir ao agente para preparar o documento", wait),
                     unavailable(.approve, approve, "O documento desta etapa ainda não está disponível.")]
         }
         var actions: [ProcessAction] = []
@@ -319,12 +366,12 @@ enum ProcessModePolicy {
         }
         // A code plan is adjusted with the reviewer or in the file, never by the agent that may write code.
         if stop.kind != "construction-plan" {
-            actions.append(wait.map { unavailable(.requestAdjustments, "Pedir ajustes", $0) } ?? action(.requestAdjustments, "Pedir ajustes"))
+            actions.append(gated(.requestAdjustments, "Pedir ajustes", wait))
         }
         if stop.offersStories && stop.known {
             actions.append(stop.needsSession || !situation.documentPresented
                            ? unavailable(.includeStories, "Incluir histórias", "Abra os documentos desta revisão antes de decidir.")
-                           : wait.map { unavailable(.includeStories, "Incluir histórias", $0) } ?? action(.includeStories, "Incluir histórias"))
+                           : gated(.includeStories, "Incluir histórias", wait))
         }
         if stop.needsSession && situation.inceptionReady {
             actions.append(action(.exitWithArtifacts, "Encerrar com artefatos"))
