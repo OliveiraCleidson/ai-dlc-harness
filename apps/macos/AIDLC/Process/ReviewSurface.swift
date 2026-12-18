@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// The Revisar mode: the documents of the stop, the selected one in the
-/// center, review aids below it, and the decision bar at the bottom. The
-/// workspace supplies the reader, notes, and aids, so this view holds no
-/// project or conversation state.
-struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
+/// The Revisar mode: the lenses and documents of the stop, the selected one
+/// in the center, review aids below it, and the decision bar at the bottom.
+/// The workspace supplies the reader, lens views, notes, and aids, so this
+/// view holds no project or conversation state.
+struct ReviewSurface<Notes: View, Reader: View, Lens: View, Aids: View>: View {
     let title: String
     let detail: String
     let documents: [ProcessReviewDocument]
+    let lenses: [ProcessReviewLensOption]
+    /// The person's lens choice. Nil follows the best available lens.
+    @Binding var lens: ProcessReviewLens?
     @Binding var selection: String?
     let actions: [ProcessAction]
     @Binding var changes: String
@@ -16,11 +19,17 @@ struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
     let openInTab: (String) -> Void
     @ViewBuilder var notes: () -> Notes
     @ViewBuilder var reader: (ProcessReviewDocument) -> Reader
+    /// The Rota and Plano de código lenses, which show no single document.
+    @ViewBuilder var lensView: (ProcessReviewLens) -> Lens
     @ViewBuilder var aids: () -> Aids
 
+    private var current: ProcessReviewLens { ProcessReviewLenses.current(lenses, chosen: lens) }
+    private var shown: [ProcessReviewDocument] { ProcessReviewLenses.documents(current, in: documents) }
+    private var showsDocuments: Bool { current != .route && current != .codePlan }
+
     private var selected: ProcessReviewDocument? {
-        let path = ProcessReview.selection(documents, current: selection)
-        return documents.first { $0.path == path }
+        let path = ProcessReview.selection(shown, current: selection)
+        return shown.first { $0.path == path }
     }
 
     var body: some View {
@@ -34,13 +43,19 @@ struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
                     .foregroundStyle(.secondary)
                 notes()
                     .font(AppTypography.detail)
-                if !documents.isEmpty { documentList }
+                if lenses.count > 1 {
+                    ReviewLensBar(options: lenses, current: current) { lens = $0 }
+                }
+                if showsDocuments && !shown.isEmpty { documentList }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             Divider()
-            if let selected {
+            if !showsDocuments {
+                lensView(current)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let selected {
                 reader(selected)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(selected.path)
@@ -55,14 +70,15 @@ struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
         }
         .onAppear(perform: pinSelection)
         .onChange(of: selection) { _ in pinSelection() }
-        .onChange(of: documents.map(\.path)) { _ in pinSelection() }
+        .onChange(of: shown.map(\.path)) { _ in pinSelection() }
     }
 
     /// Keeps the document on screen until the person picks another. Without
     /// this, presenting one document would move the center to the next one and
     /// mark every document presented in turn.
     private func pinSelection() {
-        let path = ProcessReview.selection(documents, current: selection)
+        guard showsDocuments else { return }
+        let path = ProcessReview.selection(shown, current: selection)
         if path != selection { selection = path }
     }
 
@@ -70,7 +86,7 @@ struct ReviewSurface<Notes: View, Reader: View, Aids: View>: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(documents) { document in
+                    ForEach(shown) { document in
                         let isSelected = document.path == selected?.path
                         Button { selection = document.path } label: {
                             Label(document.title, systemImage: document.presented ? "checkmark.circle.fill" : "doc.text")

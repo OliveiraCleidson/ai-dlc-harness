@@ -11,6 +11,7 @@ struct ProjectReviewStage<Conference: View>: View {
     let gate: WorkflowDecision.Gate
     @ObservedObject var decision: WorkflowDecision
     @ObservedObject var planReview: ConstructionPlanReviewModel
+    @ObservedObject var overview: ProcessOverviewModel
     @ObservedObject var session: ConversationViewModel
     let consultation: ConversationViewModel?
     let documentRevision: Int
@@ -27,6 +28,7 @@ struct ProjectReviewStage<Conference: View>: View {
     @ViewBuilder var conference: () -> Conference
 
     @State private var selection: String?
+    @State private var lens: ProcessReviewLens?
     @State private var changes = ""
     @State private var sourceDocuments: Set<String> = []
     @State private var consultationRunning = false
@@ -47,13 +49,16 @@ struct ProjectReviewStage<Conference: View>: View {
                                       showsComposer: false, continueInNewConversation: continueInNewConversation,
                                       onConfigure: onConfigure)
             } else {
-                ReviewSurface(title: gate.title, detail: detail, documents: documents, selection: $selection,
+                ReviewSurface(title: gate.title, detail: detail, documents: documents,
+                              lenses: ProcessReviewLenses.options(lensInput), lens: $lens, selection: $selection,
                               actions: ProcessModePolicy.decide(situation).actions, changes: $changes,
                               perform: perform, sendChanges: { await decision.review(session, gate: gate, changes: changes) },
                               openInTab: openInTab) {
                     notes
                 } reader: { document in
                     reader(document)
+                } lensView: { lens in
+                    lensView(lens)
                 } aids: {
                     aids
                 }
@@ -61,7 +66,10 @@ struct ProjectReviewStage<Conference: View>: View {
         }
         .task(id: gate) { decision.loadReview(gate) }
         .task(id: item.planReviewScope) { if let scope = item.planReviewScope { planReview.configure(scope) } }
-        .onChange(of: gate.revision) { _ in selection = nil }
+        .onChange(of: gate.revision) { _ in
+            selection = nil
+            lens = nil
+        }
         .onReceive(consultation?.statusChanges ?? Empty().eraseToAnyPublisher()) { status in
             consultationRunning = status == .waiting
         }
@@ -129,6 +137,29 @@ struct ProjectReviewStage<Conference: View>: View {
         let name = (path as NSString).lastPathComponent
         if path == WorkspaceDocument.prototypePath { return "Protótipo" }
         return WorkspaceDocument.isDiagram(path) ? "Diagrama · \(name)" : name
+    }
+
+    // MARK: Lenses
+
+    private var lensInput: ProcessReviewLensInput {
+        let current = overview.project == project.id
+        return ProcessReviewLensInput(kind: gate.kind, document: gate.documentPath, documents: documents,
+                                      overview: current ? overview.snapshot?.overview : nil,
+                                      overviewError: current ? overview.error : nil,
+                                      overviewLoading: !current || overview.loading)
+    }
+
+    @ViewBuilder private func lensView(_ lens: ProcessReviewLens) -> some View {
+        let input = lensInput
+        switch lens {
+        case .route:
+            let titles = Dictionary((item.stages ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            ReviewRouteLens(rows: input.overview.map { ProcessReviewLenses.route($0, stageTitles: titles) })
+        case .codePlan:
+            ReviewCodePlanLens(plan: ProcessReviewLenses.codePlan(input))
+        default:
+            EmptyView()
+        }
     }
 
     private func reader(_ document: ProcessReviewDocument) -> some View {

@@ -12,11 +12,12 @@ struct ProcessRegression {
         verifyPreparation()
         verifyOrient()
         verifyTimeline()
+        verifyLenses()
         verifyPresentation()
         verifyOverviewDecoding()
         verifyRail()
         await verifyOverviewModel()
-        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, presentation, overview decoding, and overview model")
+        print("process: mode policy, actions, decision bar, review documents, preparation outline, orientation map, timeline, review lenses, presentation, overview decoding, and overview model")
     }
 
     private typealias Situation = ProcessSituation
@@ -390,6 +391,87 @@ struct ProcessRegression {
         let follow = ProcessModePolicy.decide(Situation(phase: .construction))
         let quiet = ProcessModePolicy.present(follow, stopKey: nil, choice: .init(mode: .orient, stopKey: nil), editing: nil)
         precondition(quiet.mode == .orient && !quiet.pendingDecisionNotice, "no notice without a pending decision")
+    }
+
+    private static func verifyLenses() {
+        typealias Input = ProcessReviewLensInput
+        let plan = ProcessReviewLenses.executionPlanPath
+        func docs(_ paths: [String], viewed: [String] = []) -> [ProcessReviewDocument] {
+            ProcessReview.documents(paths.map { ($0, $0, nil) }, revision: "r1",
+                                    viewed: Dictionary(uniqueKeysWithValues: viewed.map { ($0, "r1") }))
+        }
+        func lenses(_ input: Input) -> [ProcessReviewLens] { ProcessReviewLenses.options(input).map(\.lens) }
+        func best(_ input: Input, chosen: ProcessReviewLens? = nil) -> ProcessReviewLens {
+            ProcessReviewLenses.current(ProcessReviewLenses.options(input), chosen: chosen)
+        }
+        let base = overview("r")
+        let routed = ProcessOverview(version: 1, stateRevision: "r", work: nil,
+                                     route: [.init(stage: "application-design", decision: "skip", reason: "Sem componentes novos"),
+                                             .init(stage: "units-generation", decision: "execute", reason: ""),
+                                             .init(stage: "custom-stage", decision: nil, reason: nil)],
+                                     units: [], stories: [],
+                                     codePlan: .init(unit: "u1", document: "aidlc-docs/construction/plans/u1-code-generation-plan.md",
+                                                     done: 4, total: 17, sections: [.init(title: "Modelo", done: 4, total: 4)]),
+                                     timeline: [], issues: [], truncated: [])
+
+        // Each stop opens on its best lens, with Documento always last.
+        let route = Input(kind: "plan", document: plan, documents: docs([plan]), overview: routed)
+        precondition(lenses(route) == [.route, .document] && best(route) == .route, "the plan opens on Rota")
+        let design = Input(kind: "design", document: nil, documents: docs([
+            "aidlc-docs/inception/application-design/application-design.md", "aidlc-docs/inception/application-design/flow.excalidraw",
+            "aidlc-docs/inception/application-design/states.mmd", "aidlc-docs/inception/application-design/prototype/index.html"]))
+        precondition(lenses(design) == [.diagrams, .prototype, .document] && best(design) == .diagrams, "the design opens on Diagramas")
+        precondition(ProcessReviewLenses.documents(.diagrams, in: design.documents).count == 2 &&
+                     ProcessReviewLenses.documents(.prototype, in: design.documents).map(\.path) == ["aidlc-docs/inception/application-design/prototype/index.html"] &&
+                     ProcessReviewLenses.documents(.document, in: design.documents).map(\.path) == ["aidlc-docs/inception/application-design/application-design.md"],
+                     "each lens lists its own documents")
+        let onlyDiagrams = docs(["a.excalidraw"])
+        precondition(ProcessReviewLenses.documents(.document, in: onlyDiagrams) == onlyDiagrams, "Documento lists everything when no text document exists")
+        let code = Input(kind: "construction-plan", document: "aidlc-docs/construction/plans/u1-code-generation-plan.md",
+                         documents: docs(["aidlc-docs/construction/plans/u1-code-generation-plan.md"]), overview: routed)
+        precondition(lenses(code) == [.codePlan, .document] && best(code) == .codePlan &&
+                     ProcessReviewLenses.codePlan(code)?.done == 4, "the unit plan opens on Plano de código")
+        let requirements = Input(kind: "review", document: "r.md", documents: docs(["r.md"]), overview: routed)
+        precondition(lenses(requirements) == [.document] && best(requirements) == .document, "other stops open on Documento")
+        let unknown = Input(kind: "future-stop", document: nil, documents: [])
+        precondition(lenses(unknown) == [.document] && best(unknown) == .document, "an unknown stop still has Documento")
+
+        // A choice holds while it stays available.
+        precondition(best(design, chosen: .document) == .document && best(design, chosen: .route) == .diagrams, "choice and fallback")
+
+        // Unreadable data falls back to Documento with the reason.
+        let issue = ProcessOverview(version: 1, stateRevision: "r", work: nil, route: [], units: [], stories: [], codePlan: nil, timeline: [],
+                                    issues: [.init(source: plan, code: "unreadable-document", message: "O documento não pôde ser lido.")],
+                                    truncated: [])
+        var broken = route
+        broken.overview = issue
+        precondition(best(broken) == .document && ProcessReviewLenses.unavailable(ProcessReviewLenses.options(broken)).first?.reason ==
+                     "O documento não pôde ser lido.", "an unreadable plan opens Documento with the reason")
+        broken.overview = base
+        precondition(best(broken) == .document && ProcessReviewLenses.options(broken).first?.reason?.contains("EXECUTE ou SKIP") == true,
+                     "a plan without decisions opens Documento with the reason")
+        broken.overview = nil
+        broken.overviewError = "tempo esgotado"
+        precondition(best(broken) == .document && ProcessReviewLenses.options(broken).first?.reason?.contains("tempo esgotado") == true,
+                     "a failed reading opens Documento with the reason")
+        broken.overviewLoading = true
+        broken.overviewError = nil
+        precondition(best(broken) == .route, "the first reading keeps the lens, so the center does not jump")
+        var other = code
+        other.document = "aidlc-docs/construction/plans/u2-code-generation-plan.md"
+        precondition(best(other) == .document && ProcessReviewLenses.codePlan(other) == nil, "another unit's plan is not shown")
+        other.overview = base
+        precondition(ProcessReviewLenses.options(other).first?.reason?.contains("- [ ]") == true, "a plan without steps says why")
+
+        // Rota rows and pending counts.
+        let rows = ProcessReviewLenses.route(routed, stageTitles: ["application-design": "Design da aplicação"])
+        precondition(rows.map(\.decision) == ["Pular", "Executar", "Sem decisão"] && rows[0].skipped && rows[1].reason == nil &&
+                     rows[2].title == "custom-stage", "route rows")
+        precondition(rows[0].accessibilityLabel == "Design da aplicação, Pular, Sem componentes novos", "route row label")
+        var seen = design
+        seen.documents = docs(design.documents.map(\.path), viewed: ["aidlc-docs/inception/application-design/flow.excalidraw"])
+        let pending = Dictionary(uniqueKeysWithValues: ProcessReviewLenses.options(seen).map { ($0.lens, $0.pending) })
+        precondition(pending == [.diagrams: 1, .prototype: 1, .document: 1], "each lens counts its documents not yet presented")
     }
 
     private static func verifyOverviewDecoding() {

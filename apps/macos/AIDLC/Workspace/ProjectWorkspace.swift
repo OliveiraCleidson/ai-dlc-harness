@@ -896,7 +896,8 @@ struct ProjectWorkspace: View {
                              decision: WorkflowDecision) -> some View {
         let codex = availability[.codex]
         return ProjectReviewStage(
-            project: project, item: item, gate: gate, decision: decision, planReview: decision.planReview, session: session,
+            project: project, item: item, gate: gate, decision: decision, planReview: decision.planReview, overview: overview,
+            session: session,
             consultation: model.consultationConversation,
             documentRevision: model.state.documentRevisions[project.id, default: 0],
             reviewerReady: codex?.state == .ready && codex?.transport == "app-server",

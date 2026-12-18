@@ -436,6 +436,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Importar e adaptar")
         try press("project-upgrade-review", didAct: { locate("project-upgrade-apply") != nil })
         try press("project-upgrade-apply", didAct: { locate(unitPlanReview) != nil })
+        _ = try wait("plano sem passos legíveis aberto em Documento com o motivo") { locate("process-review-lens-reason-code-plan") }
         _ = try wait("projeto adotado na etapa histórica") {
             locate("project-import-folder") == nil ? locate(historicalStage) : nil
         }
@@ -1048,8 +1049,12 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("Revisar respostas")
         try press("Enviar respostas")
         try press("Aprovar e continuar")
-        try press("Retomar etapa", didAct: { locate(prototypeReview) != nil || locate("Trabalhando") != nil })
-        _ = try wait("revisão visual do design") { locate(prototypeReview) }
+        try press("Retomar etapa", didAct: { locate(diagramReview) != nil || locate("Trabalhando") != nil })
+        _ = try wait("revisão visual do design aberta na lente Diagramas") {
+            locate("process-review-lens-diagrams").flatMap {
+                attribute($0, kAXSelectedAttribute) as? Bool == true ? locate(diagramReview) : nil
+            }
+        }
         try press("Conferência dos artefatos")
         try press("Conferir artefatos")
         _ = try wait("relatório da conferência isolada") { locate("Conferência concluída. O protótipo cobre RF-01.") }
@@ -1076,7 +1081,8 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             }
             try press("process-review-open-tab")
             _ = try wait("aba de arquivo") { locate("workspace-tab-file-\(diagram)") }
-            try press("workspace-pending-decision", didAct: { locate(prototypeReview) != nil })
+            try press("workspace-pending-decision", didAct: { locate("process-review-lens-prototype") != nil })
+            try press("process-review-lens-prototype")
             try press(prototypeReview)
             _ = try wait("tela inicial do protótipo") { locate("Solicitações") }
             if navigate {
