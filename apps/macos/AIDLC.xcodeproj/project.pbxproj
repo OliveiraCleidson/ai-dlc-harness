@@ -33,6 +33,7 @@
 		A1D1C0000000000000000042 /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000043 /* ChatMarkdown.swift */; };
 		A1D1C0000000000000000044 /* ChatHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000045 /* ChatHistoryStore.swift */; };
 		A1D1C0000000000000000046 /* ProjectWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000047 /* ProjectWorkspace.swift */; };
+		F41D1C000000000000000002 /* TitleDisclosureStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41D1C000000000000000001 /* TitleDisclosureStyle.swift */; };
 		A1D1C0000000000000000048 /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000049 /* AppTypography.swift */; };
 		A1D1C0000000000000000050 /* ProjectDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D1C0000000000000000051 /* ProjectDocuments.swift */; };
 		0F10154EA463F7C9A06E1B2B /* PreparationOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A434AD59E69F05E24D97C286 /* PreparationOutline.swift */; };
@@ -147,6 +148,7 @@
 		A1D1C0000000000000000043 /* ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMarkdown.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000045 /* ChatHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryStore.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000047 /* ProjectWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspace.swift; sourceTree = "<group>"; };
+		F41D1C000000000000000001 /* TitleDisclosureStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleDisclosureStyle.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000049 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		A1D1C0000000000000000051 /* ProjectDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocuments.swift; sourceTree = "<group>"; };
 		A434AD59E69F05E24D97C286 /* PreparationOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationOutline.swift; sourceTree = "<group>"; };
@@ -253,6 +255,7 @@
 				A1D1C0000000000000000002 /* AIDLCApp.swift */,
 				B61D1C000000000000000014 /* AIDLCHelper.swift */,
 				A1D1C0000000000000000049 /* AppTypography.swift */,
+				F41D1C000000000000000001 /* TitleDisclosureStyle.swift */,
 				25C9AFBBC8F88AAF0739E1AC /* mermaid.min.js */,
 				029A8550978C8F1D256E20C5 /* mermaid-LICENSE.txt */,
 				A1D1C0000000000000000016 /* Assets.xcassets */,
@@ -515,6 +518,7 @@
 				B61D1C000000000000000027 /* ConversationMetadata.swift in Sources */,
 				B61D1C000000000000000020 /* ConversationIdentity.swift in Sources */,
 				A1D1C0000000000000000001 /* AIDLCApp.swift in Sources */,
+				F41D1C000000000000000002 /* TitleDisclosureStyle.swift in Sources */,
 				A1D1C0000000000000000011 /* PetalaMotion.swift in Sources */,
 				A1D1C0000000000000000012 /* PetalaView.swift in Sources */,
 				A1D1C0000000000000000018 /* WelcomeView.swift in Sources */,

@@ -331,6 +331,7 @@ private struct ChatToolRow: View {
                         label
                         Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chat-tool-\(tool.id)")

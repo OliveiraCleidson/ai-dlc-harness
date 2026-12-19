@@ -14,6 +14,7 @@ struct AIDLCApp: App {
                     NSPasteboard.general.setString(text, forType: .string)
                 })
                 .environment(\.loadChatImage, loadCachedChatImage)
+                .disclosureGroupStyle(TitleDisclosureStyle())
                 .background(FillScreenOnOpen())
         }
         .commands { WorkspaceMenuCommands() }

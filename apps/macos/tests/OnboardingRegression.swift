@@ -259,6 +259,31 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
 
     func pressReturn(shift: Bool = false) { pressKey(36, modifiers: shift ? .maskShift : []) }
 
+    /// Clicks an element with the mouse, as a person would: in the middle of
+    /// its first row of `rowHeight` points, or of the whole element.
+    func click(_ node: AXUIElement, rowHeight: CGFloat = .infinity) throws {
+        guard let position = attribute(node, kAXPositionAttribute), let size = attribute(node, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
+            throw RegressionFailure(message: "Elemento sem posição para o clique.")
+        }
+        var origin = CGPoint.zero
+        var bounds = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &bounds) else {
+            throw RegressionFailure(message: "Elemento sem posição para o clique.")
+        }
+        _ = app.activate()
+        _ = try wait("aplicativo ativo antes do clique", seconds: 3) {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier ? true : nil
+        }
+        // Through the system, so the window under the pointer receives it.
+        let centre = CGPoint(x: origin.x + bounds.width / 2, y: origin.y + min(bounds.height, rowHeight) / 2)
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: centre, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+            usleep(50_000)
+        }
+    }
+
     func openProjectForm(_ name: String) throws {
         try press("Iniciar projeto", didAct: { locate("new-project-name") != nil })
         try enter(name, into: "new-project-name")
@@ -493,12 +518,37 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             locate("process-stage-menu") != nil && locate("process-stage-rail") == nil ? true : nil
         }
         try resize(window, to: CGSize(width: 1400, height: 820))
-        _ = try wait("trilho volta em janela larga") { locate("process-stage-rail") }
+        let rail = try wait("trilho volta em janela larga") { locate("process-stage-rail") }
+        // A click on the middle of a phase title opens it, not only the chevron.
+        var pending = [rail]
+        var inception: AXUIElement?
+        while inception == nil, let next = pending.popLast() {
+            if (attribute(next, kAXDescriptionAttribute) as? String)?.hasPrefix("Inception,") == true { inception = next }
+            pending.append(contentsOf: children(next))
+        }
+        guard let inception, find("Detecção do workspace, Pronta", in: rail) == nil else {
+            throw RegressionFailure(message: "O trilho não mostra a fase Inception recolhida.")
+        }
+        // The group can report its whole frame, so the click aims at the title row.
+        try click(inception, rowHeight: 16)
+        do {
+            _ = try wait("fase aberta pelo clique no título") {
+                locate("process-stage-rail").flatMap { find("Detecção do workspace, Pronta", in: $0) }
+            }
+        } catch {
+            func outline(_ node: AXUIElement, depth: Int) -> [String] {
+                let line = [kAXRoleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute]
+                    .compactMap { attribute(node, $0).map { String(describing: $0) } }.joined(separator: " | ")
+                return [String(repeating: "  ", count: depth) + line]
+                    + (depth < 5 ? children(node).flatMap { outline($0, depth: depth + 1) } : [])
+            }
+            throw RegressionFailure(message: "O clique no título não abriu a fase.\n" + outline(rail, depth: 0).joined(separator: "\n"))
+        }
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         _ = try wait("painel lateral pelo teclado") { locate("workspace-inspector") }
         pressKey(19, modifiers: [.maskAlternate, .maskCommand])
         _ = try wait("painel lateral fechado pelo teclado") { locate("workspace-inspector") == nil ? true : nil }
-        print("Janelas: trilho e menu de etapas conforme a largura; painel lateral pelo teclado.")
+        print("Janelas: trilho e menu de etapas conforme a largura; fase aberta pelo título; painel lateral pelo teclado.")
 
         // Authorizing the session starts the work once the session is ready.
         try press("process-action-authorize-session", didAct: { locate("process-action-authorize-session") == nil })
