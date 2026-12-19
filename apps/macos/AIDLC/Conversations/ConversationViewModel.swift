@@ -111,6 +111,8 @@ final class ConversationViewModel: ObservableObject {
     @Published private(set) var permissions: [PermissionRequest] = []
     @Published private(set) var question: ChatQuestionRequest?
     @Published private(set) var questionReceipts: [ChatQuestionReceipt] = []
+    /// The last agent answer shown on screen, so a newer one can be pointed out.
+    @Published private(set) var seenAnswer: UUID?
     private var unsavedQuestionReceipts: [UUID: [String: ChatQuestionReceipt]] = [:]
     @Published private(set) var questionError: String?
     private(set) var questionExpiresAt: Date?
@@ -395,6 +397,12 @@ final class ConversationViewModel: ObservableObject {
 
     var agent: SetupAgent? { target?.agent }
     var latestAnswer: String? { transcript.latestAnswer }
+    var latestAnswerID: UUID? { transcript.messages.last(where: { $0.role == .agent })?.id }
+    var hasUnseenAnswer: Bool { latestAnswerID != nil && latestAnswerID != seenAnswer }
+
+    func markAnswerSeen() {
+        if seenAnswer != latestAnswerID { seenAnswer = latestAnswerID }
+    }
     var requiresExplicitSend: Bool { target?.project?.profile == .execution }
     var readyAttempt: UUID? { status == .ready ? connection?.attempt : nil }
 

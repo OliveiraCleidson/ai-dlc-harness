@@ -51,6 +51,7 @@ extension FocusedValues {
 
 private struct WorkspaceMenuCommands: Commands {
     @FocusedValue(\.workspaceMenu) private var actions
+    @FocusedValue(\.sessionView) private var sessionView
 
     private var canActInWindow: Bool {
         guard NSApp.modalWindow == nil, let window = NSApp.keyWindow else { return false }
@@ -76,6 +77,15 @@ private struct WorkspaceMenuCommands: Commands {
             }
                 .keyboardShortcut("3", modifiers: [.option, .command])
                 .disabled(actions?.canShowAgent != true)
+
+            Button(sessionView?.title ?? "Mostrar conversa") {
+                if canActInWindow, let sessionView {
+                    actions?.showMainTab()
+                    sessionView.toggle()
+                }
+            }
+                .keyboardShortcut("c", modifiers: [.option, .command])
+                .disabled(sessionView == nil)
 
             Button("Buscar artefatos") {
                 if canActInWindow, let actions, actions.canSearchArtifacts { actions.searchArtifacts() }

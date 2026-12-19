@@ -42,7 +42,7 @@ struct ProjectOrientStage<Notes: View>: View {
         VStack(spacing: 0) {
             if conversationAvailable {
                 WorkflowSessionBar(session: session, showingConversation: $showingConversation,
-                                   continueInNewConversation: continueInNewConversation, returnTitle: "Voltar ao mapa")
+                                   continueInNewConversation: continueInNewConversation, surfaceTitle: "Andamento")
             }
             if showingConversation && conversationAvailable {
                 // Between stages no decision is pending, so the person can still write to the agent.

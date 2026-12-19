@@ -20,6 +20,7 @@
 - Open requirements questions as cards after preparation is approved. Resume from saved answers after a connection interruption.
 - Restore project chat history across profile changes and preserve explicit Construction authorization.
 - Present decisions in the decision bar of each mode instead of a card in the composer.
+- Switch between a decision and its conversation with a selector or ⌥⌘C. The selector points out a new agent answer, and an interrupted session shows its recovery actions in a notice.
 - Open collapsible sections from anywhere on their title row.
 - A pending `units` approval now covers the units, their dependencies, and the story map, so it is presented again after the update. A version from before this change ignores the new stops, frees the conversation, and keeps every recorded approval.
 

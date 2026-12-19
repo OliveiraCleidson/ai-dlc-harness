@@ -177,6 +177,9 @@ struct ConversationWorkspace: View {
             Button("Cancelar", role: .cancel) {}
         }
         .sheet(isPresented: $showingMetadata) { ConversationMetadataSettingsView() }
+        // An answer on screen is no longer new for the selector of the decision modes.
+        .onAppear { session.markAnswerSeen() }
+        .onChange(of: session.latestAnswerID) { _ in session.markAnswerSeen() }
     }
 
     private var diagnostics: some View {

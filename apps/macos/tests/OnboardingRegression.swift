@@ -374,7 +374,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
               try sqlite("SELECT CAST(draft AS TEXT) FROM conversation_drafts WHERE id='\(previousChat)';") == earlierDraft else {
             throw RegressionFailure(message: "A atualização alterou as respostas, o identificador da conversa ou o rascunho.")
         }
-        try press("Ver conversa do AI-DLC")
+        try press("Conversa do AI-DLC")
         _ = try wait("conversa anterior restaurada") { locate(earlierAnswer) }
         print("Versionamento: prévia cancelável, migração, respostas preservadas e revisão reaberta.")
         return
@@ -574,6 +574,11 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
             (try? String(contentsOf: folder.appendingPathComponent(design), encoding: .utf8))?.contains("Frete grátis") == true
                 ? locate("process-action-approve") : nil
         }
+        // The answer to the adjustments is pointed out while the review stays on screen.
+        _ = try wait("resposta nova apontada fora da conversa") { locate("process-session-unread") }
+        try press("process-session-unread", didAct: { locate("process-action-approve") == nil })
+        _ = try wait("conversa de execução aberta") { locate("process-session-unread") == nil && locate("process-action-approve") == nil ? true : nil }
+        try press("Decisão", didAct: { locate("process-action-approve") != nil })
         _ = try wait("aprovação da revisão ajustada") {
             locate("process-action-approve").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
         }
@@ -888,7 +893,7 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("workspace-tab-main")
         _ = try wait("execução reconectada sem reenviar a aprovação") {
             if locate("Retomando conversa…") != nil || locate("Retomar") != nil { return nil as AXUIElement? }
-            return locate("Ver conversa de execução")
+            return locate("Conversa de execução")
         }
         try "# Plano ajustado da U3\n".write(to: plans.appendingPathComponent("u3-pedidos-code-generation-plan.md"),
                                              atomically: true, encoding: .utf8)
@@ -1815,14 +1820,15 @@ func verify(appPath: String, fixturePath: String, codexMode: String?) throws {
         try press("confirm-preparation-start", didAct: { locate("confirm-preparation-start") == nil })
         if codexMode == "workflow-fixture" {
             _ = try wait("Preparar perguntas após a interrupção") { locate("Pedir ao agente para preparar as perguntas") }
-            try press("Ver conversa do AI-DLC")
+            // The menu shortcut switches to the conversation as the selector does.
+            pressKey(8, modifiers: [.maskAlternate, .maskCommand])
             _ = try wait("interrupção registrada na conversa") { locate("Sessão interrompida") }
             try press("Opções da conversa", didAct: { locate("Copiar diagnóstico") != nil })
             _ = try wait("copiar diagnóstico está disponível após interrupção") {
                 locate("Copiar diagnóstico").flatMap { attribute($0, kAXEnabledAttribute) as? Bool == true ? $0 : nil }
             }
             pressKey(53)
-            try press("Voltar à decisão")
+            try press("Decisão")
             try press("Abrir estado do AI-DLC", didAct: { locate(stateTab) != nil })
             _ = try wait("andamento visível antes da publicação do Markdown") { locate("workflow-pending-state") }
             guard locate("Inception · Requirements Analysis · Perguntas a preparar") != nil,
